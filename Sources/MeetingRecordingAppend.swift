@@ -33,6 +33,7 @@ enum MeetingRecordingAppend {
         }
         record.subtitles = try appendSRT(output.subtitles, to: record.subtitles, offset: start)
         record.pendingAudioFiles.removeAll { $0 == file }
+        TranscriptTimingEstimator.fill(&record.transcriptParagraphs, duration: record.duration)
     }
 
     static func apply(outputs: [TranscriptionOutput], files: [String], durations: [Double],
@@ -78,6 +79,7 @@ enum MeetingRecordingAppend {
         for (index, file) in files.enumerated() { record.audioDurations[file] = durations[index] }
         record.pendingAudioFiles.removeAll { files.contains($0) }
         record.duration = previousDuration + durations.reduce(0, +)
+        TranscriptTimingEstimator.fill(&record.transcriptParagraphs, duration: record.duration)
     }
 
     static func applySpeakerParagraphs(_ rows: [TranscriptParagraph], base: TranscriptionOutput,
@@ -108,7 +110,9 @@ enum MeetingRecordingAppend {
         record.transcriptParagraphs.removeAll { $0.audioFile == file }
         record.transcriptParagraphs.insert(contentsOf: scoped, at: index)
         guard record.paragraphText == record.text else { throw TranscriptionError.message("发言人分段与正文不一致，正文已保留。") }
-        if record.transcriptParagraphs.allSatisfy({ $0.start != nil && $0.end != nil }) {
+        TranscriptTimingEstimator.fill(&record.transcriptParagraphs, duration: record.duration)
+        // 字幕只写真实对齐边界，估算时间留在正文展示，不拖慢播放器。
+        if record.transcriptParagraphs.allSatisfy({ $0.start != nil && $0.end != nil && $0.timingEstimated != true }) {
             func stamp(_ time: Double) -> String {
                 let ms = Int((time * 1000).rounded())
                 return String(format: "%02d:%02d:%02d,%03d", ms/3600000, ms/60000%60, ms/1000%60, ms%1000)

@@ -28,6 +28,7 @@ CORE = [
     ("progressive", "ProgressiveTranscriptionSmoke", True),
     ("multilingual", "MultilingualSentenceSmoke", False),
     ("paragraph-policy", "TranscriptParagraphPolicySmoke", False),
+    ("timing-estimate", "TimingEstimateSmoke", False),
     ("appearance", "AppAppearanceSmoke", False), ("window-policy", "ASRWindowPolicySmoke", False), ("live-refinement", "LivePreviewRefinerSmoke", False), ("hotwords", "PersonalHotwordsSmoke", True),
     ("language", "TranscriptionLanguageSmoke", False), ("localization", "LocalizationSmoke", False),
     ("library", "LibrarySmoke", False), ("agent-data", "AgentDataSmoke", False),

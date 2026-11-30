@@ -801,8 +801,9 @@ final class AppState: ObservableObject {
                 var analyzed = try library.load(id)
                 let hasLegacy = analyzed.transcriptParagraphs.contains { $0.start == nil && $0.audioFile == nil }
                 let hasPendingTiming = analyzed.transcriptParagraphs.contains { $0.start == nil && $0.audioFile != nil }
-                analyzed.speakerAnalysisStatus = failures == 0 && !hasLegacy && !hasPendingTiming ? .completed : .partial
-                if failures == 0 { analyzed.speakerAnalysisMessage = hasPendingTiming ? "部分文字时间待对齐，正文与已确认的发言人已保留。" : hasLegacy ? "新增录音已分人；原有正文需重新识别后才能分人。" : "最多区分4位发言人；续录标签独立，可手动改名或合并。重叠与不确定片段请核对。" }
+                let hasEstimated = analyzed.transcriptParagraphs.contains { $0.timingEstimated == true }
+                analyzed.speakerAnalysisStatus = failures == 0 && !hasLegacy && !hasPendingTiming && !hasEstimated ? .completed : .partial
+                if failures == 0 { analyzed.speakerAnalysisMessage = hasPendingTiming ? "部分文字时间待对齐，正文与已确认的发言人已保留。" : hasEstimated ? "部分时间戳为按上下文估算，正文与已确认的发言人已保留。" : hasLegacy ? "新增录音已分人；原有正文需重新识别后才能分人。" : "最多区分4位发言人；续录标签独立，可手动改名或合并。重叠与不确定片段请核对。" }
                 analyzed.seconds = Date().timeIntervalSince(start)
                 try update(analyzed)
                 queueEvent("transcription-finished", id: id, phase: "analysis", outcome: analyzed.speakerAnalysisStatus == .completed ? "success" : "partial", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })

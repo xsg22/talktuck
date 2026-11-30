@@ -18,10 +18,15 @@ struct TranscriptParagraph: Codable, Equatable, Identifiable, Sendable {
     /// 仅已对齐语音的全局范围；整句起止不确定时用于回放，不冒充整句时间。
     var alignedStart: Double? = nil
     var alignedEnd: Double? = nil
+    /// 逐词对齐失败但确认存在的语音锚点，只用于估算单调时间。
+    var timingAnchor: Double? = nil
+    /// start/end 是按前后锚点估算的值，不是逐词对齐得到的真实边界。
+    var timingEstimated: Bool? = nil
     mutating func applyAudioOffset(_ offset: Double) {
         if let local = start ?? alignedStart { localStart = local }
         start = start.map { $0 + offset }; end = end.map { $0 + offset }
         alignedStart = alignedStart.map { $0 + offset }; alignedEnd = alignedEnd.map { $0 + offset }
+        timingAnchor = timingAnchor.map { $0 + offset }
     }
 }
 /// Initial machine output retained when a bounded re-recognition is selected.
@@ -96,9 +101,11 @@ struct TranscriptReadingGroup: Identifiable {
     var id: UUID { paragraphs[0].id }
     var combined: TranscriptParagraph {
         var result = paragraphs[0]
+        if result.timingAnchor == nil { result.timingAnchor = paragraphs.compactMap(\.timingAnchor).first }
         for row in paragraphs.dropFirst() {
             result.text += row.separator + row.text
             result.end = row.end
+            if result.timingAnchor == nil { result.timingAnchor = row.timingAnchor }
             if Set(result.speakerIDs) != Set(row.speakerIDs) { result.speakerIDs = [] }
         }
         return result

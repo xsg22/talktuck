@@ -46,7 +46,7 @@ import Foundation
         try MeetingRecordingAppend.applySpeakerParagraphs([uncertain],base:TranscriptionOutput(text:full,subtitles:"",paragraphs:[]),file:"a",to:&partial)
         precondition(partial.transcriptParagraphs.count == 1 && partial.paragraphText == full && partial.subtitles == beforeSRT)
         let p = partial.transcriptParagraphs[0]
-        precondition(p.start == nil && p.end == nil && p.localStart == 1 && TranscriptPlaybackRange(paragraph:p,record:partial)?.end == 2)
+        precondition(p.start == 1 && p.end == 2 && p.timingEstimated == true && p.localStart == 1 && TranscriptPlaybackRange(paragraph:p,record:partial)?.end == 2)
         var shifted = uncertain; shifted.audioFile = "b"; shifted.applyAudioOffset(10)
         var continued = partial; continued.audioFiles = ["a","b"]; continued.audioDurations = ["a":10,"b":20]
         precondition(shifted.start == nil && shifted.alignedStart == 11 && shifted.localStart == 1 && TranscriptPlaybackRange(paragraph:shifted,record:continued)?.start == 1)
@@ -58,7 +58,7 @@ import Foundation
         precondition(saved.transcriptParagraphs.count==1 && saved.transcriptParagraphs[0].alignedStart==1 && saved.transcriptParagraphs[0].alignedEnd==2)
         precondition(saved.originalRecognitionCandidates == partial.originalRecognitionCandidates)
         let published=try AgentDataPublisher.snapshot(saved,libraryRoot:root)
-        precondition(published.paragraphs[0].start==nil && published.paragraphs[0].alignedStart==1 && published.paragraphs[0].text==full)
-        print("PASS: 50-character fallback, immutable text, pending timing, protected words, hard speaker/gap boundaries, aligned save/SRT/playback")
+        precondition(published.paragraphs[0].start==1 && published.paragraphs[0].timingEstimated==true && published.paragraphs[0].alignedStart==1 && published.paragraphs[0].text==full)
+        print("PASS: 50-character fallback, immutable text, estimated timing, protected words, hard speaker/gap boundaries, aligned save/SRT/playback")
     }
 }

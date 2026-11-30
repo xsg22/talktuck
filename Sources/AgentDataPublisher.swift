@@ -23,7 +23,7 @@ final class AgentDataPublisher {
         var content = "# \(title)\n\n录音时间：\(ISO8601DateFormatter().string(from: record.created))\n\n音频时长：\(Int(max(0, record.duration))) 秒\n\n## 转录正文\n\n"
         if record.hasCurrentParagraphs {
             for row in record.transcriptParagraphs {
-                if let time = row.start { content += "**\(record.paragraphSpeaker(row)) · \(Int(max(0, time))) 秒**\n\n" }
+                if let time = row.start { content += "**\(record.paragraphSpeaker(row)) · \(row.timingEstimated == true ? "≈" : "")\(Int(max(0, time))) 秒**\n\n" }
                 content += row.text + "\n\n"
             }
         } else { content += record.text + "\n" }
@@ -36,7 +36,7 @@ final class AgentDataPublisher {
                                  ISO8601DateFormatter().string(from: record.created), String(Int(max(0, record.duration))))
         if record.hasCurrentParagraphs {
             for row in record.transcriptParagraphs {
-                if let time = row.start { content += L10n.format("**{0} · {1} 秒**\n\n", record.displayParagraphSpeaker(row), String(Int(max(0, time)))) }
+                if let time = row.start { content += L10n.format("**{0} · {1} 秒**\n\n", record.displayParagraphSpeaker(row), (row.timingEstimated == true ? "≈" : "") + String(Int(max(0, time)))) }
                 content += row.text + "\n\n"
             }
         } else { content += record.text + "\n" }
@@ -53,7 +53,7 @@ final class AgentDataPublisher {
         let paragraphs = record.hasCurrentParagraphs ? record.transcriptParagraphs.map { row in
             AgentParagraph(id: row.id, text: row.text, separator: row.separator, start: row.start, end: row.end,
                 audioPart: row.audioFile.flatMap { record.audioFiles.firstIndex(of: $0).map { $0 + 1 } }, localStart: row.localStart,
-                speakers: Array(Set(row.speakerIDs.map { record.speakerName($0) })).sorted(), speakerIDs: Array(Set(row.speakerIDs.map { record.canonicalSpeaker($0) })).sorted(), alignedStart: row.alignedStart, alignedEnd: row.alignedEnd)
+                speakers: Array(Set(row.speakerIDs.map { record.speakerName($0) })).sorted(), speakerIDs: Array(Set(row.speakerIDs.map { record.canonicalSpeaker($0) })).sorted(), alignedStart: row.alignedStart, alignedEnd: row.alignedEnd, timingEstimated: row.timingEstimated)
         } : []
         let transcriptionReady = !record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && record.status == .completed
         let catalogURL = libraryRoot.appendingPathComponent("organization.json")

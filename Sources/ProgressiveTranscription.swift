@@ -408,14 +408,19 @@ enum ProgressiveTranscriptCommit {
         latest.subtitles=try MeetingRecordingAppend.appendSRT(snapshot.subtitles,to:base.subtitles,offset:0)
         latest.subtitles=try MeetingRecordingAppend.appendSRT(tailSubtitles,to:latest.subtitles,offset:0)
         latest.duration=max(latest.duration,base.duration+Double(snapshot.totalFrames)/16000)
+        TranscriptTimingEstimator.fill(&latest.transcriptParagraphs, duration: latest.duration)
         latest.transcriptOrigin = .local
         latest.transcriptionEngine=MeetingRecordingAppend.engineName(existing:base.transcriptionEngine,appending:true,hasExistingText:!base.text.isEmpty,outputs:[TranscriptionOutput(text:"",subtitles:"",fallbackCount:snapshot.fallbackCount)])
         for row in rows { for id in row.speakerIDs where latest.speakerNames[id]==nil { latest.speakerNames[id]="发言人 \(latest.speakerNames.count+1)" } }
         if complete {
             if let file=audioFile { latest.pendingAudioFiles.removeAll{$0==file} }
             latest.status=wanted.isEmpty ? .recorded:.completed
-            latest.speakerAnalysisStatus=rows.contains{$0.start==nil || $0.speakerIDs.isEmpty} ? .partial:.completed
-            latest.speakerAnalysisMessage=latest.speakerAnalysisStatus == .partial ? "部分文字时间待对齐，正文与已确认的发言人已保留。":"最多区分4位发言人；续录标签独立，可手动改名或合并。重叠与不确定片段请核对。"
+            let pendingTiming=latest.transcriptParagraphs.contains{$0.start==nil && $0.audioFile != nil}
+            let estimated=latest.transcriptParagraphs.contains{$0.timingEstimated == true}
+            latest.speakerAnalysisStatus=rows.contains{$0.speakerIDs.isEmpty} || pendingTiming || estimated ? .partial:.completed
+            latest.speakerAnalysisMessage=latest.speakerAnalysisStatus == .partial
+                ? (pendingTiming ? "部分文字时间待对齐，正文与已确认的发言人已保留。" : estimated ? "部分时间戳为按上下文估算，正文与已确认的发言人已保留。" : "部分段落尚未确认发言人，正文与时间已保留。")
+                : "最多区分4位发言人；续录标签独立，可手动改名或合并。重叠与不确定片段请核对。"
         } else { latest.status=recording ? .recording:.recorded;latest.speakerAnalysisStatus = .processing }
     }
 }

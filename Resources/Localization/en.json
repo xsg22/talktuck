@@ -1249,6 +1249,8 @@
   "发言人分段与正文不一致，正文已保留。": "Speaker paragraphs do not match the transcript. The text has been preserved.",
   "时间对齐模型缺失，正文和发言人分析状态已保留。": "The alignment model is missing. The transcript and speaker analysis status have been preserved.",
   "部分文字时间待对齐，正文与已确认的发言人已保留。": "Some text is awaiting timing alignment. The transcript and confirmed speakers have been preserved.",
+  "部分时间戳为按上下文估算，正文与已确认的发言人已保留。": "Some timestamps are estimated from context. The transcript and confirmed speakers have been preserved.",
+  "时间戳为按上下文估算，点击播放估算片段": "The timestamp is estimated from context. Play the estimated segment.",
   "部分字词时间待对齐；回放已对齐的语音范围": "Some word times are pending; replay the aligned speech range.",
   "正在录音 · 实时出字、快速修正、分批定稿": "Recording · Live captions, quick corrections and batch finalization",
   "分批定稿稍后重试，原音和实时文字已保留": "Batch finalization will retry later. Original audio and live text are preserved.",

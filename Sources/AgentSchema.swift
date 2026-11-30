@@ -25,6 +25,8 @@ struct AgentParagraph: Codable, Equatable {
     /// Partial aligned speech bounds, not exact timestamps for the full text.
     var alignedStart: Double? = nil
     var alignedEnd: Double? = nil
+    /// start/end are monotonic estimates from neighbouring anchors, not exact word timing.
+    var timingEstimated: Bool? = nil
 }
 struct AgentCollection: Codable, Equatable {
     var id: UUID

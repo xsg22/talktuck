@@ -356,6 +356,15 @@ final class MeetingLibrary {
             record.recordingSessionMode = .continuous
         }
         let catalog = try organization()
+        // 旧版本整句起止不可靠时会清空 start/end；读取时按可靠锚点补单调估算时间，
+        // 只影响展示与导出，不改正文。
+        TranscriptTimingEstimator.fill(&record.transcriptParagraphs, duration: record.duration)
+        if record.speakerAnalysisStatus == .partial,
+           record.transcriptParagraphs.contains(where: { $0.audioFile != nil && $0.start == nil }) == false,
+           record.transcriptParagraphs.contains(where: { $0.timingEstimated == true }),
+           record.speakerAnalysisMessage == "部分文字时间待对齐，正文与已确认的发言人已保留。" {
+            record.speakerAnalysisMessage = "部分时间戳为按上下文估算，正文与已确认的发言人已保留。"
+        }
         if record.userId == nil { record.groupID = catalog.group(record.groupID)?.id }
         else if let groupId = record.groupID, try rawOrganization().groups.contains(where: { $0.id == groupId && $0.syncDeleted == true }) { record.groupID = nil }
         else if let group = catalog.group(record.groupID), group.userId != record.userId { record.groupID = nil }

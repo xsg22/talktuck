@@ -607,9 +607,11 @@ final class TranscriptionEngine: @unchecked Sendable {
             let timed = row.end > row.start && row.timingUncertain != true
             if row.alignedStart != nil || row.alignedEnd != nil {
                 guard let a = row.alignedStart, let b = row.alignedEnd, a.isFinite, b.isFinite,
-                      a >= row.start, b <= row.end, b > a else { throw TranscriptionError.message("发言人时间或编号无效。") }
+                      a >= row.start, b <= row.end, b >= a else { throw TranscriptionError.message("发言人时间或编号无效。") }
             }
-            return TranscriptParagraph(text: row.text, separator: row.separator, start: timed ? row.start : nil, end: timed ? row.end : nil, speakerIDs: row.speakerIDs, alignedStart: timed ? nil : row.alignedStart, alignedEnd: timed ? nil : row.alignedEnd)
+            // 边界不可靠时仍保留真实的语音锚点，供显示层补单调估算时间；不冒充整句时间。
+            let anchor: Double? = timed ? nil : (row.start.isFinite && row.start >= 0 ? row.start : nil)
+            return TranscriptParagraph(text: row.text, separator: row.separator, start: timed ? row.start : nil, end: timed ? row.end : nil, speakerIDs: row.speakerIDs, alignedStart: timed ? nil : row.alignedStart, alignedEnd: timed ? nil : row.alignedEnd, timingAnchor: anchor)
         }
         for pair in zip(response.paragraphs, response.paragraphs.dropFirst()) where pair.1.start < pair.0.start - 0.15 {
             throw TranscriptionError.message("时间戳分段顺序不一致，已保留正文。")
