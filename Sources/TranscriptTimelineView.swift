@@ -293,8 +293,7 @@ struct TranscriptTimelineView: View {
         }
     }
     private func displayTime(_ paragraph: TranscriptParagraph) -> String {
-        let prefix = paragraph.timingEstimated == true ? "≈" : ""
-        return prefix + clock(paragraph.start ?? 0)
+        clock(paragraph.start ?? 0)
     }
     private func clock(_ value: Double) -> String {
         let seconds = Int(max(0, value))
@@ -324,7 +323,7 @@ struct TranscriptParagraphEditor: View {
             if failed { TalkTuckInfo(text: L10n.text("尚未保存，输入仍保留，请重试。"), warning: true) }
             HStack {
                 if let start = paragraph.start, let end = paragraph.end {
-                    Text((paragraph.timingEstimated == true ? "≈" : "") + String(format: "%02d:%02d—%02d:%02d", Int(start) / 60, Int(start) % 60, Int(end) / 60, Int(end) % 60) + (speakerName.isEmpty ? "" : " · " + speakerName)).font(AppTypography.secondary).foregroundStyle(.secondary)
+                    Text(String(format: "%02d:%02d—%02d:%02d", Int(start) / 60, Int(start) % 60, Int(end) / 60, Int(end) % 60) + (speakerName.isEmpty ? "" : " · " + speakerName)).font(AppTypography.secondary).foregroundStyle(.secondary)
                 }
                 Spacer(); Button(L10n.text("保存")) { failed = !save(draft) }.buttonStyle(TalkTuckPrimaryButtonStyle()).keyboardShortcut(.defaultAction)
             }

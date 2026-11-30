@@ -2,7 +2,7 @@ import Foundation
 
 /// 逐词对齐失败时，用可靠锚点为每一段补一个单调的估算时间。
 /// 只处理有音频归属的段落；没有音频的旧正文保持无时间。
-/// 估算只保证顺序和大致位置，不伪装成逐词对齐结果，调用方需用 ≈ 标记。
+/// 估算只保证顺序和大致位置，不伪装成逐词对齐结果，调用方按普通时间显示。
 enum TranscriptTimingEstimator {
     private static let minimumDuration = 0.35
     private static let maximumDuration = 20.0
