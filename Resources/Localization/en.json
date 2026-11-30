@@ -1318,5 +1318,7 @@
   "手机未检测到语音": "No speech detected on phone",
   "手机转录失败": "Phone transcription failed",
   "手机缺少转录模型": "Phone transcription model unavailable",
-  "手机转录已中断": "Phone transcription interrupted"
+  "手机转录已中断": "Phone transcription interrupted",
+  "已就绪，可开始录音": "Ready to record",
+  "正在恢复录音数据": "Recovering recording data"
 }

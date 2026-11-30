@@ -75,7 +75,9 @@ struct TalkTuckApp: App {
                 SettingsLink { Text(L10n.text("设置…")) }.keyboardShortcut(",")
             }
         }
-        MenuBarExtra(isInserted: Binding(get: { state.miniMode || state.recording || state.preparing || state.busy || state.recoveryBusy }, set: { _ in })) {
+        // 菜单栏状态项常驻：启动即插入，空闲时也能从菜单栏开始录音。
+        // 是否显示交给系统「设置 → 菜单栏 → TalkTuck」开关，App 不再按录音状态自动摘除。
+        MenuBarExtra(isInserted: .constant(true)) {
             RecordingMenuBarView(state: state)
         } label: {
             Label(L10n.text(state.recording ? (state.paused ? "录音已暂停" : state.recordingIsMuted ? "静音录制" : "正在录音") : state.locked ? "正在处理录音" : "TalkTuck"), systemImage: state.recording ? (state.paused ? "pause.circle" : "record.circle") : "waveform")

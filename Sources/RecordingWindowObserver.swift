@@ -41,8 +41,16 @@ struct RecordingWindowObserver: NSViewRepresentable {
 
 struct RecordingMenuBarView: View {
     @ObservedObject var state: AppState
+    /// 常驻后空闲态也要有准确标题，不能把待机显示成“正在处理转录任务”。
+    private var headline: String {
+        if state.recording { return L10n.text(state.paused ? "录音已暂停" : "正在录音") }
+        if state.preparing { return L10n.text("正在准备或保存录音") }
+        if state.recoveryBusy { return L10n.text("正在恢复录音数据") }
+        if state.busy { return L10n.text("正在处理转录任务") }
+        return L10n.text("已就绪，可开始录音")
+    }
     var body: some View {
-        Text(state.recording ? (state.paused ? "录音已暂停" : "正在录音") : state.preparing ? "正在准备或保存录音" : "正在处理转录任务").font(.headline)
+        Text(headline).font(.headline)
         if state.recording {
             Text(L10n.text("实时转录"))
             Text("已录制 \(state.elapsed / 60) 分 \(state.elapsed % 60) 秒")
@@ -51,7 +59,7 @@ struct RecordingMenuBarView: View {
         Divider()
         Button("打开录音窗口") { if state.recording { state.returnToRecording() } else { state.showRecordingWindow() } }
         Button("显示 mini 录音条") { state.showMiniRecorder() }
-        if !state.locked && state.miniMode { Button("开始新录音") { state.toggleRecording() } }
+        if !state.locked { Button(L10n.text("开始录音")) { state.toggleRecording() } }
         if state.recording {
             Button(state.paused ? (state.canRetryMicrophone ? "重试并继续" : "继续录音") : "暂停录音") { state.pauseRecording() }
                 .disabled(state.preparing || (state.recordingIssue != nil && !state.canRetryMicrophone))
