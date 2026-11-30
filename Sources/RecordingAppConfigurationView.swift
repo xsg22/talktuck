@@ -5,6 +5,7 @@ struct RecordingAppConfigurationView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject private var appAppearance = AppAppearance.shared
     @ObservedObject var state: AppState
+    @ObservedObject private var updates = UpdateChecker.shared
     @State private var section = "recording"
     @State private var showingSpeechModels = false
     @State private var newHotword = ""
@@ -12,7 +13,7 @@ struct RecordingAppConfigurationView: View {
     init(state: AppState, initialSection: String = "recording") {
         self.state = state; _section = State(initialValue: initialSection)
     }
-    private let sections = [("recording", "录音与转录", "waveform"), ("models", "本地模型", "cpu"), ("hotwords", "个人热词", "text.book.closed"), ("lan", "iPhone 同步", "iphone"), ("talktuck", "TalkTuck 账号", "person.crop.circle"), ("accounts", "第三方账号", "link"), ("data", "Agent 与数据", "externaldrive")]
+    private let sections = [("recording", "录音与转录", "waveform"), ("models", "本地模型", "cpu"), ("hotwords", "个人热词", "text.book.closed"), ("lan", "iPhone 同步", "iphone"), ("accounts", "第三方账号", "link"), ("data", "Agent 与数据", "externaldrive"), ("about", "关于", "info.circle")]
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
@@ -37,14 +38,15 @@ struct RecordingAppConfigurationView: View {
                     case "models": models
                     case "hotwords": hotwordSettings
                     case "lan": MacLANSyncView(state: state)
-                    case "talktuck": talkTuckAccount
                     case "accounts": accounts
                     case "data": data
+                    case "about": about
                     default: recording
                     }
                 }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
             }.background(TalkTuckTheme.surface)
         }.frame(width: 920, height: 632).font(AppTypography.body)
+            .background(SettingsWindowTitle(title: L10n.text("设置")).frame(width: 0, height: 0))
             .buttonStyle(TalkTuckSecondaryButtonStyle()).tint(TalkTuckTheme.accent)
             .sheet(isPresented: $showingSpeechModels) {
                 VStack(alignment: .leading, spacing: 20) {
@@ -167,25 +169,9 @@ struct RecordingAppConfigurationView: View {
                     }
                 }
             }
-            TalkTuckCard {
-                HStack {
-                    Text(L10n.text(state.hotwordSync.status)).font(AppTypography.secondary)
-                    Spacer()
-                    if state.cloudAccount.isSignedIn { Button(L10n.text("立即同步")) { Task { await state.hotwordSync.synchronize() } }.disabled(state.hotwordSync.syncing) }
-                    else { Button(L10n.text("登录 TalkTuck")) { section = "talktuck" } }
-                }
-                Text(L10n.text("登录 TalkTuck 后，仅已确认热词自动同步；候选词和录音不会因热词同步而上传。"))
-                    .font(AppTypography.secondary).foregroundStyle(.secondary)
-            }
         }
     }
 
-    private var talkTuckAccount: some View {
-        Group {
-            TalkTuckPageHeader(title: L10n.text("TalkTuck 账号"), subtitle: L10n.text("管理 TalkTuck 账号与个人热词。")) { EmptyView() }
-            TalkTuckAccountPanel(store: state.cloudAccount).disabled(state.locked)
-        }
-    }
 
     private var accounts: some View {
         Group {
@@ -225,9 +211,71 @@ struct RecordingAppConfigurationView: View {
             }
         }
     }
+    private var about: some View {
+        Group {
+            TalkTuckPageHeader(title: L10n.text("关于 TalkTuck"), subtitle: L10n.text("查看当前版本，并检查是否有新的安装包。")) { EmptyView() }
+            TalkTuckCard(spacing: 12) {
+                HStack {
+                    Text(L10n.text("当前版本")).font(AppTypography.body)
+                    Spacer()
+                    Text("\(UpdateChecker.currentVersion)（\(String(UpdateChecker.currentBuild))）")
+                        .font(AppTypography.secondary).foregroundStyle(.secondary)
+                }
+                Divider()
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(TalkTuckTheme.accent)
+                    Text(updateStatusText).font(AppTypography.secondary)
+                    Spacer()
+                    Button(L10n.text("检查更新")) { Task { await updates.check() } }
+                        .disabled(updates.status == .checking)
+                }
+                if let release = updates.available {
+                    HStack {
+                        Button(L10n.text("下载新版本")) { NSWorkspace.shared.open(release.downloadURL) }
+                        Button(L10n.text("查看版本说明")) { NSWorkspace.shared.open(release.pageURL) }.buttonStyle(.link)
+                    }
+                }
+                if updates.status == .checking { ProgressView().controlSize(.small) }
+            }
+            TalkTuckInfo(text: L10n.text("检查更新只读取公开的发布信息，不上传任何内容。"))
+        }
+    }
+
+    private var updateStatusText: String {
+        switch updates.status {
+        case .idle: return L10n.text("尚未检查更新")
+        case .checking: return L10n.text("正在检查更新…")
+        case .upToDate: return L10n.text("已是最新版本")
+        case .available(let release): return L10n.format("有新版本 {0} 可用。", release.displayVersion)
+        case .failed: return L10n.text("检查更新失败，请稍后再试。")
+        }
+    }
+
     @ViewBuilder private var agentActions: some View {
         Button(L10n.text("打开数据目录")) { state.revealAgentData() }
         Button(L10n.text("重新发布快照")) { state.republishAgentData() }.disabled(state.locked)
+    }
+}
+
+private struct SettingsWindowTitle: NSViewRepresentable {
+    let title: String
+
+    func makeNSView(context: Context) -> WindowTitleView { WindowTitleView() }
+
+    func updateNSView(_ view: WindowTitleView, context: Context) {
+        view.windowTitle = title
+    }
+
+    final class WindowTitleView: NSView {
+        var windowTitle = "" { didSet { updateTitle() } }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateTitle()
+        }
+        private func updateTitle() {
+            guard !windowTitle.isEmpty else { return }
+            window?.title = windowTitle
+        }
     }
 }
 

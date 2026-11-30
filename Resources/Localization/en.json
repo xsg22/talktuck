@@ -1320,5 +1320,22 @@
   "手机缺少转录模型": "Phone transcription model unavailable",
   "手机转录已中断": "Phone transcription interrupted",
   "已就绪，可开始录音": "Ready to record",
-  "正在恢复录音数据": "Recovering recording data"
+  "正在恢复录音数据": "Recovering recording data",
+  "关于": "About",
+  "关于 TalkTuck": "About TalkTuck",
+  "查看当前版本，并检查是否有新的安装包。": "Check the current version and look for a newer installer.",
+  "当前版本": "Current version",
+  "检查更新": "Check for updates",
+  "尚未检查更新": "Not checked yet",
+  "正在检查更新…": "Checking for updates…",
+  "已是最新版本": "You're up to date",
+  "有新版本 {0} 可用。": "Version {0} is available.",
+  "检查更新失败，请稍后再试。": "Couldn't check for updates. Try again later.",
+  "下载新版本": "Download update",
+  "查看版本说明": "View release notes",
+  "检查更新只读取公开的发布信息，不上传任何内容。": "Update checks only read public release information; nothing is uploaded.",
+  "录音、第三方账号与 Agent": "Recording, third-party accounts and agents",
+  "更新不会改动已有录音和资料。": "Updating keeps your existing recordings and data.",
+  "查看更新": "View update",
+  "关闭更新提醒": "Dismiss update notice"
 }

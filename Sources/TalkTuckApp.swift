@@ -101,10 +101,11 @@ struct MainView: View {
     @State private var batchIDs = Set<UUID>()
     @FocusState private var editingTitle: Bool
     @State private var showingFeedback = false
-    @State private var showingAccount = false
     @State private var filter = "全部"
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var windowWidth: CGFloat = 1440
+    @ObservedObject private var updates = UpdateChecker.shared
+    @State private var dismissedUpdateTag: String?
     init(state: AppState, initialFilter: String = "全部") {
         self.state = state; _filter = State(initialValue: initialFilter)
     }
@@ -194,7 +195,7 @@ struct MainView: View {
                     .disabled(!state.canBrowseRecordings)
                 HStack(spacing: 16) {
                     SettingsLink { Label(L10n.text("设置"), systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 32, alignment: .leading) }
-                        .buttonStyle(.plain).help(L10n.text("录音、TalkTuck 账号、第三方账号与 Agent"))
+                        .buttonStyle(.plain).help(L10n.text("录音、第三方账号与 Agent"))
                 }.font(AppTypography.secondary).fixedSize(horizontal: false, vertical: true)
 
             }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -202,6 +203,7 @@ struct MainView: View {
                 .navigationSplitViewColumnWidth(windowWidth <= 1100 ? 260 : 280)
         } detail: {
             VStack(alignment: .leading, spacing: 12) {
+                if let release = updates.available, dismissedUpdateTag != release.tag { updateBanner(release) }
                 if filter == "回收站" {
                     RecordingTrashView(state: state) { filter = "全部" }
                 } else if emptyFilter {
@@ -222,7 +224,7 @@ struct MainView: View {
                     missingMicrophoneView
                 } else if state.current != nil {
                     meetingToolbar
-                    if state.canShowAgentOnboarding && !delivering && !recovering && !showingAccount {
+                    if state.canShowAgentOnboarding && !delivering && !recovering {
                         TalkTuckCard(quiet: true) { AgentConnectionView(state: state, onboarding: true) }
                     }
                     if let issue = state.recordingIssue, state.isViewingRecording {
@@ -290,26 +292,9 @@ struct MainView: View {
                 Button { showingFeedback = true } label: {
                     Label(L10n.text("意见反馈"), systemImage: "headphones")
                 }.help(L10n.text("意见反馈"))
-                TalkTuckAccountToolbarButton(store: state.cloudAccount) { showingAccount = true }
             }
         }
         .sheet(isPresented: $showingFeedback) { FeedbackMailView() }
-        .sheet(isPresented: $showingAccount) {
-            VStack(alignment: .trailing, spacing: 0) {
-                Button { showingAccount = false } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.text("关闭"))
-                    .help(L10n.text("关闭"))
-                    .keyboardShortcut(.cancelAction)
-                    .padding(.top, 16).padding(.trailing, 20)
-                RecordingAppConfigurationView(state: state, initialSection: "talktuck")
-            }
-        }
         .overlay(alignment: .bottom) {
             if state.recording && !state.miniMode && (state.showsInlineRecorder || emptyFilter || filter == "回收站") && !missingMicrophone, let controller = state.miniController {
                 MiniRecordingView(state: state, controller: controller, inline: true).padding(.bottom, 28)
@@ -325,6 +310,7 @@ struct MainView: View {
                 .onChange(of: geometry.size.width) { _, width in windowWidth = width }
         })
         .onAppear { state.openRecordingWindow = { openWindow(id: "recordings") }; feedbackDiagnosticLog.notice("Main window opened") }
+        .task { await updates.checkIfDue() }
         .onChange(of: state.recording) { _, recording in
             feedbackDiagnosticLog.notice("Recording active: \(recording, privacy: .public)")
             FeedbackDiagnostics.shared.record("recording", "active-changed", fields: ["active": recording])
@@ -353,6 +339,27 @@ struct MainView: View {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
             } : nil)
         }
+    }
+
+    private func updateBanner(_ release: UpdateChecker.AvailableRelease) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.down.circle.fill").font(.system(size: 16)).foregroundStyle(accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.format("有新版本 {0} 可用。", release.displayVersion)).font(.system(size: 13, weight: .semibold))
+                Text(L10n.text("更新不会改动已有录音和资料。")).font(AppTypography.secondary).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button(L10n.text("查看更新")) { NSWorkspace.shared.open(release.pageURL) }
+            Button { dismissedUpdateTag = release.tag } label: {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                    .frame(width: 22, height: 22).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(.secondary)
+                .accessibilityLabel(L10n.text("关闭更新提醒"))
+                .help(L10n.text("关闭更新提醒"))
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(accent.opacity(0.18), lineWidth: 1))
     }
 
     private var organizationFilters: some View {
@@ -663,20 +670,6 @@ struct MainView: View {
     private func clock(_ value: Double) -> String {
         let seconds = Int(max(0, value))
         return seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60) : String(format: "%02d:%02d", seconds / 60, seconds % 60)
-    }
-}
-
-private struct TalkTuckAccountToolbarButton: View {
-    @ObservedObject var store: TalkTuckAccountStore
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label(L10n.text(store.isSignedIn ? "TalkTuck 账号" : "登录 TalkTuck"),
-                  systemImage: store.isSignedIn ? "person.crop.circle.fill" : "person.crop.circle")
-        }
-        .help(L10n.text(store.isSignedIn ? "TalkTuck 账号" : "登录 TalkTuck"))
-        .accessibilityIdentifier("talktuck-account-entry")
     }
 }
 
