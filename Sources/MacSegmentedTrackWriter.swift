@@ -70,7 +70,10 @@ final class MacSegmentedSourceWriter {
         track = try MacSegmentedTrackWriter(directory: directory, recordingID: recordingID, streamID: streamID, startFrame: startFrame, onSealed: onSealed)
     }
     func append(_ buffer: AVAudioPCMBuffer, offset: TimeInterval) throws {
-        guard !paused, offset.isFinite, offset >= 0, buffer.format.sampleRate > 0,
+        // 暂停期间到达的缓冲是正常时序（例如暂停瞬间仍在途的 tap 回调），直接丢弃；
+        // 这里不能当作文件损坏上报，否则停止录音时会把误报显示给用户。
+        guard !paused else { return }
+        guard offset.isFinite, offset >= 0, buffer.format.sampleRate > 0,
               offset <= Double(Int64.max / 16_000) else { throw CocoaError(.fileReadCorruptFile) }
         let discontinuity = expectedSourceTime.map { abs(offset - $0) > 0.01 } ?? false
         if converter == nil || sourceFormat != buffer.format || discontinuity {
