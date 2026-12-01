@@ -11,7 +11,15 @@ enum TranscriptionError: LocalizedError {
         case .unsafeRecovery: return L10n.text("部分音频暂时无法可靠识别。原录音和已有文字已保留，请检查音频后重试。")
         }
     }
+    /// 内置 Python 与当前系统不兼容时，dyld 的报错会混在子进程日志里。
+    /// 直接翻译成可行动的说明，别让用户对着 PYI 堆栈反复重试。
+    static func runtimeIssue(in log: String) -> String? {
+        let text = log.lowercased()
+        guard text.contains("failed to load python shared library") || text.contains("symbol not found: _dup3") || text.contains("newer than running os") else { return nil }
+        return L10n.text("内置语音引擎无法在当前 macOS 版本启动：引擎要求的最低系统高于本机。录音、已有文字和实时预览均已保留，重试不会生效；请更新到修复版本后再生成定稿。")
+    }
     static func workerFailure(stage:String, status:Int32, details:String) -> TranscriptionError {
+        if let issue = runtimeIssue(in: details) { return .message(issue) }
         let text=details.lowercased()
         if text.contains("local fallback unavailable for this language") {
             return .message(L10n.text("Qwen 分段识别未完成，当前语言不支持本地备用识别。原录音和已有文字已保留，可更换语言后重试。"))

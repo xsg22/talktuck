@@ -671,6 +671,10 @@ final class AppState: ObservableObject {
             queueEvent("transcription-blocked", id: record.id, phase: "preflight", outcome: "engine-unavailable")
             error = "安装包缺少转录引擎。"; return
         }
+        if let issue = ASRResources.qwenRuntimeIssue {
+            queueEvent("transcription-blocked", id: record.id, phase: "preflight", outcome: "engine-incompatible")
+            error = issue; return
+        }
         guard saveEdits() else { queueEvent("transcription-blocked", id: record.id, phase: "save", outcome: "save-failed"); return }
         if selection == record.id { stopPlayback() }
         record = history.first(where: { $0.id == record.id }) ?? record
@@ -940,6 +944,7 @@ final class AppState: ObservableObject {
                   ASRResources.paraformer != nil, ASRResources.executable("paraformer-live") != nil else {
                 error = "语音引擎缺失，请重新安装 App。"; return
             }
+            if let issue = ASRResources.qwenRuntimeIssue { error = issue; return }
         }
         if continuing && current == nil { return }
         // Preserve legacy continuous-recording recovery; all new recordings share one pipeline.

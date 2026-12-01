@@ -58,6 +58,8 @@ otool -L "$app/Contents/Resources/Integrations/lark-cli" | tail -n +2 >> .build/
 if rg '/opt/homebrew|/Users/' .build/engine-linkage.txt; then
     print -u2 '推理引擎依赖本机第三方动态库，不能独立分发'; exit 1
 fi
+# 内置 Python 的 minos 决定 App 能装到哪些系统；越界必须在打包阶段拦下，不能等到发版。
+/bin/zsh Scripts/check-minimum-system-version.zsh "$app"
 if [[ "${TALKTUCK_APP_ONLY:-0}" == 1 ]]; then
     print "App 构建完成：$app"
     exit 0

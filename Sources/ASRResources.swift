@@ -21,6 +21,21 @@ enum ASRResources {
               FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
         return url
     }
+    /// 启动前探测内置运行时能否在本机加载：引擎若因系统版本过低而 dyld 失败，
+    /// 每次定稿都会以 255 退出。提前发现就能在录音前说明，而不是录完才失败。
+    static let qwenRuntimeIssue: String? = {
+        guard let target = executable("qwen-asr") else { return L10n.text("安装包缺少转录引擎，请重新安装 App。") }
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = target
+        process.arguments = []
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return L10n.text("语音引擎无法启动，请重新安装 App。") }
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return TranscriptionError.runtimeIssue(in: String(decoding: output, as: UTF8.self))
+    }()
     private static func checked(_ directory: String, files: [String]) -> URL? {
         let url = root.appendingPathComponent(directory, isDirectory: true)
         guard let manifest = try? ASRModelManifest.load(),

@@ -42,10 +42,15 @@ assert value['skill']['files']['SKILL.md'] and json.loads(value['skill']['files'
 PY
     [[ -x "$bundle/Contents/Resources/Engine/ASR/qwen-asr" ]]
     [[ -x "$bundle/Contents/Resources/Engine/ASR/paraformer-live" ]]
-    [[ -f "$bundle/Contents/Resources/Engine/ASR/_internal/Python.framework/Versions/3.12/Python" ]]
+    # PyInstaller 的内置 Python 可能是 framework，也可能是独立的 libpython3.12.dylib；
+    # 两种布局都接受，但必须存在，且最终要过最低系统版本校验。
+    [[ -n "$(find "$bundle/Contents/Resources/Engine/ASR/_internal" -type f \
+        \( -name 'libpython3.12.dylib' -o \( -name Python -path '*Python.framework/Versions/3.12/Python' \) \) \
+        -print -quit 2>/dev/null)" ]]
     [[ -f "$bundle/Contents/Resources/ASRModels.json" ]]
     [[ -f "$bundle/Contents/Resources/Localization/en.json" ]]
     cmp Resources/Localization/en.json "$bundle/Contents/Resources/Localization/en.json"
+    /bin/zsh Scripts/check-minimum-system-version.zsh "$bundle"
 }
 
 verify_app "$appBundle"
