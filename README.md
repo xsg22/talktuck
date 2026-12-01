@@ -6,7 +6,7 @@
 
 [产品介绍](https://xueshengguo.com/apps/talktuck/) · [个人主页](https://xueshengguo.com/) · [GitHub Releases](https://github.com/xsg22/talktuck/releases)
 
-**[下载 0.18.0（2134）功能验证版](https://github.com/xsg22/talktuck/releases/tag/v0.18.0-preview.2134)** · [PKG 直接下载](https://github.com/xsg22/talktuck/releases/download/v0.18.0-preview.2134/TalkTuck-0.18.0-arm64.pkg) · [SHA-256](https://github.com/xsg22/talktuck/releases/download/v0.18.0-preview.2134/TalkTuck-0.18.0-arm64.pkg.sha256)
+**[下载 0.18.0（2135）预览版](https://github.com/xsg22/talktuck/releases/tag/v0.18.0-preview.2135)** · [PKG 直接下载](https://github.com/xsg22/talktuck/releases/download/v0.18.0-preview.2135/TalkTuck-0.18.0-arm64.pkg) · [SHA-256](https://github.com/xsg22/talktuck/releases/download/v0.18.0-preview.2135/TalkTuck-0.18.0-arm64.pkg.sha256)
 
 适用于 Apple Silicon、macOS 14 或更新版本。Python 3.12 和语音引擎随包提供，首次使用仍需下载模型。当前发布为主功能验证版，采用本地签名，尚未 Apple 公证。
 

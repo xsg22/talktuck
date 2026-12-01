@@ -60,10 +60,12 @@
     zsh Scripts/publish-functional-release.zsh v0.18.0-functional.N
     ```
     脚本要求：工作区干净、标签匹配 `v<当前版本>-functional.<正整数>`（`N` 人工递增、不复用）、`check-functional-acceptance.py` 通过、同名标签必须指向同一提交。推送后由 CI 发布。
-11. **GitHub 发布（CI 执行，不要手工绕过）**：`.github/workflows/build-release-assets.yml`，`runs-on: xcode-27`，tag 推送触发。流程：功能门禁 → 22 组回归 → `TALKTUCK_STAGE_ONLY=1` 构建 → `verify-release.zsh` → 上传 artifact → 下载后 `sha256sum -c` → `gh release create --prerelease`。
-    - 资产固定四个：`TalkTuck-<版本>-arm64.dmg`、`.dmg.sha256`、`.pkg`、`.pkg.sha256`。
-    - 发布说明来源：推送通道用 `Docs/releases/functional-preview.md`；`workflow_dispatch` + `publish_release=true` 通道走 UI 门禁、用内联英文说明。
-    - 不要在本地 `gh release create` 顶替 CI：会缺 CI 构建、回归和包校验证据。
+11. **GitHub 发布（两条通道，别混用）**：
+    - **functional 通道** `v<版本>-functional.N`：由 CI 执行。`.github/workflows/build-release-assets.yml`，`runs-on: xcode-27`，tag 推送触发。流程：功能门禁 → 22 组回归 → `TALKTUCK_STAGE_ONLY=1` 构建 → `verify-release.zsh` → 上传 artifact → 下载后 `sha256sum -c` → `gh release create --prerelease`。`workflow_dispatch` + `publish_release=true` 是另一条手动通道，走 UI 门禁。
+    - **preview 通道** `v<版本>-preview.<构建号>`：工作流只匹配 `*-functional.*`，所以这条不触发 CI，也不要求功能证据。既有做法（2129–2134 都是这样发的）是本地候选包 + 手动 `gh release create --prerelease`，正文用 `Docs/releases/<版本>-preview-<构建号>.md`。**这条通道只能标成预览，不能宣称通过功能验收。**
+    - 两条通道的资产都是四个：`TalkTuck-<版本>-arm64.dmg`、`.dmg.sha256`、`.pkg`、`.pkg.sha256`。
+    - 发布说明来源：functional 推送通道用 `Docs/releases/functional-preview.md`；preview 通道用对应的 `<版本>-preview-<构建号>.md`。
+    - 不要用本地 `gh release create` 去冒充 functional 通道：会缺 CI 构建、回归和包校验证据。
 12. **发布后核验（用真实下载的字节，不能拿本地包冒充）**：
     ```zsh
     python3 Scripts/download-release-assets.py v0.18.0-functional.N \
