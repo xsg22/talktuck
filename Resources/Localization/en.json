@@ -1339,5 +1339,9 @@
   "录音、第三方账号与 Agent": "Recording, third-party accounts and agents",
   "更新不会改动已有录音和资料。": "Updating keeps your existing recordings and data.",
   "查看更新": "View update",
-  "关闭更新提醒": "Dismiss update notice"
+  "关闭更新提醒": "Dismiss update notice",
+  "部分段落尚未确认发言人，正文与时间已保留。": "Some paragraphs have unconfirmed speakers; the text and timing are preserved.",
+  "内置语音引擎无法在当前 macOS 版本启动：引擎要求的最低系统高于本机。录音、已有文字和实时预览均已保留，重试不会生效；请更新到修复版本后再生成定稿。": "The built-in speech engine cannot start on this macOS version: it requires a newer system than this Mac. Recordings, existing text and live previews are preserved; retrying will not help. Update to a fixed release before generating a final transcript.",
+  "安装包缺少转录引擎，请重新安装 App。": "The app package is missing the transcription engine. Please reinstall the app.",
+  "语音引擎无法启动，请重新安装 App。": "The speech engine could not start. Please reinstall the app."
 }
