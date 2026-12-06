@@ -4,7 +4,7 @@
 
 本仓库公开 TalkTuck 的 macOS 原生客户端、构建脚本与相关文档。iPhone、Apple Watch 和服务端属于独立工程。
 
-[产品介绍](https://xueshengguo.com/apps/talktuck/) · [个人主页](https://xueshengguo.com/) · [GitHub Releases](https://github.com/xsg22/talktuck/releases)
+[TalkTuck 官网](https://talktuck.tech/) · [iPhone 与 Apple Watch](https://apps.apple.com/cn/app/talktuck/id6833743118) · [个人主页](https://xueshengguo.com/) · [GitHub Releases](https://github.com/xsg22/talktuck/releases)
 
 **[下载 0.18.0（2135）预览版](https://github.com/xsg22/talktuck/releases/tag/v0.18.0-preview.2135)** · [PKG 直接下载](https://github.com/xsg22/talktuck/releases/download/v0.18.0-preview.2135/TalkTuck-0.18.0-arm64.pkg) · [SHA-256](https://github.com/xsg22/talktuck/releases/download/v0.18.0-preview.2135/TalkTuck-0.18.0-arm64.pkg.sha256)
 
