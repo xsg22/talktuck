@@ -103,7 +103,8 @@ final class LivePreviewRefiner: @unchecked Sendable {
                 lock.lock(); if stopped { lock.unlock(); return }; runningEngine = engine; lock.unlock()
                 defer { lock.lock(); runningEngine = nil; lock.unlock() }
                 NSLog("TalkTuck live refinement: recognition started")
-                let output = try engine.transcribe(audio: url, model: model, executable: executable, language: language, hotwords: hotwords, context: context, offlineWindows:true, windowSeconds:policy.liveMaximumSeconds, overlapSeconds:0)
+                let relevant = ConfirmedVocabulary.hints(hotwords, title: context, preview: rows.map(\.text).joined(separator: " "), language: language)
+                let output = try engine.transcribe(audio: url, model: model, executable: executable, language: language, hotwords: relevant, context: context, offlineWindows:true, windowSeconds:policy.liveMaximumSeconds, overlapSeconds:0)
                 lock.lock(); let allowed = !stopped; lock.unlock()
                 if allowed && !output.paragraphs.isEmpty { NSLog("TalkTuck live refinement: recognition completed"); onResult(rows, output.paragraphs) }
                 else if allowed { onFailure("emptyResult"); NSLog("TalkTuck live refinement: empty result") }

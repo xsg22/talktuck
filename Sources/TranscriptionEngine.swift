@@ -564,7 +564,11 @@ final class TranscriptionEngine: @unchecked Sendable {
         try run(executable,["--crop-speakers",directory.appendingPathComponent("alignment.json").path,directory.appendingPathComponent("diarization.json").path,String(trimBefore),prior.path,out.path],directory:directory,stage:"核对分批边界")
         let data=try Data(contentsOf:out)
         guard let value=try JSONSerialization.jsonObject(with:data)as? [String:Any],let text=value["text"]as? String else { throw TranscriptionError.message("定稿边界数据无效。") }
-        return TranscriptionOutput(text:text,subtitles:"",paragraphs:try Self.decodeSpeakerParagraphs(data,text:text))
+        // The crop worker returns only the owned suffix. Read the immutable
+        // alignment from this same attempt, never from a different capture.
+        let source = directory.appendingPathComponent("alignment.json")
+        return TranscriptionOutput(text: text, subtitles: "", paragraphs: try Self.decodeSpeakerParagraphs(
+            data, text: text, sourceAlignment: try? Data(contentsOf: source)))
     }
 
     /// Retry only the left seam's alignment. Recognition, global voice state
@@ -598,7 +602,7 @@ final class TranscriptionEngine: @unchecked Sendable {
         throw lastError
     }
 
-    private static func decodeSpeakerParagraphs(_ data: Data, text: String) throws -> [TranscriptParagraph] {
+    static func decodeSpeakerParagraphs(_ data: Data, text: String, sourceAlignment: Data? = nil) throws -> [TranscriptParagraph] {
         struct Response: Decodable {
             struct Row: Decodable { let text: String; let separator: String; let start: Double; let end: Double; let speakerIDs: [String]; let timingUncertain: Bool?; let alignedStart: Double?; let alignedEnd: Double? }
             let paragraphs: [Row]
@@ -624,7 +628,62 @@ final class TranscriptionEngine: @unchecked Sendable {
         for pair in zip(response.paragraphs, response.paragraphs.dropFirst()) where pair.1.start < pair.0.start - 0.15 {
             throw TranscriptionError.message("时间戳分段顺序不一致，已保留正文。")
         }
-        return TranscriptReadability.groups(rows).map(\.combined)
+        var grouped = TranscriptReadability.groups(rows).map(\.combined)
+        attachWordStarts(from: sourceAlignment ?? data, cropped: sourceAlignment != nil, to: &grouped)
+        return grouped
+    }
+
+    /// Word timing is optional. A mismatched seam, incomplete evidence or
+    /// malformed token must not invalidate a successfully recognized paragraph.
+    private static func attachWordStarts(from data: Data, cropped: Bool, to rows: inout [TranscriptParagraph]) {
+        struct Alignment: Decodable {
+            struct Word: Decodable {
+                let text: String
+                let separator: String?
+                let start: Double
+                let end: Double
+                let timingUncertain: Bool?
+            }
+            let alignedWords: [Word]
+        }
+        guard !rows.isEmpty, let words = try? JSONDecoder().decode(Alignment.self, from: data).alignedWords,
+              !words.isEmpty else { return }
+        // Match backwards so a dropped overlap can only be a whole prefix.
+        // Compare exact bytes, including separators. Never search by word value
+        // alone, which could bind repeated phrases to the wrong occurrence.
+        var cursor = words.count
+        var timings = [[Int]](repeating: [], count: rows.count)
+        for i in rows.indices.reversed() {
+            let row = rows[i]
+            let bytes = Array((row.separator + row.text).utf8)
+            let leading = row.separator.utf8.count
+            var limit = bytes.count
+            var nextTime = Double.infinity
+            while limit > 0 {
+                guard cursor > 0 else { return }
+                cursor -= 1
+                let word = words[cursor]
+                let length = word.text.utf8.count
+                guard length > 0, length <= limit,
+                      bytes[(limit-length)..<limit].elementsEqual(word.text.utf8) else { return }
+                limit -= length
+                if let start = row.start, let end = row.end, limit >= leading,
+                   word.timingUncertain != true, word.start.isFinite, word.end.isFinite,
+                   word.start >= start, word.start <= nextTime, word.end > word.start,
+                   word.end <= end + 0.001, word.start - start < 86_400 {
+                    timings[i].append(limit - leading)
+                    timings[i].append(Int(((word.start - start) * 1000).rounded()))
+                    nextTime = word.start
+                }
+                if cropped && i == 0 && limit == 0 { break }
+                let separator = (word.separator ?? "").utf8
+                guard separator.count <= limit,
+                      bytes[(limit-separator.count)..<limit].elementsEqual(separator) else { return }
+                limit -= separator.count
+            }
+        }
+        guard cropped || cursor == 0 else { return }
+        for i in rows.indices where !timings[i].isEmpty { rows[i].wordStarts = timings[i] }
     }
 
     private func captureEvidence(_ source: URL, name: String) throws {

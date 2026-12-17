@@ -64,7 +64,8 @@ struct TranscriptTimelineView: View {
         .onChange(of: selectedRecording) { if selectedRecording { history = false; following = true; state.editingTranscript = false } }
         .onChange(of: history) { following = !history }
         .sheet(item: $editing) { paragraph in
-            TranscriptParagraphEditor(paragraph: paragraph, speakerName: state.current?.displayParagraphSpeaker(paragraph) ?? "", cancel: { editing = nil }, save: { updated in
+            TranscriptParagraphEditor(paragraph: paragraph, speakerName: state.current?.displayParagraphSpeaker(paragraph) ?? "",
+                                      confirmed: state.hotwords.words, language: state.current?.language ?? "", cancel: { editing = nil }, save: { updated in
                 let success = state.editTranscriptParagraph(paragraph.id, text: updated)
                 if success { editing = nil }; return success
             })
@@ -169,20 +170,20 @@ struct TranscriptTimelineView: View {
 
     private func scrollToPlayback(_ proxy: ScrollViewProxy) {
         guard following, !history, !showingLive, state.search.isEmpty,
-              let id = state.playbackCursorID, let record = state.current,
-              let group = TranscriptReadability.groups(record.transcriptParagraphs)
+              let id = state.playbackCursorID,
+              let group = state.readingGroups
                 .first(where: { $0.paragraphs.contains(where: { $0.id == id }) }) else { return }
         proxy.scrollTo(group.id, anchor: .center)
     }
 
     @ViewBuilder private var finalRows: some View {
-        if let record = state.current, record.hasCurrentParagraphs {
+        if let record = state.current, state.currentHasParagraphs {
             if !state.search.isEmpty && !showingLive {
                 ForEach(record.transcriptParagraphs) { paragraph in
                     paragraphRow(paragraph, record: record).id(paragraph.id)
                 }
             } else {
-                ForEach(TranscriptReadability.groups(record.transcriptParagraphs)) { group in
+                ForEach(state.readingGroups) { group in
                     if group.paragraphs.count == 1 { paragraphRow(group.paragraphs[0], record: record) }
                     else {
                         VStack(alignment: .leading, spacing: 4) {
@@ -271,7 +272,8 @@ struct TranscriptTimelineView: View {
             .background(state.playingParagraphID == paragraph.id || state.playbackCursorID == paragraph.id || state.focusedMatch?.id == paragraph.id ? accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 6))
     }
     private func paragraphText(_ paragraph: TranscriptParagraph) -> some View {
-        TranscriptMatch.highlighted(paragraph.text, query: state.search).font(.system(size: 16)).lineSpacing(4).lineLimit(nil).foregroundStyle(TalkTuckTheme.ink)
+        TranscriptMatch.highlighted(paragraph.text, query: state.search,
+            selected: state.focusedMatch?.id == paragraph.id ? state.focusedOccurrence?.lowerBound : nil).font(.system(size: 16)).lineSpacing(4).lineLimit(nil).foregroundStyle(TalkTuckTheme.ink)
             .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
     }
     private func speakerMenu(_ id: String, record: MeetingRecord) -> some View {
@@ -345,9 +347,14 @@ struct TranscriptParagraphEditor: View {
     private let paragraph: TranscriptParagraph
     private let speakerName: String
     @State private var failed = false
+    private let confirmed: [String]
+    private let language: String
+    @State private var suggestions: [ConfirmedVocabulary.Suggestion] = []
     @State private var draft: String
-    init(paragraph: TranscriptParagraph, speakerName: String = "", cancel: @escaping () -> Void, save: @escaping (String) -> Bool) {
+    init(paragraph: TranscriptParagraph, speakerName: String = "", confirmed: [String] = [], language: String = "", cancel: @escaping () -> Void, save: @escaping (String) -> Bool) {
         self.cancel = cancel; self.save = save; self.paragraph = paragraph; self.speakerName = speakerName
+        self.confirmed = confirmed
+        self.language = language
         _draft = State(initialValue: paragraph.text)
     }
     var body: some View {
@@ -357,6 +364,26 @@ struct TranscriptParagraphEditor: View {
                 .scrollContentBackground(.hidden).background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(TalkTuckTheme.border, lineWidth: 1))
                 .accessibilityLabel(L10n.text("段落正文"))
+                .task {
+                    let original = paragraph.text
+                    let options = await Task.detached(priority: .utility) { [confirmed, language] in
+                        ConfirmedVocabulary.suggestions(in: original, words: confirmed, language: language)
+                    }.value
+                    if !Task.isCancelled { suggestions = options }
+                }
+            if let option = suggestions.first(where: { draft.contains($0.original) }) {
+                HStack(spacing: 10) {
+                    Text(L10n.text("词库同音词，核对后再替换")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                    Button {
+                        if let range = draft.range(of: option.original) {
+                            draft.replaceSubrange(range, with: option.replacement)
+                        }
+                    } label: {
+                        Text(verbatim: option.original + " → " + option.replacement).lineLimit(1)
+                    }
+                    Button(L10n.text("忽略")) { suggestions.removeAll { $0 == option } }.buttonStyle(.plain)
+                }
+            }
             if failed { TalkTuckInfo(text: L10n.text("尚未保存，输入仍保留，请重试。"), warning: true) }
             HStack {
                 if let start = paragraph.start, let end = paragraph.end {

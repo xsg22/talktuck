@@ -15,19 +15,24 @@ enum PersonalDestination: String, CaseIterable, Identifiable {
 @MainActor
 final class AppState: ObservableObject {
     @Published var history: [MeetingRecord] = [] {
-        didSet { filteredCache = nil; previewCache.removeAll(); matchCache = nil }
+        didSet {
+            filteredCache = nil
+            previewCache.removeAll()
+            invalidateReadingCache()
+            searchIndex.update(history)
+        }
     }
     @Published private(set) var trashedHistory: [MeetingRecord] = []
     @Published var deletionRequest: MeetingRecord?
     @Published var selection: UUID? {
-        didSet { if selection != oldValue { matchCache = nil; selectedMatch = nil } }
+        didSet { if selection != oldValue { invalidateReadingCache(); selectedMatch = 0 } }
     }
     @Published var text = ""
     @Published var title = ""
     @Published var search = "" {
         didSet {
             filteredCache = nil; previewCache.removeAll()
-            matchCache = nil; selectedMatch = nil
+            matchCache = nil; selectedMatch = 0
         }
     }
     @Published private(set) var organization = LibraryOrganization() { didSet { filteredCache = nil } }
@@ -35,8 +40,34 @@ final class AppState: ObservableObject {
     @Published var groupFilter = "" { didSet { filteredCache = nil } }
     private var filteredCache: [MeetingRecord]?
     private var previewCache: [UUID: TranscriptMatch] = [:]
-    private var matchCache: [TranscriptParagraph]?
-    @Published private var selectedMatch: UUID?
+    let searchIndex = TranscriptSearchIndex()
+    private var matchCache: [TranscriptOccurrence]?
+    @Published private var selectedMatch = 0
+    private var selectionIndex: Int?
+    private var paragraphValidity: Bool?
+    private var groupCache: [TranscriptReadingGroup]?
+
+    private func invalidateReadingCache() {
+        selectionIndex = nil
+        matchCache = nil
+        paragraphValidity = nil
+        groupCache = nil
+    }
+
+    var currentHasParagraphs: Bool {
+        if let paragraphValidity { return paragraphValidity }
+        let valid = current?.hasCurrentParagraphs == true
+        paragraphValidity = valid
+        return valid
+    }
+
+    var readingGroups: [TranscriptReadingGroup] {
+        guard currentHasParagraphs, let current else { return [] }
+        if let groupCache { return groupCache }
+        let groups = TranscriptReadability.groups(current.transcriptParagraphs)
+        groupCache = groups
+        return groups
+    }
     @Published var editingTranscript = false
     @Published var audio: URL?
     @Published var playbackSegment = 0
@@ -101,6 +132,8 @@ final class AppState: ObservableObject {
     }
     @Published private(set) var playbackCursorID: UUID?
     private var playbackRanges: [(id: UUID, range: TranscriptPlaybackRange)] = []
+    private var playbackRangeIndex = 0
+    private var lastPlaybackTime: Double = 0
     @Published var playbackTime: Double = 0
     @Published var playbackDuration: Double = 0
     @Published var showSettings = false
@@ -223,6 +256,27 @@ final class AppState: ObservableObject {
     private let liveCacheBaseURL: URL?
     var model: URL? { speechModels.ready ? ASRResources.qwen : nil }
 
+    // A process launch and pipe read must never be on the capture path. The
+    // result is shared for this app process, including concurrent requests.
+    private let runtimeProbe: @Sendable () -> String?
+    private var runtimeCheck: Task<Void, Never>?
+    private var runtimeIssue: String?
+    @Published private(set) var runtimeChecked = false
+    private var pendingRequest: UUID?
+
+    private func checkRuntime() {
+        guard speechModels.ready, !runtimeChecked, runtimeCheck == nil else { return }
+        let probe = runtimeProbe
+        runtimeCheck = Task { [weak self] in
+            let issue = await Task.detached(priority: .utility, operation: probe).value
+            guard let self else { return }
+            runtimeIssue = issue
+            runtimeChecked = true
+            runtimeCheck = nil
+            startNextQueuedTranscription()
+        }
+    }
+
     var activeRecordingID: UUID? { recordingID ?? (recording ? miniSessionID ?? selection : nil) }
     var recordingRecord: MeetingRecord? { history.first { $0.id == activeRecordingID } }
     var isViewingRecording: Bool { recording && selection == activeRecordingID }
@@ -233,7 +287,12 @@ final class AppState: ObservableObject {
     var displayedLiveText: String { recording && !isViewingRecording ? current?.previewText ?? "" : liveText }
     var displayedLivePartial: String { recording && !isViewingRecording ? "" : livePartial }
     var recordingLiveUtterances: [LiveUtterance] { Array((recordingRecord?.liveUtterances ?? []).filter { $0.end > max(liveSegmentOffset,progressiveFinalizedThrough) + 0.001 }.suffix(200)) }
-    var current: MeetingRecord? { history.first { $0.id == selection } }
+    var current: MeetingRecord? {
+        guard let selection else { return nil }
+        if let i = selectionIndex, history.indices.contains(i), history[i].id == selection { return history[i] }
+        selectionIndex = history.firstIndex { $0.id == selection }
+        return selectionIndex.map { history[$0] }
+    }
     var syncStore: MCPConnectionStore {
         switch syncDestination { case .dingtalk: return dingTalk; case .feishu: return feishu; case .notion: return notion }
     }
@@ -241,11 +300,13 @@ final class AppState: ObservableObject {
     var filteredHistory: [MeetingRecord] {
         if search.isEmpty && groupFilter.isEmpty { return history }
         if let filteredCache { return filteredCache }
+        let query = TranscriptSearchIndex.Query(search)
         let result = history.filter { record in
             let group = organization.group(record.groupID)
             guard groupFilter.isEmpty || (groupFilter == "ungrouped" ? group == nil : group?.id.uuidString == groupFilter) else { return false }
             return search.isEmpty || record.title.localizedStandardContains(search) ||
-                group?.name.localizedStandardContains(search) == true || record.text.localizedStandardContains(search)
+                group?.name.localizedStandardContains(search) == true ||
+                (searchIndex.mayContain(query, in: record) && record.text.localizedStandardContains(search))
         }
         filteredCache = result
         return result
@@ -259,26 +320,27 @@ final class AppState: ObservableObject {
         return result
     }
 
-    var matchingParagraphs: [TranscriptParagraph] {
+    var searchOccurrences: [TranscriptOccurrence] {
         guard !search.isEmpty else { return [] }
         if let matchCache { return matchCache }
-        guard let current, current.hasCurrentParagraphs else { return [] }
-        let rows = current.transcriptParagraphs.filter { $0.text.localizedStandardContains(search) }
-        matchCache = rows
-        return rows
+        guard let current, currentHasParagraphs else { return [] }
+        let matches = TranscriptOccurrence.matches(in: current.transcriptParagraphs, query: search)
+        matchCache = matches
+        return matches
     }
-    var matchIndex: Int {
-        selectedMatch.flatMap { id in matchingParagraphs.firstIndex(where: { $0.id == id }) } ?? 0
+    var matchIndex: Int { searchOccurrences.indices.contains(selectedMatch) ? selectedMatch : 0 }
+    var focusedOccurrence: TranscriptOccurrence? {
+        let hits = searchOccurrences
+        return hits.isEmpty ? nil : hits[matchIndex]
     }
     var focusedMatch: TranscriptParagraph? {
-        let rows = matchingParagraphs
-        return rows.isEmpty ? nil : rows[matchIndex]
+        guard let match = focusedOccurrence else { return nil }
+        return current?.transcriptParagraphs[match.row]
     }
     func moveMatch(_ delta: Int) {
-        let rows = matchingParagraphs
-        guard !rows.isEmpty else { return }
-        let index = (matchIndex + delta % rows.count + rows.count) % rows.count
-        selectedMatch = rows[index].id
+        let count = searchOccurrences.count
+        guard count > 0 else { return }
+        selectedMatch = (matchIndex + delta % count + count) % count
     }
 
     func openSearchResult(_ id: UUID, play: Bool) {
@@ -293,7 +355,7 @@ final class AppState: ObservableObject {
         !recording && !preparing && !quitting && !recoveryBusy && !syncing && library != nil
     }
     @Published private(set) var deferredTranscriptionReason: String?
-    var willDeferTranscription: Bool { busy || continuousProcessing || !speechModels.ready }
+    var willDeferTranscription: Bool { busy || continuousProcessing || !speechModels.ready || !runtimeChecked || runtimeIssue != nil }
     var canImportAudio: Bool { !quitting && !recoveryBusy && (!preparing || recording) }
     var shouldQueueImportedAudio: Bool { recording || preparing || busy || continuousWorker != nil || queuedImportCount > 0 }
     var canRetryMicrophone: Bool { recording && paused && recorder.canRetryMicrophone }
@@ -312,6 +374,7 @@ final class AppState: ObservableObject {
          dingTalkConnection: DingTalkAccountConnection? = nil, feishuConnection: FeishuAccountConnection? = nil,
          notionConnection: NotionAccountConnection? = nil, recorder: MeetingRecorder? = nil,
          cloudAccount: TalkTuckAccountStore? = nil,
+         runtimeProbe: @escaping @Sendable () -> String? = { ASRResources.qwenRuntimeIssue },
          copyImportedAudio: @escaping @Sendable (URL, URL) throws -> Void = { source, destination in
              let fm = FileManager.default
              try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -323,6 +386,7 @@ final class AppState: ObservableObject {
                  meetingOffset: request.meetingOffset, segmenter: request.segmenter,progressive:request.progressive)
          },
          playbackFactory: @escaping @MainActor (URL) throws -> MeetingAudioPlayer = { try MeetingAudioPlayer(contentsOf: $0) }) {
+        self.runtimeProbe = runtimeProbe
         self.copyImportedAudio = copyImportedAudio
         self.captureStarter = captureStarter
         self.playbackFactory = playbackFactory
@@ -348,7 +412,12 @@ final class AppState: ObservableObject {
         }
         speechModels.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &accountSubscriptions)
         speechModels.$ready.removeDuplicates().dropFirst().sink { [weak self] ready in
-            if ready { Task { @MainActor [weak self] in self?.startNextQueuedTranscription() } }
+            if ready {
+                Task { @MainActor [weak self] in
+                    self?.checkRuntime()
+                    self?.startNextQueuedTranscription()
+                }
+            }
         }.store(in: &accountSubscriptions)
         hotwords.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &accountSubscriptions)
         hotwordSync.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &accountSubscriptions)
@@ -392,6 +461,7 @@ final class AppState: ObservableObject {
         talkTuckControlTimer = controlTimer
         RunLoop.main.add(controlTimer, forMode: .common)
         configureLibrarySync()
+        checkRuntime()
         publishRecordingStatus()
         Task { @MainActor [weak self] in self?.startNextQueuedTranscription() }
         // Isolated previews/tests must opt in by injecting their own account store;
@@ -768,7 +838,12 @@ final class AppState: ObservableObject {
             queueEvent("transcription-blocked", id: record.id, phase: "preflight", outcome: "engine-unavailable")
             error = "安装包缺少转录引擎。"; return
         }
-        if let issue = ASRResources.qwenRuntimeIssue {
+        guard runtimeChecked else {
+            pendingRequest = record.id
+            checkRuntime()
+            return
+        }
+        if let issue = runtimeIssue {
             queueEvent("transcription-blocked", id: record.id, phase: "preflight", outcome: "engine-incompatible")
             error = issue; return
         }
@@ -824,7 +899,10 @@ final class AppState: ObservableObject {
         let selectedLanguage = record.language
         let selectedHotwords = hotwords.words
         let allowParaformerFallback = true
-        let initialHotwordContext = record.title + "\n" + (appending ? String(record.text.suffix(1800)) : "")
+        let meetingTitle = record.title
+        let priorText = String(record.text.suffix(1800))
+        let preview = String(record.previewText.suffix(2000))
+        let initialHotwordContext = meetingTitle + "\n" + priorText
         task = Task { [self] in
             let start = Date()
             var textCommitted = false
@@ -842,7 +920,9 @@ final class AppState: ObservableObject {
                     let output = try await withTaskCancellationHandler {
                         try await Task.detached(priority: .userInitiated) {
                             let checkpoint = library.root.appendingPathComponent("TranscriptionCheckpoints", isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true).appendingPathComponent(String(index), isDirectory: true)
-                            return try engine.transcribeBatch(audio: url, model: model, executable: executable, language: selectedLanguage, hotwords: selectedHotwords, context: initialHotwordContext, windowSeconds: ASRWindowPolicy.alignableRecognitionSeconds(ASRWindowPolicy.load(language: selectedLanguage).offlineSeconds), initialOverlapSeconds: ASRWindowPolicy.load(language: selectedLanguage).overlapSeconds, recoverRepeatedOutput: true, checkpointDirectory: checkpoint, allowParaformerFallback: allowParaformerFallback, onProgress: { [weak self] progress in
+                            let relevant = ConfirmedVocabulary.hints(selectedHotwords, title: meetingTitle, prior: priorText,
+                                                                     preview: preview, language: selectedLanguage)
+                            return try engine.transcribeBatch(audio: url, model: model, executable: executable, language: selectedLanguage, hotwords: relevant, context: initialHotwordContext, windowSeconds: ASRWindowPolicy.alignableRecognitionSeconds(ASRWindowPolicy.load(language: selectedLanguage).offlineSeconds), initialOverlapSeconds: ASRWindowPolicy.load(language: selectedLanguage).overlapSeconds, recoverRepeatedOutput: true, checkpointDirectory: checkpoint, allowParaformerFallback: allowParaformerFallback, onProgress: { [weak self] progress in
                                 DispatchQueue.main.async {
                                     guard let self, self.transcriptionGeneration == generation, self.offlineProgressFileIndex == index, self.busy, self.transcriptPhase == .recognizing else { return }
                                     self.offlineRecognitionProgress = progress
@@ -969,6 +1049,11 @@ final class AppState: ObservableObject {
 
     func startNextQueuedTranscription() {
         guard !locked, let library else { return }
+        if runtimeChecked, let id = pendingRequest {
+            pendingRequest = nil
+            if history.contains(where: { $0.id == id }) { transcribe(recordingID: id) }
+            guard !locked else { return }
+        }
         while var next = history.filter({ $0.queuedTranscriptionAt != nil }).min(by: {
             ($0.queuedTranscriptionAt ?? .distantFuture, $0.id.uuidString) < ($1.queuedTranscriptionAt ?? .distantFuture, $1.id.uuidString)
         }) {
@@ -988,6 +1073,7 @@ final class AppState: ObservableObject {
             }
             // A missing shared model or engine pauses the whole queue, without misclassifying every recording as failed.
             guard speechModels.ready else { queueEvent("queue-wait", id: next.id, phase: "preflight", outcome: "model-unavailable"); return }
+            guard runtimeChecked else { checkRuntime(); return }
             transcribe(recordingID: next.id)
             return
         }
@@ -1049,7 +1135,11 @@ final class AppState: ObservableObject {
         guard model != nil, ASRResources.executable("qwen-asr") != nil else {
             return "正在保存原音，修复转录引擎后可转录。"
         }
-        if ASRResources.qwenRuntimeIssue != nil { return "正在保存原音，修复转录引擎后可转录。" }
+        guard runtimeChecked else {
+            checkRuntime()
+            return "正在保存原音，转录引擎就绪后自动转录。"
+        }
+        if runtimeIssue != nil { return "正在保存原音，修复转录引擎后可转录。" }
         return nil
     }
 
@@ -1535,7 +1625,9 @@ final class AppState: ObservableObject {
             do {
                 let output = try await withTaskCancellationHandler {
                     try await Task.detached(priority: .utility) {
-                        try engine.transcribe(audio: audio, model: model, executable: executable, language: record.language, hotwords: selectedHotwords, context: hotwordContext)
+                        let hints = ConfirmedVocabulary.hints(selectedHotwords, title: record.title, prior: record.text,
+                                                              preview: record.previewText, language: record.language)
+                        return try engine.transcribe(audio: audio, model: model, executable: executable, language: record.language, hotwords: hints, context: hotwordContext)
                     }.value
                 } onCancel: { engine.cancel() }
                 try Task.checkCancellation()
@@ -1710,6 +1802,7 @@ final class AppState: ObservableObject {
             if event.type == "commit", !value.isEmpty {
                 let row = LiveUtterance(text: value, start: liveSegmentOffset + event.start, end: liveSegmentOffset + event.end)
                 liveCommitted.append(row)
+                progressiveSession?.notePreview(row)
                 if let refiner = liveRefiner {
                     // Flush the existing complete utterances before a new row
                     // would exceed the transport bound. Original captions stay
@@ -1840,7 +1933,9 @@ final class AppState: ObservableObject {
         player.volume = playbackVolume
         player.rate = playbackRate
         playbackRanges = []
-        if let current, current.hasCurrentParagraphs, current.audioFiles.indices.contains(playbackSegment) {
+        playbackRangeIndex = 0
+        lastPlaybackTime = 0
+        if let current, currentHasParagraphs, current.audioFiles.indices.contains(playbackSegment) {
             let file = current.audioFiles[playbackSegment]
             playbackRanges = current.transcriptParagraphs.compactMap { row in
                 guard row.audioFile == file, let range = TranscriptPlaybackRange(paragraph: row, record: current) else { return nil }
@@ -1866,8 +1961,21 @@ final class AppState: ObservableObject {
             playbackTimer?.invalidate(); playbackTimer = nil
             return
         }
-        playbackTime = player.currentTime; playing = player.isPlaying
-        let cursor = playing ? playbackRanges.first { $0.range.start <= playbackTime && playbackTime < $0.range.end }?.id : nil
+        let position = player.currentTime
+        let active = player.isPlaying
+        if active != playing { playing = active }
+        // Keep the 20 ms boundary check, but don't invalidate the whole view
+        // tree 50 times a second for a progress bar and a whole-second label.
+        if !active || abs(position - playbackTime) >= 0.08 { playbackTime = position }
+        if position < lastPlaybackTime { playbackRangeIndex = 0 }
+        lastPlaybackTime = position
+        while playbackRangeIndex < playbackRanges.count && playbackRanges[playbackRangeIndex].range.end <= position {
+            playbackRangeIndex += 1
+        }
+        var cursor: UUID?
+        if active, playbackRangeIndex < playbackRanges.count, playbackRanges[playbackRangeIndex].range.start <= position {
+            cursor = playbackRanges[playbackRangeIndex].id
+        }
         if playbackCursorID != cursor { playbackCursorID = cursor }
         if !playing { playbackTimer?.invalidate(); playbackTimer = nil; playingParagraphID = nil }
     }
@@ -2148,19 +2256,22 @@ final class AppState: ObservableObject {
     }
 
     func canPlayTranscriptParagraph(_ paragraph: TranscriptParagraph) -> Bool {
-        canPlayCurrentRecording && current?.hasCurrentParagraphs == true
+        canPlayCurrentRecording && currentHasParagraphs
             && current.flatMap { TranscriptPlaybackRange(paragraph: paragraph, record: $0) } != nil
     }
     func playTranscriptParagraph(_ paragraph: TranscriptParagraph) {
         guard let record = current, let latest = record.transcriptParagraphs.first(where: { $0.id == paragraph.id }) else { return }
-        playParagraphRange(latest, record: record)
+        let time: Double?
+        if focusedMatch?.id == latest.id { time = focusedOccurrence?.seconds }
+        else { time = latest.firstWordTime(matching: search) }
+        playParagraphRange(latest, record: record, wordTime: time)
     }
     func playReadingGroup(_ id: UUID) {
-        guard let record = current, record.hasCurrentParagraphs,
-              let group = TranscriptReadability.groups(record.transcriptParagraphs).first(where: { $0.id == id }) else { return }
+        guard let record = current, currentHasParagraphs,
+              let group = readingGroups.first(where: { $0.id == id }) else { return }
         playParagraphRange(group.combined, record: record)
     }
-    private func playParagraphRange(_ latest: TranscriptParagraph, record: MeetingRecord) {
+    private func playParagraphRange(_ latest: TranscriptParagraph, record: MeetingRecord, wordTime: Double? = nil) {
         guard canPlayTranscriptParagraph(latest), let file = latest.audioFile, let index = record.audioFiles.firstIndex(of: file) else { return }
         selectPlaybackSegment(index)
         guard let audio else { return }
@@ -2170,7 +2281,12 @@ final class AppState: ObservableObject {
                 throw TranscriptionError.message("这段文字缺少有效的音频时间范围，无法单句回放。")
             }
             player = prepared; playbackDuration = prepared.duration
-            prepared.currentTime = range.start; playbackTime = range.start
+            var position = range.start
+            if let wordTime, let base = latest.start {
+                let local = range.start + (wordTime - base)
+                if local >= range.start && local < range.end { position = max(range.start, local - 0.8) }
+            }
+            prepared.currentTime = position; playbackTime = position
             paragraphPlaybackEnd = range.end; playingParagraphID = latest.id
             try startPlayer()
         } catch {

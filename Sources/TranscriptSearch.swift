@@ -1,5 +1,31 @@
 import SwiftUI
 
+struct TranscriptOccurrence {
+    let row: Int
+    let lowerBound: String.Index
+    let seconds: Double?
+
+    static func matches(in rows: [TranscriptParagraph], query: String) -> [Self] {
+        guard !query.isEmpty else { return [] }
+        var hits: [Self] = []
+        for (index, paragraph) in rows.enumerated() {
+            var rest = paragraph.text[...]
+            while !rest.isEmpty, let range = rest.localizedStandardRange(of: query), !range.isEmpty {
+                hits.append(Self(row: index, lowerBound: range.lowerBound, seconds: paragraph.wordTime(at: range.lowerBound)))
+                rest = rest[range.upperBound...]
+            }
+        }
+        return hits
+    }
+}
+
+extension TranscriptParagraph {
+    func firstWordTime(matching query: String) -> Double? {
+        guard !query.isEmpty, let hit = text.localizedStandardRange(of: query), !hit.isEmpty else { return nil }
+        return wordTime(at: hit.lowerBound)
+    }
+}
+
 struct TranscriptMatch {
     let preview: String
     let seconds: Double?
@@ -14,18 +40,18 @@ struct TranscriptMatch {
         let start = body.index(range.lowerBound, offsetBy: -9, limitedBy: body.startIndex) ?? body.startIndex
         let end = body.index(range.upperBound, offsetBy: 22, limitedBy: body.endIndex) ?? body.endIndex
         preview = (start == body.startIndex ? "" : "…") + body[start..<end].replacingOccurrences(of: "\n", with: " ")
-        seconds = row.flatMap { $0.start ?? $0.alignedStart }
+        seconds = row.flatMap { $0.firstWordTime(matching: query) ?? $0.start ?? $0.alignedStart }
         speaker = row.flatMap { $0.speakerIDs.isEmpty ? nil : record.displayParagraphSpeaker($0) }
     }
 
-    static func highlighted(_ text: String, query: String) -> Text {
+    static func highlighted(_ text: String, query: String, selected: String.Index? = nil) -> Text {
         guard !query.isEmpty else { return Text(verbatim: text) }
         var result = AttributedString()
         var rest = text[...]
         while !rest.isEmpty, let range = rest.localizedStandardRange(of: query), !range.isEmpty {
             result += AttributedString(rest[..<range.lowerBound])
             var hit = AttributedString(rest[range])
-            hit.backgroundColor = Color.yellow.opacity(0.48)
+            hit.backgroundColor = range.lowerBound == selected ? Color.orange.opacity(0.65) : Color.yellow.opacity(0.42)
             result += hit
             rest = rest[range.upperBound...]
         }
@@ -40,7 +66,7 @@ struct TranscriptMatchControls: View {
         if let hit = state.focusedMatch {
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass")
-                Text(L10n.format("匹配段落 {0} / {1}", String(state.matchIndex + 1), String(state.matchingParagraphs.count)))
+                Text(L10n.format("匹配 {0} / {1}", String(state.matchIndex + 1), String(state.searchOccurrences.count)))
                     .monospacedDigit()
                 Button { state.moveMatch(-1) } label: { Image(systemName: "chevron.up") }
                     .help(L10n.text("上一处")).accessibilityLabel(L10n.text("上一处"))
@@ -51,7 +77,12 @@ struct TranscriptMatchControls: View {
                 Spacer()
                 if state.canPlayTranscriptParagraph(hit) {
                     Button { state.playTranscriptParagraph(hit) } label: {
-                        Label(L10n.text("播放本段"), systemImage: "play.fill")
+                        if let time = state.focusedOccurrence?.seconds, time < 1e9 {
+                            Label(L10n.text("回听关键词") + String(format: "  %02d:%02d", Int(time) / 60, Int(time) % 60),
+                                  systemImage: "play.fill").monospacedDigit()
+                        } else {
+                            Label(L10n.text("播放本段"), systemImage: "play.fill")
+                        }
                     }.foregroundStyle(TalkTuckTheme.accent)
                 }
                 Button { state.search = "" } label: { Image(systemName: "xmark") }

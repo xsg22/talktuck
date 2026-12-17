@@ -6,7 +6,9 @@ enum SpeakerAnalysisStatus: String, Codable { case notStarted, processing, compl
 /// separator属于正文，按段编辑不会丢失原有空格、标点和换行。
 struct TranscriptParagraph: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
-    var text: String
+    var text: String {
+        didSet { if !oldValue.utf8.elementsEqual(text.utf8) { wordStarts = nil } }
+    }
     var separator = ""
     var start: Double? = nil
     var end: Double? = nil
@@ -22,6 +24,22 @@ struct TranscriptParagraph: Codable, Equatable, Identifiable, Sendable {
     var timingAnchor: Double? = nil
     /// start/end 是按前后锚点估算的值，不是逐词对齐得到的真实边界。
     var timingEstimated: Bool? = nil
+    // Pairs of UTF-8 offsets and milliseconds from the paragraph start. Offsets
+    // survive moving a capture on the timeline, but never a change of wording.
+    var wordStarts: [Int]? = nil
+
+    func wordTime(at index: String.Index) -> Double? {
+        guard let start, let end, start.isFinite, start >= 0, end.isFinite,
+              timingEstimated != true, let wordStarts,
+              wordStarts.count.isMultiple(of: 2), index < text.endIndex else { return nil }
+        let byte = text.utf8.distance(from: text.utf8.startIndex, to: index)
+        for i in stride(from: 0, to: wordStarts.count, by: 2) where wordStarts[i] == byte {
+            let time = start + Double(wordStarts[i + 1]) / 1000
+            return time >= start && time < end ? time : nil
+        }
+        return nil
+    }
+
     mutating func applyAudioOffset(_ offset: Double) {
         if let local = start ?? alignedStart { localStart = local }
         start = start.map { $0 + offset }; end = end.map { $0 + offset }

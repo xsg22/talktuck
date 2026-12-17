@@ -35,6 +35,16 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
         var sealed=false
     }
     private let queue=DispatchQueue(label:"com.xsg.talktuck.progressive-index",qos:.utility)
+    private var previewRows: [LiveUtterance] = []
+    func notePreview(_ row: LiveUtterance) {
+        guard !hotwords.isEmpty else { return }
+        queue.async { [self] in
+            guard !cancelled else { return }
+            previewRows.append(row)
+            if previewRows.count > 300 { previewRows.removeFirst(previewRows.count - 300) }
+        }
+    }
+
     private let worker=DispatchQueue(label:"com.xsg.talktuck.progressive-work",qos:.utility)
     private let model:URL,executable:URL,language:String,hotwords:[String],context:String
     private let baseOffset:Double,window:Int64
@@ -230,7 +240,21 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
         var separator=b.separator
         if words,separator.isEmpty,a.text.last?.isWhitespace==false,b.text.first?.isLetter==true { separator=" " }
         result.text+=separator+b.text
-        if a.start != nil,b.start != nil { result.end=b.end }
+        if let start = a.start, let next = b.start {
+            result.end = b.end
+            if next >= start, next - start < 86_400 {
+                var anchors = a.wordStarts ?? []
+                let offset = a.text.utf8.count + separator.utf8.count
+                let delta = Int(((next - start) * 1000).rounded())
+                if let tail = b.wordStarts, tail.count.isMultiple(of: 2) {
+                    for i in stride(from: 0, to: tail.count, by: 2)
+                        where (0..<b.text.utf8.count).contains(tail[i]) && (0..<86_400_000).contains(tail[i+1]) {
+                        anchors += [offset + tail[i], delta + tail[i+1]]
+                    }
+                }
+                result.wordStarts = anchors.isEmpty ? nil : anchors
+            }
+        }
         else {
             result.alignedStart=a.alignedStart ?? a.start;result.alignedEnd=b.alignedEnd ?? b.end
             result.start=nil;result.end=nil
@@ -260,6 +284,9 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
         else if let previous,outputs[previous.id]==nil,
            let data=try? Data(contentsOf:root.appendingPathComponent(previous.id.uuidString+"-asr.json")),let raw=try? JSONDecoder().decode(TranscriptionOutput.self,from:data) { priorText=raw.text }
         else { priorText=prefix.text }
+        let preview = previewRows.filter {
+            $0.end > baseOffset + Double(job.start) / 16000 && $0.start < baseOffset + Double(job.end) / 16000
+        }.map(\.text).joined(separator: " ")
         worker.async { [self] in
             do {
                 let ref=root.appendingPathComponent(job.id.uuidString+".json")
@@ -281,7 +308,9 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
                     let recovery=root.appendingPathComponent(job.id.uuidString+"-window-recovery.json")
                     let savedFailure=(try? Data(contentsOf:recovery)).flatMap{try? JSONDecoder().decode([String:Int].self,from:$0)}?["failedWindowSeconds"]
                     let requested=Self.recoveryWindow(configured:ASRWindowPolicy.alignableRecognitionSeconds(Int(window/16000)),failed:savedFailure)
-                    raw=try engine.transcribeBatch(audio:ref,model:model,executable:executable,language:language,hotwords:hotwords,
+                    let relevant = ConfirmedVocabulary.hints(hotwords, title: context, prior: priorText,
+                                                              preview: preview, language: language)
+                    raw=try engine.transcribeBatch(audio:ref,model:model,executable:executable,language:language,hotwords:relevant,
                         context:context+String(priorText.suffix(1200)),windowSeconds:requested,allowParaformerFallback:true,onRecovery:{seconds in
                             try? BalancedAudioIO.save(["failedWindowSeconds":seconds],to:recovery)
                         })

@@ -49,6 +49,20 @@ import Foundation
         try await Task.sleep(nanoseconds: 300_000_000)
         precondition(state.playing && state.playbackTime > 0.8 && state.playingParagraphID == nil, "手动拖动退出单句模式")
         state.stopPlayback()
+        var repeated = record
+        let repeatedRow = TranscriptParagraph(text: "预算和预算", start: 2, end: 3.95, audioFile: record.audioFiles[1],
+                                               localStart: 0, wordStarts: [0, 0, 9, 1500])
+        repeated.transcriptParagraphs = [repeatedRow]
+        repeated.text = repeatedRow.text
+        state.history = [repeated]; state.select(record.id, saveCurrent: false)
+        state.search = "预算"
+        state.moveMatch(1)
+        precondition(state.searchOccurrences.count == 2 && state.focusedOccurrence?.seconds == 3.5)
+        state.openSearchResult(record.id, play: true)
+        precondition(state.playbackSegment == 1 && state.playing && abs(state.playbackTime - 0.7) < 0.05,
+                     "Replay uses the matching word with preroll in the selected local audio segment")
+        state.stopPlayback()
+        state.search = ""
         var fragments = record
         fragments.text = "页面"
         fragments.transcriptParagraphs = [TranscriptParagraph(text: "页", start: 0.1, end: 0.2, audioFile: record.audioFiles[0], speakerIDs: ["0"], localStart: 0.1), TranscriptParagraph(text: "面", start: 0.2, end: 0.3, audioFile: record.audioFiles[0], speakerIDs: ["0"], localStart: 0.2)]

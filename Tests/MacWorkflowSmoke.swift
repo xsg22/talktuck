@@ -100,6 +100,68 @@ import AVFoundation
         await state.waitForAudioImports()
         let imported = try library.list().filter { $0.source == .imported }
         try check(imported.count == 2 && imported.allSatisfy { $0.queuedTranscriptionAt != nil })
+        try await verifyIndex(state)
+        try verifyWordTiming()
+        try verifyVocabulary()
         print("PASS: muted capture while busy and offline, queued archives, corrections, search, undo and snapshot repair")
+    }
+
+    @MainActor static func verifyIndex(_ state: AppState) async throws {
+        let samples = ["预算", "预\u{200B}算", "交付日期", "中文 English", "零", "exécution", "ＡＢＣＤ", "录音测试", "预算预算", "仅标题"]
+        state.history = samples.map { MeetingRecord(title: "标题", text: $0) }
+        while state.searchIndex.building { await Task.yield() }
+        for q in ["预算", "日期", "交付", "预算审批", "ENGLISH", "execution", "abcd", "中", "试", "标题", ""] {
+            state.search = q
+            let expected = state.history.filter { q.isEmpty || $0.title.localizedStandardContains(q) || $0.text.localizedStandardContains(q) }
+            try check(state.filteredHistory.map(\.id) == expected.map(\.id))
+        }
+        state.history[0].text = "新关键词"
+        state.search = "关键词"
+        try check(state.filteredHistory.count == 1) // before the asynchronous rebuild
+        state.history[0].text = "另一个结果"
+        while state.searchIndex.building { await Task.yield() }
+        try check(state.filteredHistory.isEmpty)
+        state.history.removeAll()
+        try check(state.filteredHistory.isEmpty)
+    }
+
+    static func verifyWordTiming() throws {
+        let result = #"{"paragraphs":[{"text":"预算和预算","separator":"","start":0,"end":5,"speakerIDs":["0"]}],"alignedWords":[{"text":"预算","start":0,"end":1},{"text":"和","start":1,"end":2},{"text":"预算","start":3,"end":5}]}"#
+        let text = "预算和预算"
+        let rows = try TranscriptionEngine.decodeSpeakerParagraphs(Data(result.utf8), text: text)
+        try check(TranscriptOccurrence.matches(in: rows, query: "预算").map(\.seconds) == [0,3])
+        var moved = try JSONDecoder().decode(TranscriptParagraph.self, from: JSONEncoder().encode(rows[0]))
+        moved.applyAudioOffset(12)
+        try check(TranscriptOccurrence.matches(in: [moved], query: "预算").map(\.seconds) == [12,15])
+        moved.text = "预算和决算"
+        try check(moved.wordStarts == nil)
+        let cropped = #"{"paragraphs":[{"text":"和预算","separator":"","start":1,"end":5,"speakerIDs":["0"]}]}"#
+        let suffix = try TranscriptionEngine.decodeSpeakerParagraphs(Data(cropped.utf8), text:"和预算", sourceAlignment: Data(result.utf8))
+        try check(suffix.first?.firstWordTime(matching: "预算") == 3)
+        let bad = result.replacingOccurrences(of: #""text":"和""#, with: #""text":"错""#)
+        let fallback = try TranscriptionEngine.decodeSpeakerParagraphs(Data(bad.utf8), text:text)
+        try check(fallback.first?.wordStarts == nil && fallback.first?.start == 0)
+        let uncertain = result.replacingOccurrences(of: #""start":3"#, with: #""start":3,"timingUncertain":true"#)
+        let partial = try TranscriptionEngine.decodeSpeakerParagraphs(Data(uncertain.utf8), text:text)
+        try check(TranscriptOccurrence.matches(in: partial, query:"预算").map(\.seconds) == [0,nil])
+    }
+
+    static func verifyVocabulary() throws {
+        let words = ["青禾数据平台", "林知远"] + (1...18).map { "项目\($0)" }
+        let selected = ConfirmedVocabulary.hints(words, title: "产品例会", preview:"林知远明天演示", language:"zh")
+        try check(selected.last == "林知远" && selected.count == words.count && Set(selected) == Set(words))
+        try check(ConfirmedVocabulary.hints(words, title: "", language: "zh") == words)
+        // A term outside the initial 12 must still be available when it
+        // appears in the worker's running context later in the recording.
+        try check(!selected.suffix(12).contains("青禾数据平台") && selected.contains("青禾数据平台"))
+        let conflicts = ["青禾数据平台"]
+        let place = "北京的清河数据平台"
+        try check(ConfirmedVocabulary.hints(conflicts, title: "", preview:place, language:"zh").isEmpty)
+        try check(ConfirmedVocabulary.hints(conflicts, title: "", preview:"北京的星河数据平台", language:"zh").isEmpty)
+        try check(ConfirmedVocabulary.hints(conflicts, title: "青禾数据平台", preview:place, language:"zh") == conflicts)
+        let options = ConfirmedVocabulary.suggestions(in: place, words: conflicts, language:"zh")
+        try check(options == [.init(original:"清河数据平台",replacement:"青禾数据平台")])
+        try check(ConfirmedVocabulary.suggestions(in: place, words: conflicts, language:"yue").isEmpty)
+        try check(ConfirmedVocabulary.suggestions(in: place, words: [], language:"zh").isEmpty)
     }
 }
