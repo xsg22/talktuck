@@ -73,7 +73,7 @@ final class ResilientRecordingConverter {
         }
         return result
     }
-    private func drain(_ supply: AVAudioConverterInputBlock) throws -> [AVAudioPCMBuffer] {
+    private func drain(_ supply: @escaping AVAudioConverterInputBlock) throws -> [AVAudioPCMBuffer] {
         var buffers: [AVAudioPCMBuffer] = []
         while true {
             guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 4096) else { throw CocoaError(.fileReadCorruptFile) }
