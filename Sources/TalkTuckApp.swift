@@ -269,21 +269,7 @@ struct MainView: View {
                         }.font(AppTypography.secondary).foregroundStyle(.orange).padding(14)
                             .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                     } else if state.busy && state.selection == state.transcriptionRecordingID && !state.recording {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 12) {
-                                ProgressView().controlSize(.small)
-                                Text(L10n.processingStatus(state.status) + L10n.text(" · 音频已保存，可取消处理后稍后重试。"))
-                                Button(L10n.text([TranscriptPhase.diarizing, .aligning].contains(state.transcriptPhase) ? "取消分析" : "取消转录")) { state.cancel() }
-                                Spacer(minLength: 0)
-                            }
-                            if let progress = state.offlineRecognitionProgress, progress.unavailable, state.transcriptPhase == .recognizing {
-                                Text(L10n.text("预览暂不可用，转录继续进行。"))
-                            } else if let progress = state.offlineRecognitionProgress, progress.totalSeconds > 0, state.transcriptPhase == .recognizing {
-                                ProgressView(value: progress.processedSeconds, total: progress.totalSeconds)
-                                Text(L10n.format("当前音频已识别至 {0}（{1} / {2}）", (progress.processedSeconds / progress.totalSeconds).formatted(.percent.precision(.fractionLength(0)).locale(L10n.locale)), clock(progress.processedSeconds), clock(progress.totalSeconds)))
-                            }
-                        }.font(AppTypography.secondary).foregroundStyle(accent).padding(14)
-                            .background(accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                        transcriptionProgressBanner
                     }
                     if let message = state.current?.recoveryMessage ?? state.current?.captureWarnings.last, !message.isEmpty, !state.isViewingRecording {
                         HStack(alignment: .top) {
@@ -721,6 +707,33 @@ struct MainView: View {
         let language = TranscriptionLanguage(rawValue:state.language)?.title ?? L10n.text("普通话")
         return [state.recordingMode.title, language].joined(separator: " · ")
     }
+    private var transcriptionProgressBanner: some View {
+        let analyzing = state.transcriptPhase == .diarizing || state.transcriptPhase == .aligning
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                ProgressView().controlSize(.small)
+                Text(L10n.processingStatus(state.status) + L10n.text(" · 音频已保存，可取消处理后稍后重试。"))
+                Button(L10n.text(analyzing ? "取消分析" : "取消转录")) { state.cancel() }
+                Spacer(minLength: 0)
+            }
+            if state.transcriptPhase == .recognizing, let progress = state.offlineRecognitionProgress {
+                if progress.unavailable {
+                    Text(L10n.text("预览暂不可用，转录继续进行。"))
+                } else if progress.totalSeconds > 0 {
+                    ProgressView(value: progress.processedSeconds, total: progress.totalSeconds)
+                    Text(recognitionProgressText(progress))
+                }
+            }
+        }.font(AppTypography.secondary).foregroundStyle(accent).padding(14)
+            .background(accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func recognitionProgressText(_ progress: OfflineRecognitionProgress) -> String {
+        let fraction = progress.processedSeconds / progress.totalSeconds
+        let percent = fraction.formatted(.percent.precision(.fractionLength(0)).locale(L10n.locale))
+        return L10n.format("当前音频已识别至 {0}（{1} / {2}）", percent, clock(progress.processedSeconds), clock(progress.totalSeconds))
+    }
+
     private func clock(_ value: Double) -> String {
         let seconds = Int(max(0, value))
         return seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60) : String(format: "%02d:%02d", seconds / 60, seconds % 60)
