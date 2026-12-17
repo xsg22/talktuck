@@ -6,6 +6,13 @@ name: Build macOS release assets
       - 'v*-functional.*'
   workflow_dispatch:
     inputs:
+      build_host:
+        description: Apple Silicon host for packaging tests
+        type: choice
+        options:
+          - xcode-27
+          - macos-26
+        default: xcode-27
       publish_release:
         description: Publish the verified packages as a prerelease
         type: boolean
@@ -16,7 +23,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish_release && inputs.build_host == 'macos-26' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 120
     outputs:
       version: ${{ steps.version.outputs.version }}
