@@ -14,16 +14,29 @@ enum PersonalDestination: String, CaseIterable, Identifiable {
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var history: [MeetingRecord] = []
+    @Published var history: [MeetingRecord] = [] {
+        didSet { filteredCache = nil; previewCache.removeAll(); matchCache = nil }
+    }
     @Published private(set) var trashedHistory: [MeetingRecord] = []
     @Published var deletionRequest: MeetingRecord?
-    @Published var selection: UUID?
+    @Published var selection: UUID? {
+        didSet { if selection != oldValue { matchCache = nil; selectedMatch = nil } }
+    }
     @Published var text = ""
     @Published var title = ""
-    @Published var search = ""
-    @Published private(set) var organization = LibraryOrganization()
+    @Published var search = "" {
+        didSet {
+            filteredCache = nil; previewCache.removeAll()
+            matchCache = nil; selectedMatch = nil
+        }
+    }
+    @Published private(set) var organization = LibraryOrganization() { didSet { filteredCache = nil } }
     @Published private(set) var organizationIssue: String?
-    @Published var groupFilter = ""
+    @Published var groupFilter = "" { didSet { filteredCache = nil } }
+    private var filteredCache: [MeetingRecord]?
+    private var previewCache: [UUID: TranscriptMatch] = [:]
+    private var matchCache: [TranscriptParagraph]?
+    @Published private var selectedMatch: UUID?
     @Published var editingTranscript = false
     @Published var audio: URL?
     @Published var playbackSegment = 0
@@ -83,6 +96,11 @@ final class AppState: ObservableObject {
     private var paragraphPlaybackEnd: Double?
     /// 测试可静音驱动真实播放器，生产默认原音量。
     var playbackVolume: Float = 1
+    @Published var playbackRate: Float = 1 {
+        didSet { player?.rate = playbackRate }
+    }
+    @Published private(set) var playbackCursorID: UUID?
+    private var playbackRanges: [(id: UUID, range: TranscriptPlaybackRange)] = []
     @Published var playbackTime: Double = 0
     @Published var playbackDuration: Double = 0
     @Published var showSettings = false
@@ -168,6 +186,9 @@ final class AppState: ObservableObject {
     private var progressiveTail:[TranscriptParagraph]=[]
     private var progressiveTailSubtitles=""
     private var progressiveGeneration: UUID?
+    // Once sealed, a recording owns its finalizer until it drains. A new
+    // capture can then use the recorder without feeding audio to the old job.
+    private var finishingSession: ProgressiveTranscriptionSession?
     private var progressiveFinishTask: Task<Void,Never>?
     @Published private(set) var progressiveFinalizedThrough: Double=0
     @Published private(set) var progressiveCompletedBatches=0
@@ -216,15 +237,63 @@ final class AppState: ObservableObject {
     var syncStore: MCPConnectionStore {
         switch syncDestination { case .dingtalk: return dingTalk; case .feishu: return feishu; case .notion: return notion }
     }
+    // Playback and level-meter updates must not repeat a full-library text search.
     var filteredHistory: [MeetingRecord] {
-        history.filter { record in
+        if search.isEmpty && groupFilter.isEmpty { return history }
+        if let filteredCache { return filteredCache }
+        let result = history.filter { record in
             let group = organization.group(record.groupID)
             guard groupFilter.isEmpty || (groupFilter == "ungrouped" ? group == nil : group?.id.uuidString == groupFilter) else { return false }
-            let searchable = [record.title, record.text, group?.name ?? ""]
-            return search.isEmpty || searchable.joined(separator: "\n").localizedStandardContains(search)
+            return search.isEmpty || record.title.localizedStandardContains(search) ||
+                group?.name.localizedStandardContains(search) == true || record.text.localizedStandardContains(search)
         }
+        filteredCache = result
+        return result
+    }
+
+    func searchPreview(for record: MeetingRecord) -> TranscriptMatch? {
+        guard !search.isEmpty else { return nil }
+        if let cached = previewCache[record.id] { return cached }
+        let result = TranscriptMatch(in: record, query: search)
+        previewCache[record.id] = result
+        return result
+    }
+
+    var matchingParagraphs: [TranscriptParagraph] {
+        guard !search.isEmpty else { return [] }
+        if let matchCache { return matchCache }
+        guard let current, current.hasCurrentParagraphs else { return [] }
+        let rows = current.transcriptParagraphs.filter { $0.text.localizedStandardContains(search) }
+        matchCache = rows
+        return rows
+    }
+    var matchIndex: Int {
+        selectedMatch.flatMap { id in matchingParagraphs.firstIndex(where: { $0.id == id }) } ?? 0
+    }
+    var focusedMatch: TranscriptParagraph? {
+        let rows = matchingParagraphs
+        return rows.isEmpty ? nil : rows[matchIndex]
+    }
+    func moveMatch(_ delta: Int) {
+        let rows = matchingParagraphs
+        guard !rows.isEmpty else { return }
+        let index = (matchIndex + delta % rows.count + rows.count) % rows.count
+        selectedMatch = rows[index].id
+    }
+
+    func openSearchResult(_ id: UUID, play: Bool) {
+        guard canBrowseRecordings else { return }
+        if selection != id { select(id) }
+        guard selection == id, !search.isEmpty, saveEdits() else { return }
+        editingTranscript = false
+        if play, let hit = focusedMatch, canPlayTranscriptParagraph(hit) { playTranscriptParagraph(hit) }
     }
     var locked: Bool { busy || recording || preparing || quitting || recoveryBusy || continuousWorker != nil }
+    var canStartNewRecording: Bool {
+        !recording && !preparing && !quitting && !recoveryBusy && !syncing && library != nil
+    }
+    @Published private(set) var deferredTranscriptionReason: String?
+    var willDeferTranscription: Bool { busy || continuousProcessing || !speechModels.ready }
     var canImportAudio: Bool { !quitting && !recoveryBusy && (!preparing || recording) }
     var shouldQueueImportedAudio: Bool { recording || preparing || busy || continuousWorker != nil || queuedImportCount > 0 }
     var canRetryMicrophone: Bool { recording && paused && recorder.canRetryMicrophone }
@@ -235,7 +304,7 @@ final class AppState: ObservableObject {
         guard var current else { return "" }
         let editedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !editedTitle.isEmpty { current.title = editedTitle }
-        current.text = text
+        current.editFullText(text)
         return AgentDataPublisher.presentationMarkdown(current)
     }
 
@@ -294,9 +363,10 @@ final class AppState: ObservableObject {
         if feishu.configuration.name == "个人工作区" { feishu.configuration.name = "个人飞书" }
         if notion.configuration.name == "个人工作区" { notion.configuration.name = "个人 Notion" }
         do {
-            library = try MeetingLibrary(root: storage, publishAgentDataOnInit: storageURL != nil && cloudAccount == nil)
+            library = try MeetingLibrary(root: storage, publishAgentDataOnInit: storageURL != nil && cloudAccount == nil) {
+                self.history = $0
+            }
             organization = try library?.organization() ?? LibraryOrganization()
-            history = try library?.list() ?? []
             agentOnboardingRecordingID = history.first(where: { agentOnboarding.eligible($0) })?.id
             trashedHistory = try library?.listTrashed() ?? []
             if let warnings = library?.warnings, !warnings.isEmpty { error = warnings.joined(separator: "\n") }
@@ -436,14 +506,19 @@ final class AppState: ObservableObject {
                 TalkTuckControlQueue.finish(url, root: agentDataURL, result: "命令已过期，请查询状态后重新发起。", accepted: false)
                 continue
             }
-            if preparing || busy || recoveryBusy || quitting || syncing ||
-                (continuousProcessing && !recording && ["start_recording", "retry_transcription"].contains(command.action)) {
+            if preparing || recoveryBusy || quitting || syncing ||
+                ((busy || continuousProcessing) && command.action == "retry_transcription") {
                 TalkTuckControlQueue.finish(url, root: agentDataURL, result: "当前任务忙碌，请稍后重试。", accepted: false)
                 continue
             }
             switch command.action {
             case "start_recording":
-                if !recording {
+                // The Agent protocol still promises transcription-ready capture.
+                // Only interactive entry points offer audio-only fallback.
+                if !recording && (!speechModels.ready || busy || continuousProcessing) {
+                    accepted = false
+                    result = speechModels.ready ? "当前任务忙碌，请稍后重试。" : "请先完成语音模型下载。"
+                } else if !recording {
                     toggleRecording(); accepted = preparing || recording
                     result = accepted ? "录音启动请求已接受，请查询实际状态" : error ?? (showModelDownload ? "请先完成语音模型下载。" : "录音未能开始。")
                 } else { result = "已经在录音" }
@@ -529,7 +604,8 @@ final class AppState: ObservableObject {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedTitle = cleanTitle.isEmpty ? current.title : cleanTitle
         guard current.title != savedTitle || current.text != text else { return true }
-        current.title = savedTitle; current.text = text
+        current.title = savedTitle
+        current.editFullText(text)
         do { try update(current); return true } catch { self.error = "保存失败：\(error.localizedDescription)"; return false }
     }
 
@@ -567,9 +643,35 @@ final class AppState: ObservableObject {
         let queueWhenSelected = shouldQueueImportedAudio
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio, .mpeg4Audio, .mp3, .wav, .aiff]
-        panel.allowsMultipleSelection = false
-        panel.message = L10n.text("导入音频后会在本机保存副本；登录并开启同步时，原音会自动上传。")
-        if panel.runModal() == .OK, let url = panel.url { useAudio(url, enqueueIfIdle: queueWhenSelected) }
+        panel.allowsMultipleSelection = true
+        panel.message = L10n.text("多选音频会依次转录。文件会复制到本机；登录并开启同步时，原音会自动上传。")
+        if panel.runModal() == .OK { importAudioFiles(panel.urls, enqueueIfIdle: queueWhenSelected) }
+    }
+
+    func importAudioFiles(_ urls: [URL], enqueueIfIdle: Bool = false) {
+        guard canImportAudio else { return }
+        var seen = Set<URL>()
+        let files = urls.filter { seen.insert($0.standardizedFileURL).inserted }
+        for url in files { useAudio(url, enqueueIfIdle: enqueueIfIdle || files.count > 1) }
+    }
+
+    func acceptAudioDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard canImportAudio, !providers.isEmpty else { return false }
+        let queueWhenDropped = shouldQueueImportedAudio
+        Task {
+            var urls: [URL] = []
+            for provider in providers {
+                let url: URL? = await withCheckedContinuation { continuation in
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
+                }
+                if let url, url.isFileURL, UTType(filenameExtension: url.pathExtension)?.conforms(to: .audio) == true {
+                    urls.append(url)
+                }
+            }
+            importAudioFiles(urls, enqueueIfIdle: queueWhenDropped)
+            if urls.count != providers.count { error = "部分文件无法导入，请选择可读取的音频文件。" }
+        }
+        return true
     }
 
     func reportRecoverableError(_ message: String, retry: @escaping () -> Void) {
@@ -662,11 +764,6 @@ final class AppState: ObservableObject {
             showModelDownload = true; return
         }
         guard let model, !locked, var record = target, let library else { return }
-        if resumeProgressiveIfPresent(record) { return }
-        if record.recordingSessionMode == .continuous && !record.continuousSegmentFiles.isEmpty {
-            retryContinuousSegments(record)
-            return
-        }
         guard let executable = ASRResources.executable("qwen-asr") else {
             queueEvent("transcription-blocked", id: record.id, phase: "preflight", outcome: "engine-unavailable")
             error = "安装包缺少转录引擎。"; return
@@ -679,6 +776,13 @@ final class AppState: ObservableObject {
         if selection == record.id { stopPlayback() }
         record = history.first(where: { $0.id == record.id }) ?? record
         let id = record.id
+        // A capture ID is also present on plain deferred recordings. Keep the
+        // queue marker until a worker actually takes ownership of the record.
+        if resumeProgressiveIfPresent(record) { return }
+        if record.recordingSessionMode == .continuous && !record.continuousSegmentFiles.isEmpty {
+            retryContinuousSegments(record)
+            return
+        }
         let appending = !record.pendingAudioFiles.isEmpty
         let files = appending ? record.pendingAudioFiles : record.audioFiles
         let urls: [URL]
@@ -714,10 +818,10 @@ final class AppState: ObservableObject {
         offlineRecognitionProgress = nil; offlineProgressFileIndex = nil; offlineProgressMilestone = 0
         status = "正在本地识别…"
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.elapsed += 1 }
+            Task { @MainActor in if let self, self.busy && !self.recording && !self.preparing { self.elapsed += 1 } }
         }
         let engine = TranscriptionEngine(); self.engine = engine
-        let selectedLanguage = targetID == nil ? language : record.language
+        let selectedLanguage = record.language
         let selectedHotwords = hotwords.words
         let allowParaformerFallback = true
         let initialHotwordContext = record.title + "\n" + (appending ? String(record.text.suffix(1800)) : "")
@@ -761,6 +865,13 @@ final class AppState: ObservableObject {
                 guard outputs.contains(where: { !$0.text.isEmpty }) else { throw TranscriptionError.message("未识别到语音。请检查音频是否有清晰人声。") }
                 saveEdits()
                 var latest = try library.load(id)
+                guard latest.text == record.text, latest.audioFiles == record.audioFiles else {
+                    throw TranscriptionError.message("录音或正文已更改，未覆盖已有内容。")
+                }
+                if !appending && !latest.text.isEmpty {
+                    latest.previousTranscript = TranscriptRevision(latest)
+                    latest.originalRecognitionCandidates = []
+                }
                 try MeetingRecordingAppend.apply(outputs: outputs.map { $0.readingFallback(hotwords: selectedHotwords) }, files: files, durations: durations, appending: appending, to: &latest)
                 latest.language = selectedLanguage
                 latest.transcriptionEngine = MeetingRecordingAppend.engineName(existing:record.transcriptionEngine,appending:appending,hasExistingText:!record.text.isEmpty,outputs:outputs)
@@ -887,7 +998,7 @@ final class AppState: ObservableObject {
         record.status = cancelled ? .recorded : .failed
         do { try update(record) } catch { self.error = error.localizedDescription }
     }
-    func cancel() { task?.cancel();if !recording { progressiveSession?.cancel() } }
+    func cancel() { task?.cancel(); finishingSession?.cancel() }
 
     func toggleRecording() {
         guard !quitting, !preparing else { return }
@@ -932,20 +1043,19 @@ final class AppState: ObservableObject {
         lastLivePresentation = .distantPast; lastLiveSave = .distantPast
     }
 
-    private func startRecording(continuing: Bool) {
-        guard !busy, !preparing, !quitting, !recoveryBusy, continuousWorker == nil else { return }
-        guard !recording, !syncing, let library else { return }
-        speechModels.refresh()
-        // Recovery may continue without installed models, but starting a new
-        // session retains the existing model and engine readiness checks.
-        if !continuing {
-            guard speechModels.ready else { showModelDownload = true; return }
-            guard model != nil, ASRResources.executable("qwen-asr") != nil,
-                  ASRResources.paraformer != nil, ASRResources.executable("paraformer-live") != nil else {
-                error = "语音引擎缺失，请重新安装 App。"; return
-            }
-            if let issue = ASRResources.qwenRuntimeIssue { error = issue; return }
+    private func captureDeferral() -> String? {
+        if !speechModels.ready { return "正在保存原音，模型就绪后自动转录。" }
+        if busy || continuousProcessing { return "正在保存原音，停止后排队转录。" }
+        guard model != nil, ASRResources.executable("qwen-asr") != nil else {
+            return "正在保存原音，修复转录引擎后可转录。"
         }
+        if ASRResources.qwenRuntimeIssue != nil { return "正在保存原音，修复转录引擎后可转录。" }
+        return nil
+    }
+
+    private func startRecording(continuing: Bool) {
+        guard canStartNewRecording, !continuing || !locked, let library, saveEdits() else { return }
+        speechModels.refresh()
         if continuing && current == nil { return }
         // Preserve legacy continuous-recording recovery; all new recordings share one pipeline.
         activeRecordingSessionMode = continuing ? (current?.recordingSessionMode ?? .conference) : .conference
@@ -954,15 +1064,22 @@ final class AppState: ObservableObject {
             catch { self.error = error.localizedDescription; return }
         }
         prepareLiveRecording()
-        liveEnabled = TranscriptionLanguage(rawValue:continuing ? (current?.language ?? language) : language)?.supportsLivePreview == true
+        deferredTranscriptionReason = captureDeferral()
+        liveEnabled = deferredTranscriptionReason == nil && TranscriptionLanguage(rawValue:continuing ? (current?.language ?? language) : language)?.supportsLivePreview == true
         error = nil
-        continuousSegments = []
-        continuousSegmenter=nil
-        continuousProcessingCount = 0
+        if !continuousProcessing {
+            continuousSegments = []
+            continuousMeetingID = nil
+            continuousProcessingCount = 0
+        }
+        continuousSegmenter = nil
         recordingIssue = nil; liveLevels = [Float](repeating: 0, count: 72)
-        progressiveSession?.cancel();progressiveSession=nil;progressiveGeneration=nil
-        progressiveBase=nil;progressiveAudioFile=nil;progressiveCompletedBatches=0;progressiveFinalizedThrough=0;progressiveIssue=nil
-        saveEdits(); stopPlayback(); preparing = true
+        if finishingSession == nil {
+            progressiveSession?.cancel(); progressiveSession = nil; progressiveGeneration = nil
+            progressiveBase = nil; progressiveAudioFile = nil
+        }
+        progressiveCompletedBatches = 0; progressiveFinalizedThrough = 0; progressiveIssue = nil
+        stopPlayback(); preparing = true
         Task { [self] in
             var record = continuing ? current! : MeetingRecord(title: L10n.text("录音 ") + Date().formatted(Date.FormatStyle(date: .numeric, time: .shortened).locale(L10n.locale)), language: language, status: .recording)
             let original = record
@@ -976,13 +1093,13 @@ final class AppState: ObservableObject {
                 record.status = .recording; record.recoveryMessage = nil
                 try update(record)
                 bindRecordingContext(to: record.id)
-                continuousMeetingID = activeRecordingSessionMode == .continuous ? record.id : nil
+                if activeRecordingSessionMode == .continuous { continuousMeetingID = record.id }
                 miniSessionID = record.id
                 select(record.id)
                 startLiveTranscription(for: record.id)
                 // Existing legacy chapter recordings retain their recovery path.
                 // All new sessions/profiles use one incremental finalizer.
-                if record.continuousSegmentFiles.isEmpty { prepareProgressive(record) }
+                if deferredTranscriptionReason == nil && record.continuousSegmentFiles.isEmpty { prepareProgressive(record) }
                 let directory = library.directory(for: record.id).appendingPathComponent("Capture", isDirectory: true)
                 let segmentDirectory = directory.appendingPathComponent("Segments", isDirectory: true)
                 if activeRecordingSessionMode == .continuous && progressiveSession == nil {
@@ -997,10 +1114,12 @@ final class AppState: ObservableObject {
                 activeRecordingSources = recorder.activeSources
                 switchingRecordingSource = nil
                 recording = true; paused = false; elapsed = 0
-                status = "正在录音 · 实时出字、快速修正、分批定稿"
+                status = deferredTranscriptionReason ?? "正在录音 · 实时出字、快速修正、分批定稿"
             } catch {
                 liveSession?.cancel(); liveRefiner?.cancel(); liveRefiner = nil; liveSession = nil; liveGeneration = nil; recorder.onAudio = nil
-                progressiveSession?.cancel();progressiveSession=nil;progressiveGeneration=nil
+                progressiveSession?.cancel(); progressiveSession = nil
+                if finishingSession == nil { progressiveGeneration = nil }
+                deferredTranscriptionReason = nil
                 record = original
                 if !continuing { record.status = .failed; record.recoveryMessage = "录音未能正常开始。" }
                 do { try update(record) } catch { }
@@ -1010,7 +1129,7 @@ final class AppState: ObservableObject {
             }
             preparing = false
             if recording, activeRecordingSessionMode == .continuous { processNextContinuousSegment() }
-            if !recording { startNextQueuedTranscription() }
+            if !recording { processNextContinuousSegment(); startNextQueuedTranscription() }
         }
     }
 
@@ -1156,7 +1275,7 @@ final class AppState: ObservableObject {
 
     private func finishRecording(finalize: Bool = true, onSaved: (() -> Void)? = nil) {
         switchingRecordingSource = nil
-        preparing = true; transcriptPhase = .saving
+        preparing = true; if !busy { transcriptPhase = .saving }
         Task {
             var shouldFinalize = false
             var saved = false
@@ -1187,6 +1306,9 @@ final class AppState: ObservableObject {
                     record.duration = max(record.duration, recordingBaseDuration + result.seconds)
                     record.status = .recorded
                 } else {
+                    // Persist queue membership with the first playable archive reference,
+                    // even when the app closes before the models are available.
+                    if deferredTranscriptionReason != nil { record.queuedTranscriptionAt = Date() }
                     _ = try library.importAudio(result.audioURL, into: &record, recordingDuration: result.seconds,
                         captureSession: UUID(uuidString: result.audioURL.deletingLastPathComponent().lastPathComponent),
                         timelineEnd: progressiveSession == nil ? nil:recordingBaseDuration+result.seconds)
@@ -1208,7 +1330,7 @@ final class AppState: ObservableObject {
                 shouldFinalize = finalize
             } catch {
                 liveSession?.cancel()
-                progressiveGeneration=nil
+                if finishingSession == nil { progressiveGeneration = nil }
                 if let progressiveSession { await progressiveSession.cancelAndWait() }
                 if let id = recordingID, var record = history.first(where: { $0.id == id }) {
                     record.status = .interrupted; record.recoveryMessage = "原始音轨已保留，可从“恢复中断录音”检查并恢复可读取片段。"
@@ -1220,13 +1342,13 @@ final class AppState: ObservableObject {
             recording = false; preparing = false; paused = false; level = 0; recordingID = nil
             if selection != stoppedID { liveText = current?.previewText ?? ""; livePartial = "" }
             recorder.onAudio = nil; liveRefiner?.cancel(); liveRefiner = nil; liveSession = nil; liveGeneration = nil
+            let deferred = deferredTranscriptionReason != nil
+            deferredTranscriptionReason = nil
             if !finalize {
-                if let progressiveSession { await progressiveSession.cancelAndWait() };progressiveGeneration=nil
-                continuousWorker?.cancel()
-                continuousWorkerEngine?.cancel()
-                if let continuousWorker { await continuousWorker.value }
+                let ready = await cancelTranscriptionAndSaveForQuit()
                 quitting = false
-                if saved && saveBeforeQuit() { onSaved?() }
+                if saved && ready { onSaved?() }
+                return
             }
             if shouldFinalize {
                 if let progressiveSession,let progressiveFrames,let stoppedID {
@@ -1235,12 +1357,18 @@ final class AppState: ObservableObject {
                     status = "持续录音已保存，继续处理剩余片段"
                     processNextContinuousSegment()
                     finishContinuousIfDrained()
+                } else if deferred {
+                    liveStatus = ""
+                    status = "原音已保存，等待转录"
+                    if !busy { transcriptPhase = .idle }
+                    processNextContinuousSegment()
                 } else {
                     liveStatus = liveEnabled ? "实时预览已保存，正在生成完整定稿…" : "录音已保存，正在生成完整定稿…"
                     if let stoppedID { transcribe(recordingID: stoppedID) }
                 }
             }
-            if finalize { startNextQueuedTranscription() }
+            if !saved { processNextContinuousSegment() }
+            startNextQueuedTranscription()
         }
     }
 
@@ -1265,13 +1393,15 @@ final class AppState: ObservableObject {
         guard let base=progressiveBase,let library else { return }
         var latest=try library.load(base.id)
         try ProgressiveTranscriptCommit.apply(snapshot,base:base,expectedText:progressiveExpectedText,
-            audioFile:progressiveAudioFile,complete:complete,recording:recording && !preparing,tail:progressiveTail,tailSubtitles:progressiveTailSubtitles,to:&latest)
+            audioFile:progressiveAudioFile,complete:complete,recording:recordingID == base.id && recording && !preparing,tail:progressiveTail,tailSubtitles:progressiveTailSubtitles,to:&latest)
         try update(latest);progressiveExpectedText=latest.text
         progressiveFinalizedThrough=base.duration+Double(snapshot.completedFrames)/16000;progressiveCompletedBatches=snapshot.jobs
         if selection==base.id { text=latest.text }
     }
 
     private func startProgressiveFinish(_ session:ProgressiveTranscriptionSession,id:UUID,frames:Int64) {
+        finishingSession = session
+        progressiveSession = nil
         busy=true;transcriptionRecordingID=id;transcriptPhase = .recognizing
         status="正在补齐最后一批 · 已完成的定稿直接复用"
         progressiveFinishTask=Task { [self] in
@@ -1287,9 +1417,15 @@ final class AppState: ObservableObject {
                 self.error=error.localizedDescription
                 if var record=try? library?.load(id) { record.status = .recorded;record.speakerAnalysisStatus = .partial;try? update(record) }
             }
-            progressiveGeneration=nil;progressiveSession=nil;busy=false;transcriptionRecordingID=nil;progressiveFinishTask=nil
-            if succeeded,let remaining=history.first(where:{$0.id==id}),!remaining.pendingAudioFiles.isEmpty { transcribe(recordingID:id) }
-            else { startNextQueuedTranscription() }
+            progressiveGeneration = nil; finishingSession = nil; busy = false
+            transcriptionRecordingID = nil; progressiveFinishTask = nil
+            if succeeded, var remaining = history.first(where: { $0.id == id }), !remaining.pendingAudioFiles.isEmpty {
+                if locked {
+                    remaining.queuedTranscriptionAt = Date()
+                    do { try update(remaining) } catch { self.error = error.localizedDescription }
+                } else { transcribe(recordingID: id) }
+            }
+            startNextQueuedTranscription()
         }
     }
 
@@ -1310,11 +1446,37 @@ final class AppState: ObservableObject {
                 let restored=try ProgressiveTranscriptRecovery(original:base,record:record,file:file,captureID:id,totalFrames:total,session:session)
                 progressiveBase=restored.base;progressiveTail=restored.tail;progressiveTailSubtitles=restored.tailSubtitles
                 progressiveExpectedText=record.text;progressiveAudioFile=file
+                try claimQueuedCapture(record)
                 startProgressiveFinish(session,id:record.id,frames:total)
-            } catch { progressiveSession?.cancel();progressiveSession=nil;progressiveGeneration=nil;self.error=error.localizedDescription }
+            } catch {
+                progressiveSession?.cancel()
+                progressiveSession = nil
+                progressiveGeneration = nil
+                self.error = error.localizedDescription
+                failQueuedCapture(record)
+            }
             return true
         }
         return false
+    }
+
+    private func claimQueuedCapture(_ record: MeetingRecord) throws {
+        guard record.queuedTranscriptionAt != nil else { return }
+        var started = record
+        started.status = .transcribing
+        started.queuedTranscriptionAt = nil
+        started.recoveryMessage = nil
+        try update(started)
+    }
+
+    private func failQueuedCapture(_ record: MeetingRecord) {
+        guard record.queuedTranscriptionAt != nil else { return }
+        var failed = record
+        failed.status = .failed
+        failed.queuedTranscriptionAt = nil
+        failed.recoveryMessage = "上次转录未完成。音频和已有文本已保留，可以重新转录。"
+        do { try update(failed) } catch { self.error = error.localizedDescription; return }
+        Task { @MainActor [weak self] in self?.startNextQueuedTranscription() }
     }
 
     private func receiveContinuousSegment(_ segment: ContinuousSegmentInfo) {
@@ -1418,9 +1580,10 @@ final class AppState: ObservableObject {
             if let refreshed = try? library.load(id) {
                 var updated = refreshed
                 let hasPending = !updated.pendingAudioFiles.isEmpty
-                if !recording && !hasPending { updated.status = .completed }
+                let stillCapturing = recording && recordingID == id
+                if !stillCapturing && !hasPending { updated.status = .completed }
                 if continuousFailedCount > 0 { updated.speakerAnalysisStatus = .partial }
-                else if recording || hasPending { updated.speakerAnalysisStatus = .processing }
+                else if stillCapturing || hasPending { updated.speakerAnalysisStatus = .processing }
                 else { updated.speakerAnalysisStatus = continuousSegments.contains(where: { $0.status == "partial" || $0.status == "failed" }) ? .partial : .completed }
                 try? update(updated)
             }
@@ -1432,8 +1595,7 @@ final class AppState: ObservableObject {
     }
 
     private func finishContinuousIfDrained() {
-        guard !recording, !preparing, continuousWorker == nil,
-              let id = continuousMeetingID,
+        guard continuousWorker == nil, let id = continuousMeetingID, recordingID != id,
               var record = history.first(where: { $0.id == id }),
               record.pendingAudioFiles.isEmpty else { return }
         record.status = .completed
@@ -1445,16 +1607,23 @@ final class AppState: ObservableObject {
     private func retryContinuousSegments(_ record: MeetingRecord) {
         guard let library, !record.pendingAudioFiles.isEmpty else {
             error = "没有待处理的持续录音片段。"
+            failQueuedCapture(record)
             return
         }
         let manifest = library.directory(for: record.id).appendingPathComponent("Capture/Segments/segments.json")
         do {
             let stored = try ContinuousRecordingQueue.load(manifest.deletingLastPathComponent())
-            continuousSegments = ContinuousRecordingQueue.pending(stored, record: record)
+            let pending = ContinuousRecordingQueue.pending(stored, record: record)
+            guard pending.contains(where: { $0.status == "queued" }) else { throw MeetingLibraryError.missingAudio }
+            try claimQueuedCapture(record)
+            continuousSegments = pending
             continuousMeetingID = record.id
             continuousProcessingCount = continuousSegments.filter { $0.status == "completed" || $0.status == "partial" }.count
             processNextContinuousSegment()
-        } catch { self.error = "无法恢复持续录音片段队列：\(error.localizedDescription)" }
+        } catch {
+            self.error = "无法恢复持续录音片段队列：\(error.localizedDescription)"
+            failQueuedCapture(record)
+        }
     }
 
     private func startLiveTranscription(for id: UUID) {
@@ -1472,7 +1641,7 @@ final class AppState: ObservableObject {
         recorder.onAudio = nil
         let sessionLanguage = history.first(where: { $0.id == id })?.language ?? language
         liveWindowPolicy = ASRWindowPolicy.load(language: sessionLanguage)
-        guard liveEnabled else { return }
+        guard liveEnabled else { liveStatus = deferredTranscriptionReason ?? ""; return }
         let isCantonese = sessionLanguage == "yue"
         guard let model = isCantonese ? ASRResources.qwen : ASRResources.paraformer,
               let executable = ASRResources.executable(isCantonese ? "qwen-asr" : "paraformer-live") else {
@@ -1669,6 +1838,15 @@ final class AppState: ObservableObject {
     private func startPlayer() throws {
         guard let player else { return }
         player.volume = playbackVolume
+        player.rate = playbackRate
+        playbackRanges = []
+        if let current, current.hasCurrentParagraphs, current.audioFiles.indices.contains(playbackSegment) {
+            let file = current.audioFiles[playbackSegment]
+            playbackRanges = current.transcriptParagraphs.compactMap { row in
+                guard row.audioFile == file, let range = TranscriptPlaybackRange(paragraph: row, record: current) else { return nil }
+                return (row.id, range)
+            }
+        }
         player.playbackEndTime = paragraphPlaybackEnd
         guard player.play() else { throw TranscriptionError.message("音频无法播放。") }
         playing = true; playbackTime = player.currentTime
@@ -1684,11 +1862,13 @@ final class AppState: ObservableObject {
         guard let player else { return }
         if let ending = paragraphPlaybackEnd, player.currentTime >= ending || !player.isPlaying {
             player.pause(); player.currentTime = ending; playbackTime = ending
-            playing = false; paragraphPlaybackEnd = nil; playingParagraphID = nil
+            playing = false; paragraphPlaybackEnd = nil; playingParagraphID = nil; playbackCursorID = nil
             playbackTimer?.invalidate(); playbackTimer = nil
             return
         }
         playbackTime = player.currentTime; playing = player.isPlaying
+        let cursor = playing ? playbackRanges.first { $0.range.start <= playbackTime && playbackTime < $0.range.end }?.id : nil
+        if playbackCursorID != cursor { playbackCursorID = cursor }
         if !playing { playbackTimer?.invalidate(); playbackTimer = nil; playingParagraphID = nil }
     }
     func selectPlaybackSegment(_ index: Int) {
@@ -1702,12 +1882,13 @@ final class AppState: ObservableObject {
 
     func seek(_ seconds: Double) {
         guard seconds.isFinite else { return }
-        paragraphPlaybackEnd = nil; playingParagraphID = nil
+        paragraphPlaybackEnd = nil; playingParagraphID = nil; playbackCursorID = nil
+        player?.playbackEndTime = nil
         let limit = player?.duration ?? playbackDuration
         let value = max(0, limit > 0 ? min(seconds, limit) : seconds)
         player?.currentTime = value; playbackTime = value
     }
-    func stopPlayback() { paragraphPlaybackEnd = nil; playingParagraphID = nil; player?.stop(); player = nil; playing = false; playbackTime = 0; playbackTimer?.invalidate(); playbackTimer = nil }
+    func stopPlayback() { playbackCursorID = nil; playbackRanges = []; paragraphPlaybackEnd = nil; playingParagraphID = nil; player?.stop(); player = nil; playing = false; playbackTime = 0; playbackTimer?.invalidate(); playbackTimer = nil }
 
     /// Resolve an explicit card target after saving the editor; never export another selection.
     func exportDocument(kind: String, recordingID: UUID) -> (name: String, ext: String, content: String)? {
@@ -1917,6 +2098,19 @@ final class AppState: ObservableObject {
         current.speakerAliases.removeValue(forKey: id)
         do { try update(current) } catch { self.error = error.localizedDescription }
     }
+    @discardableResult func restoreTranscript(id: UUID) -> Bool {
+        guard !locked, !syncing, selection == id, saveEdits(), var record = current,
+              record.restoreTranscript() else { return false }
+        do {
+            try update(record)
+            stopPlayback()
+            text = record.text
+            editingTranscript = false
+            transcriptPhase = record.status == .completed ? .completed : .idle
+            return true
+        } catch { self.error = error.localizedDescription; return false }
+    }
+
     @discardableResult func editTranscriptParagraph(_ id: UUID, text: String) -> Bool {
         guard !locked, saveEdits(), var current, current.hasCurrentParagraphs,
               let index = current.transcriptParagraphs.firstIndex(where: { $0.id == id }) else { return false }
@@ -2001,6 +2195,7 @@ final class AppState: ObservableObject {
         pending?.cancel()
         let progressive=progressiveFinishTask
         if let progressiveSession { await progressiveSession.cancelAndWait() }
+        if let finishingSession { await finishingSession.cancelAndWait() }
         if let progressive { await progressive.value }
         continuousWorker?.cancel()
         continuousWorkerEngine?.cancel()

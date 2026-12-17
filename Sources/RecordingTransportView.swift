@@ -72,6 +72,16 @@ struct NativePlaybackBar: View {
                 Button { state.seek(state.playbackTime + 15) } label: { Image(systemName: "goforward.15") }
                     .buttonStyle(.plain).help(L10n.text("前进 15 秒")).accessibilityLabel(L10n.text("前进 15 秒"))
                 Spacer()
+            }.overlay(alignment: .trailing) {
+                Menu {
+                    Picker(L10n.text("播放速度"), selection: $state.playbackRate) {
+                        ForEach([Float(0.75), 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
+                            Text(rate.formatted() + "×").tag(rate)
+                        }
+                    }.pickerStyle(.inline)
+                } label: {
+                    Text(state.playbackRate.formatted() + "×").monospacedDigit()
+                }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel(L10n.text("播放速度"))
             }.disabled(!state.canPlayCurrentRecording).padding(.top, 15).padding(.bottom, 7)
         }
     }

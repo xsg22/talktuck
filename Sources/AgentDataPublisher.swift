@@ -70,6 +70,24 @@ final class AgentDataPublisher {
             livePreview: record.previewText.isEmpty ? nil : record.previewText,
             legacyContentAvailable: !record.notes.isEmpty || !(record.summary ?? "").isEmpty || !record.enhancedNotes.isEmpty || !record.assistantEntries.isEmpty)
     }
+    // Only a full, account-scoped refresh batches the index. Per-record saves
+    // and change notifications remain atomic and immediately visible.
+    private var batchIndex: [[String: String]]?
+    private var batchEvents: [AgentChange]?
+
+    func publishLibrary(_ records: [MeetingRecord], libraryRoot: URL) throws {
+        batchIndex = []
+        defer { batchIndex = nil; batchEvents = nil }
+        batchEvents = try AgentCodec.decoder().decode([AgentChange].self, from: Data(contentsOf: root.appendingPathComponent("events.json")))
+        for record in records { try publish(record, libraryRoot: libraryRoot) }
+        try writeIfChanged(AgentCodec.encoder().encode(batchIndex ?? []), to: root.appendingPathComponent("index.json"))
+        try writeIfChanged(Data(Self.instructions.utf8), to: root.appendingPathComponent("README.md"))
+    }
+
+    private func writeIfChanged(_ data: Data, to url: URL) throws {
+        if (try? Data(contentsOf: url)) != data { try data.write(to: url, options: .atomic) }
+    }
+
     func publish(_ record: MeetingRecord, libraryRoot: URL) throws {
         let store = AgentReadStore(root: root)
         let old = try? store.read(record.id, includePreview: true)
@@ -82,12 +100,27 @@ final class AgentDataPublisher {
         var previousOrganization = old?.organization
         previousOrganization?.revision = 0
         let previousURL = root.appendingPathComponent("recordings/\(record.id.uuidString)/record.json")
-        let previousJSON = (try? Data(contentsOf: previousURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        // Remove the retired development field from published snapshots and notify cached readers once.
-        let retiredOrganization = previousJSON?["organization"] as? [String: Any]
-        let retiredField = retiredOrganization?["tags"] != nil || retiredOrganization?["bookmarks"] != nil
+        // Only inspect the old organization for retired development keys.
+        struct Prior: Decodable {
+            struct Organization: Decodable {
+                enum Keys: String, CodingKey { case tags, bookmarks }
+                let retired: Bool
+                init(from decoder: Decoder) throws {
+                    let keys = try decoder.container(keyedBy: Keys.self)
+                    retired = keys.contains(.tags) || keys.contains(.bookmarks)
+                }
+            }
+            let organization: Organization?
+        }
+        let retiredField = old?.organization != nil && (try? JSONDecoder().decode(Prior.self, from: Data(contentsOf: previousURL)).organization?.retired) == true
         let metadataChanged = retiredField || previousOrganization != snapshot.organization
         snapshot.organization?.revision = (old?.organization?.revision ?? 0) + (metadataChanged ? 1 : 0)
+        if batchIndex != nil, let old, old.contentDigest == snapshot.contentDigest, !metadataChanged {
+            try writeDerived(old)
+            try ensureChange(old)
+            try refreshIndex(record: old)
+            return
+        }
         var fullSource = snapshot; fullSource.updatedAt = Date(timeIntervalSince1970: 0)
         let full = SHA256.hash(data: try AgentCodec.encoder().encode(fullSource)).map { String(format: "%02x", $0) }.joined()
         var stableSource = fullSource; stableSource.livePreview = nil; stableSource.contentDigest = ""
@@ -116,9 +149,9 @@ final class AgentDataPublisher {
     }
     private func writeDerived(_ snapshot: AgentRecording) throws {
         let directory = root.appendingPathComponent("recordings/\(snapshot.id.uuidString)")
-        try Data(snapshot.finalText.utf8).write(to: directory.appendingPathComponent("transcript.txt"), options: .atomic)
-        try Data(snapshot.markdown.utf8).write(to: directory.appendingPathComponent("transcript.md"), options: .atomic)
-        try Data(snapshot.originalSubtitles.utf8).write(to: directory.appendingPathComponent("transcript.srt"), options: .atomic)
+        try writeIfChanged(Data(snapshot.finalText.utf8), to: directory.appendingPathComponent("transcript.txt"))
+        try writeIfChanged(Data(snapshot.markdown.utf8), to: directory.appendingPathComponent("transcript.md"))
+        try writeIfChanged(Data(snapshot.originalSubtitles.utf8), to: directory.appendingPathComponent("transcript.srt"))
     }
     func remove(_ id: UUID) throws {
         published.removeValue(forKey: id)
@@ -129,15 +162,17 @@ final class AgentDataPublisher {
     }
     private func appendChange(id: UUID, revision: Int, kind: String, metadataRevision: Int? = nil) throws {
         let url = root.appendingPathComponent("events.json")
-        var events: [AgentChange] = []
-        if manager.fileExists(atPath: url.path) { events = try AgentCodec.decoder().decode([AgentChange].self, from: Data(contentsOf: url)) }
+        var events = batchEvents ?? []
+        if batchEvents == nil && manager.fileExists(atPath: url.path) { events = try AgentCodec.decoder().decode([AgentChange].self, from: Data(contentsOf: url)) }
         events.append(AgentChange(metadataRevision: metadataRevision, sequence: (events.last?.sequence ?? 0) + 1, id: id, revision: revision, kind: kind))
         try manager.createDirectory(at: root, withIntermediateDirectories: true)
-        try AgentCodec.encoder().encode(Array(events.suffix(2000))).write(to: url, options: .atomic)
+        let retained = Array(events.suffix(2000))
+        try AgentCodec.encoder().encode(retained).write(to: url, options: .atomic)
+        if batchEvents != nil { batchEvents = retained }
     }
     private func ensureChange(_ snapshot: AgentRecording) throws {
         let url = root.appendingPathComponent("events.json")
-        let events = try AgentCodec.decoder().decode([AgentChange].self, from: Data(contentsOf: url))
+        let events = try batchEvents ?? AgentCodec.decoder().decode([AgentChange].self, from: Data(contentsOf: url))
         let metadataRevision = snapshot.organization?.revision
         if !events.contains(where: { $0.id == snapshot.id && $0.revision == snapshot.revision && $0.metadataRevision == metadataRevision && $0.kind != "deleted" }) {
             let hasContent = events.contains { $0.id == snapshot.id && $0.revision == snapshot.revision && $0.kind == "updated" }
@@ -145,15 +180,22 @@ final class AgentDataPublisher {
         }
     }
     private func refreshIndex(record: AgentRecording? = nil, removing id: UUID? = nil) throws {
+        if let record, batchIndex != nil {
+            batchIndex?.append(indexRow(record))
+            return
+        }
         let url = root.appendingPathComponent("index.json")
         var rows = (try? AgentCodec.decoder().decode([[String: String]].self, from: Data(contentsOf: url))) ?? []
         if let id { rows.removeAll { $0["id"] == id.uuidString } }
         if let record {
             rows.removeAll { $0["id"] == record.id.uuidString }
-            rows.append(["id": record.id.uuidString, "title": record.title, "status": record.status, "revision": String(record.revision)])
+            rows.append(indexRow(record))
         }
         try AgentCodec.encoder().encode(rows).write(to: url, options: .atomic)
         try Data(Self.instructions.utf8).write(to: root.appendingPathComponent("README.md"), options: .atomic)
+    }
+    private func indexRow(_ record: AgentRecording) -> [String: String] {
+        ["id": record.id.uuidString, "title": record.title, "status": record.status, "revision": String(record.revision)]
     }
     static let instructions = """
     # TalkTuck · 本机 Agent 接口 v1

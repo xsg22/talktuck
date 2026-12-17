@@ -52,14 +52,14 @@ struct RecordingMenuBarView: View {
     var body: some View {
         Text(headline).font(.headline)
         if state.recording {
-            Text(L10n.text("实时转录"))
+            Text(L10n.text(state.deferredTranscriptionReason ?? "实时转录"))
             Text("已录制 \(state.elapsed / 60) 分 \(state.elapsed % 60) 秒")
         }
         if let issue = state.recordingIssue { Text(issue) }
         Divider()
         Button("打开录音窗口") { if state.recording { state.returnToRecording() } else { state.showRecordingWindow() } }
         Button("显示 mini 录音条") { state.showMiniRecorder() }
-        if !state.locked { Button(L10n.text("开始录音")) { state.toggleRecording() } }
+        if state.canStartNewRecording { Button(L10n.text(state.willDeferTranscription ? "先录音，稍后转录" : "开始录音")) { state.toggleRecording() } }
         if state.recording {
             Button(state.paused ? (state.canRetryMicrophone ? "重试并继续" : "继续录音") : "暂停录音") { state.pauseRecording() }
                 .disabled(state.preparing || (state.recordingIssue != nil && !state.canRetryMicrophone))

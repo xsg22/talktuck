@@ -69,6 +69,21 @@ import AVFoundation
         try await Task.sleep(for: .milliseconds(10))
         precondition(!player.isPlaying && abs(player.currentTime - player.duration) < 0.001, "playback should stop at EOF")
         player.stop(); precondition(!player.isPlaying && player.currentTime == 0)
+        player.rate = 1.5
+        precondition(player.play())
+        for _ in 0..<4 {
+            _ = try player.renderForTesting(frames: 2048)
+            try await Task.sleep(for: .milliseconds(4))
+        }
+        let fastPosition = player.currentTime
+        precondition(fastPosition > 0.52 && fastPosition < 1.1, "Speed must affect audio time, not just the label")
+        player.rate = 1
+        let restored = player.currentTime
+        _ = try player.renderForTesting(frames: 1024)
+        let next = player.currentTime
+        precondition(abs(restored - fastPosition) < 0.02 && player.isPlaying && abs(next - fastPosition - 0.064) < 0.02,
+                     "Unexpected rate transition \(fastPosition) → \(restored) → \(next), active=\(player.isPlaying)")
+        player.stop()
         print("PASS: offline dual-source playback, cross-buffer refill, EOF, pause and seek")
     }
 }

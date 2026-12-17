@@ -6,11 +6,41 @@ import AVFoundation
 /// reader itself opens at most one file per source and reads small windows.
 @MainActor final class MeetingAudioPlayer {
     private let legacy: AVAudioPlayer?
+    private var timePitch: AVAudioUnitTimePitch?
+    var rate: Float = 1 {
+        didSet {
+            guard rate != oldValue else { return }
+            let value = min(2, max(0.5, rate))
+            if let legacy { legacy.rate = value; return }
+            guard let engine, let node, let reader else { return }
+            // A bypassed time-pitch unit still buffers frames. Keep the
+            // original direct graph at 1×, including across pause/resume.
+            let resume = isPlaying
+            let position = currentTime
+            invalidateBuffers()
+            engine.stop()
+            engine.disconnectNodeOutput(node)
+            if let pitch = timePitch { engine.detach(pitch); timePitch = nil }
+            if value == 1 {
+                engine.connect(node, to: engine.mainMixerNode, format: reader.format)
+            } else {
+                let pitch = AVAudioUnitTimePitch()
+                pitch.rate = value
+                engine.attach(pitch)
+                engine.connect(node, to: pitch, format: reader.format)
+                engine.connect(pitch, to: engine.mainMixerNode, format: reader.format)
+                timePitch = pitch
+            }
+            heldFrame = Int64((position * 16_000).rounded())
+            if resume { _ = play() }
+        }
+    }
     private let reader: CanonicalAudioReader?
     private let engine: AVAudioEngine?
     private let node: AVAudioPlayerNode?
     private var nextFrame: Int64 = 0
     private var anchorFrame: Int64 = 0
+    private var previousRender: AVAudioTime?
     private var heldFrame: Int64 = 0
     private var scheduled = 0
     private var generation: UInt64 = 0
@@ -35,6 +65,7 @@ import AVFoundation
         if canonical == nil {
             guard !manualRendering else { throw CocoaError(.fileReadUnsupportedScheme) }
             legacy = try AVAudioPlayer(contentsOf: url); reader = nil; engine = nil; node = nil
+            legacy?.enableRate = true
         } else {
             let reader = canonical!
             let engine = AVAudioEngine(), node = AVAudioPlayerNode()
@@ -54,6 +85,12 @@ import AVFoundation
             if active, let node, let render = node.lastRenderTime,
                render.isSampleTimeValid || render.isHostTimeValid,
                let time = node.playerTime(forNodeTime: render), time.isSampleTimeValid {
+                // After rebuilding the graph AVAudioPlayerNode can still report
+                // the old render timestamp until the first buffer is consumed.
+                if let old = previousRender, old.sampleTime == render.sampleTime, old.hostTime == render.hostTime {
+                    return Double(heldFrame) / 16_000
+                }
+                previousRender = nil
                 frame = anchorFrame + max(0, time.sampleTime)
             }
             heldFrame = min(reader.durationFrames, max(0, frame))
@@ -90,6 +127,7 @@ import AVFoundation
             }
             guard scheduled > 0 else { return false }
             if !engine.isRunning { try engine.start() }
+            previousRender = node.lastRenderTime
             active = true; node.play(); return true
         } catch { failed = true; invalidateBuffers(); return false }
     }

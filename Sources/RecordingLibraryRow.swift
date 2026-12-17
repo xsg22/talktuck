@@ -5,12 +5,17 @@ struct RecordingLibraryRow: View {
     let selected: Bool
     let metadata: String
     var groupName: String? = nil
+    var match: TranscriptMatch? = nil
+    var query = ""
     private var symbol: String {
         if record.queuedTranscriptionAt != nil { return "clock" }
         if record.status == .completed || record.status == .recorded { return record.stateModel.origin.symbol }
         return record.status == .recording ? "record.circle" : "clock"
     }
     private var iconColor: Color { record.status == .recording ? .red : record.status == .completed ? TalkTuckTheme.ink : .orange }
+    private func clock(_ s: Int) -> String {
+        s >= 3600 ? String(format: "%d:%02d:%02d", s/3600, s/60%60, s%60) : String(format: "%02d:%02d", s/60, s%60)
+    }
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol).font(.system(size: 13)).frame(width: 14, height: 18).foregroundStyle(iconColor)
@@ -28,6 +33,16 @@ struct RecordingLibraryRow: View {
                             .help(groupName)
                     }
                 }.font(.system(size: 11)).foregroundStyle(TalkTuckTheme.muted)
+                if let match {
+                    HStack(spacing: 6) {
+                        if let seconds = match.seconds, seconds.isFinite, seconds >= 0, seconds < 1e9 {
+                            Text(clock(Int(seconds))).monospacedDigit()
+                        }
+                        if let name = match.speaker { Text(verbatim: name).lineLimit(1) }
+                    }.font(.system(size: 11, weight: .medium)).foregroundStyle(TalkTuckTheme.accent)
+                    TranscriptMatch.highlighted(match.preview, query: query)
+                        .font(.system(size: 12)).lineLimit(2).multilineTextAlignment(.leading)
+                }
                 if let label = record.lanTranscriptionLabel {
                     Text(L10n.format("上次同步：{0}", L10n.text(label))).font(.system(size: 11)).foregroundStyle(.secondary)
                 }

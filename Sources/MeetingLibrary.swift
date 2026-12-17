@@ -141,6 +141,7 @@ struct MeetingRecord: Codable, Identifiable, Equatable {
     var speakerAliases: [String: String] = [:]
     var speakerAnalysisStatus: SpeakerAnalysisStatus = .notStarted
     var speakerAnalysisMessage = ""
+    var previousTranscript: TranscriptRevision?
     var transcriptionEngine: String? = nil
     var previewEngine: String? = nil
     var enhancedNotes: String = ""
@@ -175,6 +176,7 @@ struct MeetingRecord: Codable, Identifiable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case previousTranscript
         case identitySchemaVersion, groupID, customSpeakerNameIDs, userId, syncContent, syncedAudio, source, transcriptOrigin, queuedTranscriptionAt, lanTranscriptionState
         case captureWarnings, id, title, created, text, subtitles, language, seconds, duration, notes, summary, isStarred, actionItems, attachments
         case legacyLiveText, liveUtterances, transcriptParagraphs, originalRecognitionCandidates, speakerNames, speakerAliases, speakerAnalysisStatus, speakerAnalysisMessage
@@ -236,6 +238,7 @@ struct MeetingRecord: Codable, Identifiable, Equatable {
         customSpeakerNameIDs = try values.decodeIfPresent(Set<String>.self, forKey: .customSpeakerNameIDs) ?? []
         speakerAliases = try values.decodeIfPresent([String: String].self, forKey: .speakerAliases) ?? [:]
         speakerAnalysisStatus = try values.decodeIfPresent(SpeakerAnalysisStatus.self, forKey: .speakerAnalysisStatus) ?? .notStarted
+        previousTranscript = try values.decodeIfPresent(TranscriptRevision.self, forKey: .previousTranscript)
         speakerAnalysisMessage = try values.decodeIfPresent(String.self, forKey: .speakerAnalysisMessage) ?? ""
         transcriptionEngine = try values.decodeIfPresent(String.self, forKey: .transcriptionEngine)
         previewEngine = try values.decodeIfPresent(String.self, forKey: .previewEngine)
@@ -274,13 +277,16 @@ final class MeetingLibrary {
     private var agentPublicationEnabled: Bool
     private var meetingsDirectory: URL { root.appendingPathComponent("Meetings", isDirectory: true) }
 
-    init(root: URL, manager: FileManager = .default, publishAgentDataOnInit: Bool = true) throws {
+    init(root: URL, manager: FileManager = .default, publishAgentDataOnInit: Bool = true,
+         initialRecords: (([MeetingRecord]) -> Void)? = nil) throws {
         self.root = root
         self.manager = manager
         agentPublicationEnabled = publishAgentDataOnInit
         try manager.createDirectory(at: meetingsDirectory, withIntermediateDirectories: true)
         try migrateLegacyHistory()
-        _ = try recoverInterrupted()
+        var records = try list()
+        _ = try recoverInterrupted(in: &records)
+        initialRecords?(records)
         republishAgentData()
     }
 
@@ -641,19 +647,28 @@ final class MeetingLibrary {
 
     @discardableResult
     func recoverInterrupted() throws -> [MeetingRecord] {
+        var records = try list()
+        return try recoverInterrupted(in: &records)
+    }
+
+    private func recoverInterrupted(in records: inout [MeetingRecord]) throws -> [MeetingRecord] {
         var recovered: [MeetingRecord] = []
-        for var record in try list() where record.status == .recording || record.status == .transcribing || record.speakerAnalysisStatus == .processing {
+        for index in records.indices {
+            var record = records[index]
+            guard record.status == .recording || record.status == .transcribing || record.speakerAnalysisStatus == .processing else { continue }
             if record.status == .completed {
                 record.speakerAnalysisStatus = .cancelled
                 record.speakerAnalysisMessage = "上次发言人分析中断，转录正文已保留。"
-                recovered.append(try save(record)); continue
+                records[index] = try save(record)
+                recovered.append(records[index]); continue
             }
             let previous = record.status
             record.status = .interrupted
             record.recoveryMessage = previous == .recording
                 ? "上次录音未正常结束。已保留现有音频，请试听后继续转录；损坏的音频可能需要修复。"
                 : "上次转录未完成。音频和已有文本已保留，可以重新转录。"
-            recovered.append(try save(record))
+            records[index] = try save(record)
+            recovered.append(records[index])
         }
         return recovered
     }
@@ -801,7 +816,7 @@ final class MeetingLibrary {
                     if let id = UUID(uuidString: entry.lastPathComponent), !ids.contains(id) { try publisher.remove(id) }
                 }
             }
-            for record in records { try publisher.publish(record, libraryRoot: root) }
+            try publisher.publishLibrary(records, libraryRoot: root)
             publicationError = nil
         } catch { publicationError = "本机Agent快照更新失败，录音原件已保留：\(error.localizedDescription)" }
     }

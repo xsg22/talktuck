@@ -12,7 +12,7 @@ struct TranscriptTimelineView: View {
     private let accent = TalkTuckTheme.accent
     private var selectedRecording: Bool { state.isViewingRecording }
     private var selectedPreparing: Bool { state.preparing && state.isViewingActiveTask }
-    private var selectedProcessing: Bool { state.busy && state.isViewingActiveTask }
+    private var selectedProcessing: Bool { state.busy && state.transcriptionRecordingID == state.selection }
     private var showingLive: Bool { selectedRecording || selectedPreparing || (selectedProcessing && state.transcriptPhase == .recognizing) }
 
     private var showsStageBanner: Bool {
@@ -23,6 +23,7 @@ struct TranscriptTimelineView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if showsStageBanner { stageBanner }
+            if !history && !state.editingTranscript && !showingLive { TranscriptMatchControls(state: state) }
             if history || state.editingTranscript {
             HStack {
                 if !state.displayedLiveText.isEmpty || !(state.current?.liveUtterances.isEmpty ?? true) {
@@ -34,7 +35,9 @@ struct TranscriptTimelineView: View {
                 if showingLive || history {
                     Toggle(L10n.text("跟随最新"), isOn: $following).toggleStyle(.checkbox).font(AppTypography.secondary)
                 } else {
-                    Button(L10n.text(state.editingTranscript ? "完成编辑" : "编辑全文")) { state.editingTranscript.toggle() }.disabled(selectedProcessing)
+                    Button(L10n.text(state.editingTranscript ? "完成编辑" : "编辑全文")) {
+                        if !state.editingTranscript || state.saveEdits() { state.editingTranscript.toggle() }
+                    }.disabled(selectedProcessing)
                 }
             }
             }
@@ -142,46 +145,80 @@ struct TranscriptTimelineView: View {
                 if !following && (showingLive || history) {
                     Button { following = true; proxy.scrollTo("transcript-tail", anchor: .bottom) } label: { Label(L10n.text("回到最新"), systemImage: "arrow.down") }
                         .buttonStyle(.bordered).padding(6).background(.regularMaterial, in: Capsule())
+                } else if !following && state.playing && state.search.isEmpty && state.playbackCursorID != nil {
+                    Button { following = true } label: {
+                        Label(L10n.text("跟随播放"), systemImage: "play.circle")
+                    }.buttonStyle(.bordered).padding(6).background(.regularMaterial, in: Capsule())
                 }
             }
+            .task(id: state.focusedMatch?.id) {
+                guard !history, !showingLive, let id = state.focusedMatch?.id else { return }
+                await Task.yield()
+                if !Task.isCancelled { proxy.scrollTo(id, anchor: .center) }
+            }
+            .onChange(of: state.playbackCursorID) { scrollToPlayback(proxy) }
             .onChange(of: state.displayedLiveText) { if following && (showingLive || history) { proxy.scrollTo("transcript-tail", anchor: .bottom) } }
             .onChange(of: state.offlineRecognitionProgress?.processedSeconds) { if following && selectedProcessing { proxy.scrollTo("transcript-tail", anchor: .bottom) } }
-            .onChange(of: following) { if following { proxy.scrollTo("transcript-tail", anchor: .bottom) } }
+            .onChange(of: following) {
+                guard following else { return }
+                if showingLive || history { proxy.scrollTo("transcript-tail", anchor: .bottom) }
+                else { scrollToPlayback(proxy) }
+            }
         }
     }
+
+    private func scrollToPlayback(_ proxy: ScrollViewProxy) {
+        guard following, !history, !showingLive, state.search.isEmpty,
+              let id = state.playbackCursorID, let record = state.current,
+              let group = TranscriptReadability.groups(record.transcriptParagraphs)
+                .first(where: { $0.paragraphs.contains(where: { $0.id == id }) }) else { return }
+        proxy.scrollTo(group.id, anchor: .center)
+    }
+
     @ViewBuilder private var finalRows: some View {
         if let record = state.current, record.hasCurrentParagraphs {
-            ForEach(TranscriptReadability.groups(record.transcriptParagraphs)) { group in
-                if group.paragraphs.count == 1 { paragraphRow(group.paragraphs[0], record: record) }
-                else {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .top, spacing: 12) {
-                            if let time = group.combined.start {
-                                Button(clock(time)) { state.playReadingGroup(group.id) }.buttonStyle(.plain)
-                                    .font(AppTypography.secondary.monospacedDigit()).foregroundStyle(TalkTuckTheme.muted).frame(width: 46, height: 24)
-                                    .disabled(!state.canPlayTranscriptParagraph(group.combined)).help(L10n.text("播放合并片段，结束后自动暂停"))
-                            } else { Color.clear.frame(width: 46, height: 24) }
-                            Text(Set(group.paragraphs.map { Set($0.speakerIDs) }).count > 1 ? L10n.text("发言人需核对") : record.displayParagraphSpeaker(group.combined))
-                                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                                .frame(width: 104, alignment: .leading).padding(.top, 4)
-                            Button { state.playReadingGroup(group.id) } label: {
-                                Text(group.combined.text).font(.system(size: 16)).lineSpacing(4).lineLimit(nil)
-                                    .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                            }.buttonStyle(.plain).disabled(!state.canPlayTranscriptParagraph(group.combined))
-                                .accessibilityLabel(L10n.text("播放合并片段：") + group.combined.text)
-                        }
-                        DisclosureGroup(L10n.text("原始分段（\(group.paragraphs.count)）· 播放与编辑")) {
-                            ForEach(group.paragraphs) { paragraph in paragraphRow(paragraph, record: record) }
-                        }.font(AppTypography.secondary).padding(.leading, 70)
-                    }.padding(.vertical, 6)
-
+            if !state.search.isEmpty && !showingLive {
+                ForEach(record.transcriptParagraphs) { paragraph in
+                    paragraphRow(paragraph, record: record).id(paragraph.id)
+                }
+            } else {
+                ForEach(TranscriptReadability.groups(record.transcriptParagraphs)) { group in
+                    if group.paragraphs.count == 1 { paragraphRow(group.paragraphs[0], record: record) }
+                    else {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .top, spacing: 12) {
+                                if let time = group.combined.start {
+                                    Button(clock(time)) { state.playReadingGroup(group.id) }.buttonStyle(.plain)
+                                        .font(AppTypography.secondary.monospacedDigit()).foregroundStyle(TalkTuckTheme.muted).frame(width: 46, height: 24)
+                                        .disabled(!state.canPlayTranscriptParagraph(group.combined)).help(L10n.text("播放合并片段，结束后自动暂停"))
+                                } else { Color.clear.frame(width: 46, height: 24) }
+                                Text(Set(group.paragraphs.map { Set($0.speakerIDs) }).count > 1 ? L10n.text("发言人需核对") : record.displayParagraphSpeaker(group.combined))
+                                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                                    .frame(width: 104, alignment: .leading).padding(.top, 4)
+                                Button { state.playReadingGroup(group.id) } label: {
+                                    Text(group.combined.text).font(.system(size: 16)).lineSpacing(4).lineLimit(nil)
+                                        .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                                }.buttonStyle(.plain).disabled(!state.canPlayTranscriptParagraph(group.combined))
+                                    .accessibilityLabel(L10n.text("播放合并片段：") + group.combined.text)
+                            }
+                            DisclosureGroup(L10n.text("原始分段（\(group.paragraphs.count)）· 播放与编辑")) {
+                                ForEach(group.paragraphs) { paragraph in paragraphRow(paragraph, record: record) }
+                            }.font(AppTypography.secondary).padding(.leading, 70)
+                        }.padding(.vertical, 6)
+                            .background(group.paragraphs.contains { $0.id == state.playbackCursorID } ? accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    }
                 }
             }
         } else if !state.text.isEmpty {
             VStack(alignment: .leading, spacing: 7) {
                 if showingLive { Text(L10n.text("已有定稿")).font(AppTypography.secondary).foregroundStyle(.secondary) }
-                Text(state.text).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
-                if !(state.current?.transcriptParagraphs.isEmpty ?? true) { Text(L10n.text("全文已编辑，旧的发言人分段未同步；可重新转录生成新分段。")).font(AppTypography.secondary).foregroundStyle(.secondary) }
+                TranscriptMatch.highlighted(state.text, query: state.search).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
+                if let record = state.current, !record.transcriptParagraphs.isEmpty {
+                    Text(L10n.text(record.canRestoreTranscript
+                        ? "正文已改写，原分段已隐藏。可在更多菜单中对比并恢复上一版。"
+                        : "全文已编辑，旧的发言人分段未同步；可重新转录生成新分段。"))
+                        .font(AppTypography.secondary).foregroundStyle(.secondary)
+                }
             }
         } else if !showingLive { Text(L10n.text("录音或导入音频后，转录正文会显示在这里。")).font(AppTypography.body).foregroundStyle(.secondary).padding(.vertical, 18) }
     }
@@ -231,10 +268,10 @@ struct TranscriptTimelineView: View {
                     }
                 } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28) }.menuStyle(.borderlessButton).fixedSize().help(L10n.text("编辑文字或修改本段发言人"))
         }.padding(.vertical, 7)
-            .background(state.playingParagraphID == paragraph.id ? accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(state.playingParagraphID == paragraph.id || state.playbackCursorID == paragraph.id || state.focusedMatch?.id == paragraph.id ? accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 6))
     }
     private func paragraphText(_ paragraph: TranscriptParagraph) -> some View {
-        Text(paragraph.text).font(.system(size: 16)).lineSpacing(4).lineLimit(nil).foregroundStyle(TalkTuckTheme.ink)
+        TranscriptMatch.highlighted(paragraph.text, query: state.search).font(.system(size: 16)).lineSpacing(4).lineLimit(nil).foregroundStyle(TalkTuckTheme.ink)
             .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
     }
     private func speakerMenu(_ id: String, record: MeetingRecord) -> some View {
@@ -287,7 +324,7 @@ struct TranscriptTimelineView: View {
     }
     private var fullEditor: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.text("修改全文后，旧的发言人分段可能无法对应。少量纠错建议在段落菜单里编辑。")).font(AppTypography.secondary).foregroundStyle(.secondary)
+            Text(L10n.text("段内纠错保留时间和发言人。跨段改写的部分可能需要重新对齐。")).font(AppTypography.secondary).foregroundStyle(.secondary)
             TextEditor(text: $state.text).font(AppTypography.transcript).lineSpacing(7)
                 .scrollContentBackground(.hidden).disabled(state.locked).onChange(of: state.text) { state.scheduleSave() }
         }
@@ -348,5 +385,38 @@ private struct UserScrollDetector: NSViewRepresentable {
             }
         }
         deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+    }
+}
+
+struct TranscriptComparison: View {
+    @Environment(\.dismiss) private var dismiss
+    let record: MeetingRecord
+    let previous: TranscriptRevision
+    let restore: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(record.title).font(.title2.bold()).lineLimit(1)
+            HStack(alignment: .top, spacing: 18) {
+                column("当前版本", record.text)
+                column("上一版", previous.text)
+            }
+            HStack {
+                Text(L10n.text("恢复后，当前版本会保留为上一版。")).foregroundStyle(.secondary)
+                Spacer()
+                Button(L10n.text("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L10n.text("恢复上一版"), action: restore).buttonStyle(.borderedProminent)
+            }
+        }.padding(24).frame(width: 820, height: 540)
+    }
+
+    private func column(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.text(title)).font(.headline)
+            ScrollView {
+                Text(verbatim: text).textSelection(.enabled).lineSpacing(6)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+            }.background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 10))
+        }.frame(maxWidth: .infinity)
     }
 }

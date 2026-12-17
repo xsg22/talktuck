@@ -21,6 +21,7 @@ private let feedbackDiagnosticLog = Logger(subsystem: Bundle.main.bundleIdentifi
     func applicationDidFinishLaunching(_ notification: Notification) {
         FeedbackDiagnostics.shared.record("app", "launch")
         attach(ApplicationServices.state)
+        RecordingShortcut.shared.attach(ApplicationServices.state)
         ApplicationServices.state.startPairedLANSyncIfNeeded()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -95,11 +96,13 @@ struct MainView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var targeted = false
     @State private var delivering = false
+    @State private var comparingTranscript: MeetingRecord?
     @State private var recovering = false
     @State private var managingCollections = false
     @State private var batchMode = false
     @State private var batchIDs = Set<UUID>()
     @FocusState private var editingTitle: Bool
+    @FocusState private var searching: Bool
     @State private var showingFeedback = false
     @State private var filter = "全部"
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -114,6 +117,41 @@ struct MainView: View {
     private var visibleHistory: [MeetingRecord] {
         state.filteredHistory.filter { filter == "全部" || filter == "回收站" || (filter == "星标" ? $0.isStarred : filter == "已完成" ? $0.status == .completed : $0.status != .completed) }
     }
+    private func playSearchResult() {
+        guard !state.search.isEmpty, filter != "回收站" else { return }
+        let results = visibleHistory
+        guard let hit = results.first(where: { $0.id == state.selection }) ?? results.first else { return }
+        state.openSearchResult(hit.id, play: true)
+    }
+
+    private func libraryRow(_ record: MeetingRecord) -> some View {
+        let selected = state.selection == record.id
+        let metadata = libraryMetadata(record)
+        let group = state.organization.group(record.groupID)?.name
+        let status = record.queuedTranscriptionAt != nil ? "等待转录，" : (record.status == .completed ? "已完成，" : "待处理，")
+        let label = record.lanTranscriptionLabel.map { L10n.format("上次同步：{0}", L10n.text($0)) + ", " } ?? L10n.text(status)
+        let selection = Binding<Bool>(get: { batchIDs.contains(record.id) }, set: { checked in
+            if checked { batchIDs.insert(record.id) } else { batchIDs.remove(record.id) }
+        })
+        return HStack(spacing: 2) {
+            if batchMode {
+                Toggle(L10n.text("选择 \(record.title)"), isOn: selection)
+                    .labelsHidden().toggleStyle(.checkbox).disabled(state.locked)
+            }
+            Button {
+                if filter == "回收站" { filter = "全部" }
+                if state.search.isEmpty { state.select(record.id) }
+                else { state.openSearchResult(record.id, play: false) }
+            } label: {
+                RecordingLibraryRow(record: record, selected: selected, metadata: metadata, groupName: group,
+                                    match: state.searchPreview(for: record), query: state.search)
+            }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .contextMenu { recordingMenu(record) }
+        }.accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel(record.title + ", " + label + metadata + (group.map { ", " + $0 } ?? ""))
+    }
+
     private var emptyFilter: Bool { filter != "回收站" && (!state.search.isEmpty || filter != "全部" || !state.groupFilter.isEmpty) && visibleHistory.isEmpty }
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -127,7 +165,7 @@ struct MainView: View {
                 }.padding(.bottom, 8)
                 Button { showNewRecordingSetup() } label: {
                     Label(L10n.text("开始新录音"), systemImage: "mic").frame(maxWidth: .infinity)
-                }.buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(state.locked || state.syncing || missingMicrophone)
+                }.buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(!state.canStartNewRecording || missingMicrophone)
                 Button { state.chooseAudio() } label: {
                     Label(L10n.text("导入音频…"), systemImage: "doc.badge.plus").frame(maxWidth: .infinity)
                 }.buttonStyle(TalkTuckSecondaryButtonStyle()).disabled(!state.canImportAudio)
@@ -153,8 +191,15 @@ struct MainView: View {
                     }.buttonStyle(.plain).padding(.horizontal, 10).accessibilityLabel(L10n.text("返回正在录音"))
                 }
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(TalkTuckTheme.muted).accessibilityHidden(true)
+                    Button { searching = true } label: {
+                        Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
+                    }.buttonStyle(.plain).keyboardShortcut("f").accessibilityLabel(L10n.text("搜索录音名称或内容…"))
                     TextField(L10n.text("搜索录音名称或内容…"), text: $state.search).textFieldStyle(.plain).font(.system(size: 13))
+                        .focused($searching).onSubmit(playSearchResult)
+                    if !state.search.isEmpty {
+                        Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L10n.text("清除搜索"))
+                    }
                 }.padding(12).background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(TalkTuckTheme.border))
                 HStack {
@@ -171,20 +216,7 @@ struct MainView: View {
                 batchToolbar
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(visibleHistory) { record in
-                        HStack(spacing: 2) {
-                            if batchMode {
-                                Toggle(L10n.text("选择 \(record.title)"), isOn: Binding(get: { batchIDs.contains(record.id) }, set: { if $0 { batchIDs.insert(record.id) } else { batchIDs.remove(record.id) } }))
-                                    .labelsHidden().toggleStyle(.checkbox).disabled(state.locked)
-                            }
-                            Button { if filter == "回收站" { filter = "全部" }; state.select(record.id) } label: {
-                                RecordingLibraryRow(record: record, selected: state.selection == record.id, metadata: libraryMetadata(record), groupName: state.organization.group(record.groupID)?.name)
-                            }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                                .contextMenu { recordingMenu(record) }
-                        }.accessibilityAddTraits(state.selection == record.id ? .isSelected : [])
-                            .accessibilityLabel(record.title + ", " + (record.lanTranscriptionLabel.map { L10n.format("上次同步：{0}", L10n.text($0)) + ", " } ?? L10n.text(record.queuedTranscriptionAt != nil ? "等待转录，" : (record.status == .completed ? "已完成，" : "待处理，"))) + libraryMetadata(record) + (state.organization.group(record.groupID).map { ", " + $0.name } ?? ""))
-                    }
+                        ForEach(visibleHistory) { record in libraryRow(record) }
                     }
                 }.focusable().focusEffectDisabled().onMoveCommand { direction in
                     guard state.canBrowseRecordings, !visibleHistory.isEmpty else { return }
@@ -236,7 +268,7 @@ struct MainView: View {
                             Spacer(minLength: 0)
                         }.font(AppTypography.secondary).foregroundStyle(.orange).padding(14)
                             .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                    } else if state.busy && state.isViewingActiveTask {
+                    } else if state.busy && state.selection == state.transcriptionRecordingID && !state.recording {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 12) {
                                 ProgressView().controlSize(.small)
@@ -268,7 +300,7 @@ struct MainView: View {
                     captureCard.frame(maxWidth: 438).frame(maxWidth: .infinity)
                 }
             if !state.syncStatus.isEmpty { compactSyncFeedback }
-                if !state.speechModels.ready && state.current != nil && !missingMicrophone { modelDownloadBanner }
+                if !state.speechModels.ready && state.current != nil && !missingMicrophone && !state.isViewingRecording { modelDownloadBanner }
                 if missingMicrophone {
                     Spacer(minLength: 0)
                 } else if state.current == nil {
@@ -276,7 +308,8 @@ struct MainView: View {
                 } else {
                     MeetingReadingView(state: state).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                if state.current != nil && (state.locked || state.transcriptPhase == .failed || state.agentPublicationError != nil || state.status.hasPrefix("已重试")) {
+                if state.current != nil && !(state.isViewingRecording && state.deferredTranscriptionReason != nil) &&
+                    (state.locked || state.transcriptPhase == .failed || state.agentPublicationError != nil || state.status.hasPrefix("已重试")) {
                 HStack(spacing: 8) {
                     Circle().fill(state.locked ? Color.orange : accent).frame(width: 6, height: 6)
                     Text(L10n.processingStatus(state.status)).lineLimit(1)
@@ -294,6 +327,14 @@ struct MainView: View {
                 }.help(L10n.text("意见反馈"))
             }
         }
+        .sheet(item: $comparingTranscript) { record in
+            if let previous = record.previousTranscript {
+                TranscriptComparison(record: record, previous: previous) {
+                    guard state.current == record else { comparingTranscript = nil; return }
+                    if state.restoreTranscript(id: record.id) { comparingTranscript = nil }
+                }
+            }
+        }
         .sheet(isPresented: $showingFeedback) { FeedbackMailView() }
         .overlay(alignment: .bottom) {
             if state.recording && !state.miniMode && (state.showsInlineRecorder || emptyFilter || filter == "回收站") && !missingMicrophone, let controller = state.miniController {
@@ -309,6 +350,12 @@ struct MainView: View {
             Color.clear.onAppear { windowWidth = geometry.size.width }
                 .onChange(of: geometry.size.width) { _, width in windowWidth = width }
         })
+        .onKeyPress(.space, phases: .down) { key in
+            guard key.modifiers.isEmpty, state.canPlayCurrentRecording, !editingTitle, !searching, !state.editingTranscript,
+                  !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
+            state.togglePlayback()
+            return .handled
+        }
         .onAppear { state.openRecordingWindow = { openWindow(id: "recordings") }; feedbackDiagnosticLog.notice("Main window opened") }
         .task { await updates.checkIfDue() }
         .onChange(of: state.recording) { _, recording in
@@ -538,7 +585,10 @@ struct MainView: View {
                 Button { state.showMiniRecorder() } label: { Image(systemName: "pip.enter") }
                     .help(L10n.text("收起为 mini")).accessibilityLabel(L10n.text("收起为 mini"))
             }
-            if !state.recording {
+            if !state.recording && (state.busy || state.continuousProcessing) {
+                Button { showNewRecordingSetup() } label: { Label(L10n.text("开始新录音"), systemImage: "mic") }
+                    .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(!state.canStartNewRecording)
+            } else if !state.recording {
                 if state.audio != nil && (state.current?.status == .failed || state.text.isEmpty || state.current?.pendingAudioFiles.isEmpty == false) {
                     Button { state.transcribe() } label: {
                         Label(L10n.text(state.current?.status == .failed ? "重新转录" : (state.current?.pendingAudioFiles.isEmpty == false ? "继续转录" : "开始转录")), systemImage: "waveform")
@@ -551,15 +601,22 @@ struct MainView: View {
             Button { delivering = true } label: { Label(L10n.text("导出"), systemImage: "square.and.arrow.up") }
                 .disabled(state.current == nil)
             Menu {
-                Button(L10n.text(state.editingTranscript ? "完成全文编辑" : "编辑全文")) { state.editingTranscript.toggle() }.disabled(state.locked)
+                Button(L10n.text(state.editingTranscript ? "完成全文编辑" : "编辑全文")) {
+                    if !state.editingTranscript || state.saveEdits() { state.editingTranscript.toggle() }
+                }.disabled(state.locked)
+                if state.current?.canRestoreTranscript == true {
+                    Button(L10n.text("对比并恢复上一版…")) {
+                        if state.saveEdits() { comparingTranscript = state.current }
+                    }.disabled(state.locked || state.syncing)
+                }
                 Button(L10n.text("导入音频…")) { state.chooseAudio() }.disabled(!state.canImportAudio)
                 Menu(L10n.text("录音设置")) {
                     Picker(L10n.text("音源"), selection: $state.recordingMode) { ForEach(MeetingRecordingMode.allCases) { Text($0.title).tag($0) } }
-                    Picker(L10n.text("转录语言"), selection: $state.language) { ForEach(TranscriptionLanguage.allCases) { Text($0.title).tag($0.rawValue) } }
+                    Picker(L10n.text("默认转录语言"), selection: $state.language) { ForEach(TranscriptionLanguage.allCases) { Text($0.title).tag($0.rawValue) } }
                 }.disabled(state.locked)
                 Divider()
                 Button(L10n.text("继续录音")) { state.continueRecording() }.disabled(state.locked || state.syncing)
-                Button(L10n.text("开始新录音")) { showNewRecordingSetup() }.disabled(state.locked || state.syncing)
+                Button(L10n.text("开始新录音")) { showNewRecordingSetup() }.disabled(!state.canStartNewRecording)
                 Divider()
                 Button(L10n.text("复制转录 Markdown")) {
                     NSPasteboard.general.clearContents()
@@ -569,10 +626,10 @@ struct MainView: View {
                 Button(L10n.text("导出转录 TXT…")) { state.export(kind: "文本") }
                 Button(L10n.text("导出原始字幕 SRT…")) { state.export(kind: "字幕") }.disabled(state.current?.subtitles.isEmpty ?? true)
                 Divider()
-                if state.busy { Button(L10n.text([TranscriptPhase.diarizing, .aligning].contains(state.transcriptPhase) ? "取消分析" : "取消转录")) { state.cancel() } }
+                if state.busy && state.transcriptionRecordingID == state.selection { Button(L10n.text([TranscriptPhase.diarizing, .aligning].contains(state.transcriptPhase) ? "取消分析" : "取消转录")) { state.cancel() } }
                 else {
                     Button(L10n.text(state.current?.pendingAudioFiles.isEmpty == false ? "继续转录" : (state.current?.text.isEmpty == false ? "重新转录" : "开始转录"))) { state.transcribe() }
-                        .disabled(state.audio == nil || state.model == nil || state.recording || state.preparing)
+                        .disabled(state.audio == nil || state.model == nil || state.locked)
                 }
                 Divider()
                 Button(L10n.text("恢复中断录音…")) { recovering = true }.disabled(state.locked)
@@ -622,9 +679,9 @@ struct MainView: View {
             Text(L10n.text("会议、访谈、课程、灵感…\nTalkTuck 帮你录音、转写和整理，\n让重要的内容不再遗漏。"))
                 .font(.system(size: 14)).lineSpacing(9).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 8).padding(.bottom, 14)
             Button { state.toggleRecording() } label: {
-                Label(L10n.text("开始录音"), systemImage: "mic").frame(maxWidth: .infinity)
+                Label(L10n.text(state.willDeferTranscription ? "先录音，稍后转录" : "开始录音"), systemImage: "mic").frame(maxWidth: .infinity)
             }
-            .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(state.locked || state.syncing)
+            .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(!state.canStartNewRecording)
             Menu { recordingSettingsMenu } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "slider.horizontal.3")
@@ -634,21 +691,18 @@ struct MainView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .id(appLanguage.effective).disabled(state.locked)
+            .id(appLanguage.effective).disabled(!state.canStartNewRecording)
             .help(L10n.text("录音设置")).accessibilityLabel(L10n.text("录音设置"))
             HStack(alignment: .top, spacing: 14) {
                 Button { state.chooseAudio() } label: { homeChoice("导入音频", detail: "支持 MP3、M4A、WAV\n常用音频格式", symbol: "doc.badge.plus") }.disabled(!state.canImportAudio)
-                Button { state.recordingMode = .systemAudio; state.toggleRecording() } label: { homeChoice("录制系统声音", detail: "录制线上会议、视频\n或电脑播放的声音", symbol: "desktopcomputer") }.disabled(state.locked || state.syncing)
+                Button { state.recordingMode = .systemAudio; state.toggleRecording() } label: { homeChoice("录制系统声音", detail: "录制线上会议、视频\n或电脑播放的声音", symbol: "desktopcomputer") }.disabled(!state.canStartNewRecording)
             }
             .buttonStyle(.plain)
             if !state.speechModels.ready { modelDownloadBanner.padding(.top, 4) }
         }.padding(4)
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(targeted ? accent : .clear, lineWidth: 2))
             .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
-                guard state.canImportAudio, let provider = providers.first else { return false }
-                let queueWhenDropped = state.shouldQueueImportedAudio
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in if let url { Task { @MainActor in state.useAudio(url, enqueueIfIdle: queueWhenDropped) } } }
-                return true
+                state.acceptAudioDrop(providers)
             }
     }
     private func homeChoice(_ title: String, detail: String, symbol: String) -> some View {

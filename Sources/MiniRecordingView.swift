@@ -171,7 +171,7 @@ struct MiniRecordingView: View {
                         .disabled(state.preparing || state.quitting || (state.recordingIssue != nil && !state.canRetryMicrophone))
                     icon("stop.fill", label: "停止并保存") { state.toggleRecording() }
                         .disabled(state.preparing || state.quitting)
-                } else if !state.locked && !hasSession {
+                } else if state.canStartNewRecording && (!hasSession || state.busy) {
                     Button(L10n.text("开始录音")) { state.toggleRecording() }.buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(state.syncing)
                         .miniWindowControl()
                 } else if state.busy || state.preparing { ProgressView().controlSize(.small) }
@@ -225,7 +225,7 @@ struct MiniRecordingView: View {
     }
     @ViewBuilder private var options: some View {
         Button(L10n.text("显示完整录音")) { if state.recording { state.returnToRecording() } else { state.showRecordingWindow() } }
-        if !state.locked {
+        if state.canStartNewRecording {
             Picker(L10n.text("录音音源"), selection: $state.recordingMode) {
                 ForEach(MeetingRecordingMode.allCases) { Text($0.title).tag($0) }
             }
@@ -237,7 +237,7 @@ struct MiniRecordingView: View {
         Divider()
         Button(L10n.text(controller.pinned ? "取消置顶" : "保持置顶")) { controller.togglePinned() }
         Button(L10n.text("收起到菜单栏（继续运行）")) { state.hideMiniToMenuBar() }
-        if state.busy { Button(L10n.text("取消转录，保留音频")) { state.cancel() } }
+        if state.busy && !state.recording { Button(L10n.text("取消转录，保留音频")) { state.cancel() } }
     }
 
     private func icon(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {

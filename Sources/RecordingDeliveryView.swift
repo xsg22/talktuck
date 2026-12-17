@@ -9,8 +9,8 @@ struct RecordingCanvasView: View {
         VStack(alignment: .leading, spacing: 12) {
             if state.isViewingRecording && (state.compactRecordingUI || !state.liveEnabled) {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(L10n.text(state.paused ? "录音已暂停" : "后台录音中")).font(AppTypography.heading).padding(.bottom, 6)
-                    Text(L10n.text(state.liveEnabled ? "实时识别继续运行。可展开正文查看最新文字。" : "实时字幕暂不可用，停止并保存后将继续处理转录。"))
+                    Text(L10n.text(state.paused ? "录音已暂停" : state.compactRecordingUI ? "后台录音中" : "正在录音")).font(AppTypography.heading).padding(.bottom, 6)
+                    Text(L10n.text(state.deferredTranscriptionReason ?? (state.liveEnabled ? "实时识别继续运行。可展开正文查看最新文字。" : "实时字幕暂不可用，停止并保存后将继续处理转录。")))
                         .font(.system(size: 14)).foregroundStyle(.secondary)
                     if state.mainWindowVisible && state.liveEnabled {
                         Button(L10n.text("展开实时正文")) { state.expandedRealtime = true }
