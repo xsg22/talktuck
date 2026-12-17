@@ -153,158 +153,46 @@ struct MainView: View {
     }
 
     private var emptyFilter: Bool { filter != "回收站" && (!state.search.isEmpty || filter != "全部" || !state.groupFilter.isEmpty) && visibleHistory.isEmpty }
-    var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    TalkTuckLogo()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("TalkTuck").font(.system(size: 20, weight: .semibold))
-                        Text(L10n.text("本地录音 · AI 转写")).font(AppTypography.secondary).foregroundStyle(.secondary)
-                    }
-                }.padding(.bottom, 8)
-                Button { showNewRecordingSetup() } label: {
-                    Label(L10n.text("开始新录音"), systemImage: "mic").frame(maxWidth: .infinity)
-                }.buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(!state.canStartNewRecording || missingMicrophone)
-                Button { state.chooseAudio() } label: {
-                    Label(L10n.text("导入音频…"), systemImage: "doc.badge.plus").frame(maxWidth: .infinity)
-                }.buttonStyle(TalkTuckSecondaryButtonStyle()).disabled(!state.canImportAudio)
-                    .accessibilityIdentifier("sidebar-import-audio")
-                if state.canImportAudio && state.shouldQueueImportedAudio {
-                    Text(L10n.text("新导入的音频将排队转录"))
-                        .font(AppTypography.secondary).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                VStack(spacing: 3) {
-                    filterRow("全部", symbol: "waveform", count: state.history.count)
-                    filterRow("星标", symbol: "star", count: state.history.filter(\.isStarred).count)
-                    filterRow("回收站", symbol: "trash", count: state.trashedHistory.count)
-                }.padding(.top, 4)
-                organizationFilters
-                if state.recording && !state.isViewingRecording {
-                    Button {
-                        filter = "全部"
-                        state.returnToRecording()
-                    } label: {
-                        Label(L10n.text("返回正在录音"), systemImage: "record.circle.fill")
-                            .font(AppTypography.secondary).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain).padding(.horizontal, 10).accessibilityLabel(L10n.text("返回正在录音"))
-                }
-                HStack(spacing: 8) {
-                    Button { searching = true } label: {
-                        Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
-                    }.buttonStyle(.plain).keyboardShortcut("f").accessibilityLabel(L10n.text("搜索录音名称或内容…"))
-                    TextField(L10n.text("搜索录音名称或内容…"), text: $state.search).textFieldStyle(.plain).font(.system(size: 13))
-                        .focused($searching).onSubmit(playSearchResult)
-                    if !state.search.isEmpty {
-                        Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L10n.text("清除搜索"))
-                    }
-                }.padding(12).background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(TalkTuckTheme.border))
-                HStack {
-                    Text(L10n.text("录音资料库")).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                    if state.importingAudioCount > 0 { Text(L10n.text("正在导入音频")).font(AppTypography.secondary).foregroundStyle(.secondary) }
-                    Spacer()
-                    Button(L10n.text(batchMode ? "完成" : "选择")) { batchMode.toggle(); batchIDs = [] }.buttonStyle(.plain).font(AppTypography.secondary).disabled(state.locked || filter == "回收站").accessibilityLabel(L10n.text(batchMode ? "完成批量整理" : "批量整理"))
-                    Menu {
-                        Button(L10n.text("全部录音")) { filter = "全部" }
-                        Button(L10n.text("已完成")) { filter = "已完成" }
-                        Button(L10n.text("待处理")) { filter = "待处理" }
-                    } label: { Image(systemName: "line.3.horizontal.decrease") }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel(L10n.text("按处理状态筛选"))
-                }.padding(.top, 8).padding(.horizontal, 10)
-                batchToolbar
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(visibleHistory) { record in libraryRow(record) }
-                    }
-                }.focusable().focusEffectDisabled().onMoveCommand { direction in
-                    guard state.canBrowseRecordings, !visibleHistory.isEmpty else { return }
-                    let current = visibleHistory.firstIndex(where: { $0.id == state.selection }) ?? -1
-                    if direction == .down { state.select(visibleHistory[min(visibleHistory.count - 1, current + 1)].id) }
-                    if direction == .up { state.select(visibleHistory[max(0, current - 1)].id) }
-                }.frame(minHeight: 0, maxHeight: .infinity).layoutPriority(-1)
-                    .disabled(!state.canBrowseRecordings)
-                HStack(spacing: 16) {
-                    SettingsLink { Label(L10n.text("设置"), systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 32, alignment: .leading) }
-                        .buttonStyle(.plain).help(L10n.text("录音、第三方账号与 Agent"))
-                }.font(AppTypography.secondary).fixedSize(horizontal: false, vertical: true)
 
-            }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background(TalkTuckTheme.sidebar)
-                .navigationSplitViewColumnWidth(windowWidth <= 1100 ? 260 : 280)
+    var body: some View {
+        recordingWorkspace
+            .onAppear { state.openRecordingWindow = { openWindow(id: "recordings") }; feedbackDiagnosticLog.notice("Main window opened") }
+            .task { await updates.checkIfDue() }
+            .onChange(of: state.recording) { _, recording in
+                feedbackDiagnosticLog.notice("Recording active: \(recording, privacy: .public)")
+                FeedbackDiagnostics.shared.record("recording", "active-changed", fields: ["active": recording])
+            }
+            .onChange(of: state.busy) { _, busy in
+                feedbackDiagnosticLog.notice("Processing active: \(busy, privacy: .public)")
+                FeedbackDiagnostics.shared.record("processing", "busy-changed", fields: ["busy": busy])
+            }
+            .onChange(of: state.paused) { _, paused in FeedbackDiagnostics.shared.record("recording", "pause-changed", fields: ["paused": paused]) }
+            .onChange(of: state.transcriptPhase) { _, phase in FeedbackDiagnostics.shared.record("transcription", "phase-changed", fields: ["phase": phase.rawValue]) }
+            .onChange(of: state.error != nil) { _, hasError in FeedbackDiagnostics.shared.record("app", "error-state-changed", fields: ["hasError": hasError]) }
+            .onChange(of: state.recordingNavigationRevision) { filter = "全部"; batchMode = false }
+            .sheet(isPresented: $managingCollections) { CollectionManager(state: state) }
+            .onChange(of: state.history.map(\.id)) { batchIDs.formIntersection(Set(state.history.map(\.id))) }
+            .sheet(isPresented: $recovering) { CaptureRecoveryView(state: state) }
+            .sheet(isPresented: $state.showModelDownload) {
+                VStack(alignment: .leading, spacing: 20) {
+                    ASRModelSetupView(store: state.speechModels, close: { state.showModelDownload = false })
+                }.padding(28).frame(width: 720).controlSize(.large)
+            }
+            .sheet(isPresented: $delivering) { RecordingDeliveryView(state: state) }
+            .sheet(item: $state.deletionRequest) { record in ConfirmTrashView(state: state, record: record) }
+            .sheet(isPresented: $state.showSettings) { ConnectionsView(state: state) }
+            .sheet(isPresented: Binding(get: { state.error != nil && !missingMicrophone }, set: { if !$0 && !missingMicrophone { state.error = nil } })) {
+                TalkTuckErrorView(message: state.error ?? "", close: { state.error = nil }, retry: state.errorRetry == nil ? nil : { state.retryLastError() }, openScreenCaptureSettings: state.showScreenCaptureSettings ? {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
+                } : nil)
+            }
+    }
+
+    private var recordingWorkspace: some View {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            recordingSidebar
         } detail: {
-            VStack(alignment: .leading, spacing: 12) {
-                if let release = updates.available, dismissedUpdateTag != release.tag { updateBanner(release) }
-                if filter == "回收站" {
-                    RecordingTrashView(state: state) { filter = "全部" }
-                } else if emptyFilter {
-                    VStack(spacing: 24) {
-                        Image(systemName: state.search.isEmpty && filter == "星标" ? "star" : "magnifyingglass").font(.system(size: 30)).foregroundStyle(accent)
-                            .frame(width: 100, height: 110)
-                            .background(LinearGradient(colors: [TalkTuckTheme.surface, accent.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16))
-                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(TalkTuckTheme.border, lineWidth: 1))
-                            .rotationEffect(.degrees(-7)).shadow(color: accent.opacity(0.06), radius: 14, y: 10).padding(.bottom, 8)
-                        Text(L10n.text(filter == "星标" && state.groupFilter.isEmpty && state.search.isEmpty ? "暂无星标录音" : "没有找到相关录音")).font(.system(size: 23, weight: .semibold))
-                        Text(L10n.text("调整搜索或分组筛选，也可以导入新的音频。"))
-                            .font(AppTypography.body).foregroundStyle(.secondary)
-                        Button(L10n.text(state.search.isEmpty ? "查看全部录音" : "清除搜索")) { state.search = ""; state.groupFilter = ""; filter = "全部" }.buttonStyle(TalkTuckPrimaryButtonStyle())
-                    }.padding(.top, 100).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                } else {
-                if missingMicrophone {
-                    Spacer(minLength: 12)
-                    missingMicrophoneView
-                } else if state.current != nil {
-                    meetingToolbar
-                    if state.canShowAgentOnboarding && !delivering && !recovering {
-                        TalkTuckCard(quiet: true) { AgentConnectionView(state: state, onboarding: true) }
-                    }
-                    if let issue = state.recordingIssue, state.isViewingRecording {
-                        HStack(spacing: 16) {
-                            Label(L10n.text(issue), systemImage: "exclamationmark.triangle")
-                            Text(L10n.text("已有录音已保留。"))
-                            if state.canRetryMicrophone { Button(L10n.text("重试并继续")) { state.pauseRecording() } }
-                            Button(L10n.text("停止并保存")) { state.toggleRecording() }
-                            Spacer(minLength: 0)
-                        }.font(AppTypography.secondary).foregroundStyle(.orange).padding(14)
-                            .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                    } else if state.busy && state.selection == state.transcriptionRecordingID && !state.recording {
-                        transcriptionProgressBanner
-                    }
-                    if let message = state.current?.recoveryMessage ?? state.current?.captureWarnings.last, !message.isEmpty, !state.isViewingRecording {
-                        HStack(alignment: .top) {
-                            Label(L10n.text(message), systemImage: "exclamationmark.circle").font(AppTypography.secondary).foregroundStyle(.secondary)
-                            Spacer()
-                            if state.current?.pendingAudioFiles.isEmpty == false {
-                                Button(L10n.text("继续转录")) { state.transcribe() }.disabled(state.locked || state.model == nil)
-                            }
-                            Button(L10n.text("检查原轨…")) { recovering = true }.disabled(state.locked)
-                        }
-                    }
-                } else {
-                    Spacer(minLength: 12)
-                    captureCard.frame(maxWidth: 438).frame(maxWidth: .infinity)
-                }
-            if !state.syncStatus.isEmpty { compactSyncFeedback }
-                if !state.speechModels.ready && state.current != nil && !missingMicrophone && !state.isViewingRecording { modelDownloadBanner }
-                if missingMicrophone {
-                    Spacer(minLength: 0)
-                } else if state.current == nil {
-                    Spacer(minLength: 12)
-                } else {
-                    MeetingReadingView(state: state).frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                if state.current != nil && !(state.isViewingRecording && state.deferredTranscriptionReason != nil) &&
-                    (state.locked || state.transcriptPhase == .failed || state.agentPublicationError != nil || state.status.hasPrefix("已重试")) {
-                HStack(spacing: 8) {
-                    Circle().fill(state.locked ? Color.orange : accent).frame(width: 6, height: 6)
-                    Text(L10n.processingStatus(state.status)).lineLimit(1)
-                    Spacer()
-                    if state.current != nil { Text(L10n.text("\(state.text.count) 字符")) }
-                }.font(AppTypography.secondary).foregroundStyle(.secondary)
-                }
-                }
-            }.padding(28).frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).background(TalkTuckTheme.surface)
+            recordingDetail
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -342,35 +230,191 @@ struct MainView: View {
             state.togglePlayback()
             return .handled
         }
-        .onAppear { state.openRecordingWindow = { openWindow(id: "recordings") }; feedbackDiagnosticLog.notice("Main window opened") }
-        .task { await updates.checkIfDue() }
-        .onChange(of: state.recording) { _, recording in
-            feedbackDiagnosticLog.notice("Recording active: \(recording, privacy: .public)")
-            FeedbackDiagnostics.shared.record("recording", "active-changed", fields: ["active": recording])
+    }
+
+    private var recordingSidebar: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                TalkTuckLogo()
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("TalkTuck").font(.system(size: 20, weight: .semibold))
+                    Text(L10n.text("本地录音 · AI 转写")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                }
+            }.padding(.bottom, 8)
+            Button { showNewRecordingSetup() } label: {
+                Label(L10n.text("开始新录音"), systemImage: "mic").frame(maxWidth: .infinity)
+            }.buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(!state.canStartNewRecording || missingMicrophone)
+            Button { state.chooseAudio() } label: {
+                Label(L10n.text("导入音频…"), systemImage: "doc.badge.plus").frame(maxWidth: .infinity)
+            }.buttonStyle(TalkTuckSecondaryButtonStyle()).disabled(!state.canImportAudio)
+                .accessibilityIdentifier("sidebar-import-audio")
+            if state.canImportAudio && state.shouldQueueImportedAudio {
+                Text(L10n.text("新导入的音频将排队转录"))
+                    .font(AppTypography.secondary).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(spacing: 3) {
+                filterRow("全部", symbol: "waveform", count: state.history.count)
+                filterRow("星标", symbol: "star", count: state.history.filter(\.isStarred).count)
+                filterRow("回收站", symbol: "trash", count: state.trashedHistory.count)
+            }.padding(.top, 4)
+            organizationFilters
+            if state.recording && !state.isViewingRecording {
+                Button {
+                    filter = "全部"
+                    state.returnToRecording()
+                } label: {
+                    Label(L10n.text("返回正在录音"), systemImage: "record.circle.fill")
+                        .font(AppTypography.secondary).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain).padding(.horizontal, 10).accessibilityLabel(L10n.text("返回正在录音"))
+            }
+            recordingSearchField
+            libraryHeading
+            batchToolbar
+            recordingList
+            HStack(spacing: 16) {
+                SettingsLink { Label(L10n.text("设置"), systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 32, alignment: .leading) }
+                    .buttonStyle(.plain).help(L10n.text("录音、第三方账号与 Agent"))
+            }.font(AppTypography.secondary).fixedSize(horizontal: false, vertical: true)
+        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(TalkTuckTheme.sidebar)
+            .navigationSplitViewColumnWidth(windowWidth <= 1100 ? 260 : 280)
+    }
+
+    private var recordingSearchField: some View {
+        HStack(spacing: 8) {
+            Button { searching = true } label: {
+                Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
+            }.buttonStyle(.plain).keyboardShortcut("f").accessibilityLabel(L10n.text("搜索录音名称或内容…"))
+            TextField(L10n.text("搜索录音名称或内容…"), text: $state.search).textFieldStyle(.plain).font(.system(size: 13))
+                .focused($searching).onSubmit(playSearchResult)
+            if !state.search.isEmpty {
+                Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L10n.text("清除搜索"))
+            }
+        }.padding(12).background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(TalkTuckTheme.border))
+    }
+
+    private var libraryHeading: some View {
+        HStack {
+            Text(L10n.text("录音资料库")).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+            if state.importingAudioCount > 0 { Text(L10n.text("正在导入音频")).font(AppTypography.secondary).foregroundStyle(.secondary) }
+            Spacer()
+            Button(L10n.text(batchMode ? "完成" : "选择")) { batchMode.toggle(); batchIDs = [] }.buttonStyle(.plain).font(AppTypography.secondary).disabled(state.locked || filter == "回收站").accessibilityLabel(L10n.text(batchMode ? "完成批量整理" : "批量整理"))
+            Menu {
+                Button(L10n.text("全部录音")) { filter = "全部" }
+                Button(L10n.text("已完成")) { filter = "已完成" }
+                Button(L10n.text("待处理")) { filter = "待处理" }
+            } label: { Image(systemName: "line.3.horizontal.decrease") }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel(L10n.text("按处理状态筛选"))
+        }.padding(.top, 8).padding(.horizontal, 10)
+    }
+
+    private var recordingList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                ForEach(visibleHistory) { record in libraryRow(record) }
+            }
+        }.focusable().focusEffectDisabled().onMoveCommand { direction in
+            let records = visibleHistory
+            guard state.canBrowseRecordings, !records.isEmpty else { return }
+            let current = records.firstIndex { $0.id == state.selection } ?? -1
+            if direction == .down { state.select(records[min(records.count - 1, current + 1)].id) }
+            if direction == .up { state.select(records[max(0, current - 1)].id) }
+        }.frame(minHeight: 0, maxHeight: .infinity).layoutPriority(-1)
+            .disabled(!state.canBrowseRecordings)
+    }
+
+    private var recordingDetail: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let release = updates.available, dismissedUpdateTag != release.tag { updateBanner(release) }
+            if filter == "回收站" {
+                RecordingTrashView(state: state) { filter = "全部" }
+            } else if emptyFilter {
+                emptySearchResults
+            } else {
+                recordingHeader
+                recordingContent
+            }
+        }.padding(28).frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).background(TalkTuckTheme.surface)
+    }
+
+    private var emptySearchResults: some View {
+        VStack(spacing: 24) {
+            Image(systemName: state.search.isEmpty && filter == "星标" ? "star" : "magnifyingglass").font(.system(size: 30)).foregroundStyle(accent)
+                .frame(width: 100, height: 110)
+                .background(LinearGradient(colors: [TalkTuckTheme.surface, accent.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(TalkTuckTheme.border, lineWidth: 1))
+                .rotationEffect(.degrees(-7)).shadow(color: accent.opacity(0.06), radius: 14, y: 10).padding(.bottom, 8)
+            Text(L10n.text(filter == "星标" && state.groupFilter.isEmpty && state.search.isEmpty ? "暂无星标录音" : "没有找到相关录音")).font(.system(size: 23, weight: .semibold))
+            Text(L10n.text("调整搜索或分组筛选，也可以导入新的音频。"))
+                .font(AppTypography.body).foregroundStyle(.secondary)
+            Button(L10n.text(state.search.isEmpty ? "查看全部录音" : "清除搜索")) { state.search = ""; state.groupFilter = ""; filter = "全部" }.buttonStyle(TalkTuckPrimaryButtonStyle())
+        }.padding(.top, 100).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    @ViewBuilder
+    private var recordingHeader: some View {
+        if missingMicrophone {
+            Spacer(minLength: 12)
+            missingMicrophoneView
+        } else if state.current != nil {
+            meetingToolbar
+            if state.canShowAgentOnboarding && !delivering && !recovering {
+                TalkTuckCard(quiet: true) { AgentConnectionView(state: state, onboarding: true) }
+            }
+            recordingNotices
+        } else {
+            Spacer(minLength: 12)
+            captureCard.frame(maxWidth: 438).frame(maxWidth: .infinity)
         }
-        .onChange(of: state.busy) { _, busy in
-            feedbackDiagnosticLog.notice("Processing active: \(busy, privacy: .public)")
-            FeedbackDiagnostics.shared.record("processing", "busy-changed", fields: ["busy": busy])
+    }
+
+    @ViewBuilder
+    private var recordingNotices: some View {
+        if let issue = state.recordingIssue, state.isViewingRecording {
+            HStack(spacing: 16) {
+                Label(L10n.text(issue), systemImage: "exclamationmark.triangle")
+                Text(L10n.text("已有录音已保留。"))
+                if state.canRetryMicrophone { Button(L10n.text("重试并继续")) { state.pauseRecording() } }
+                Button(L10n.text("停止并保存")) { state.toggleRecording() }
+                Spacer(minLength: 0)
+            }.font(AppTypography.secondary).foregroundStyle(.orange).padding(14)
+                .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+        } else if state.busy && state.selection == state.transcriptionRecordingID && !state.recording {
+            transcriptionProgressBanner
         }
-        .onChange(of: state.paused) { _, paused in FeedbackDiagnostics.shared.record("recording", "pause-changed", fields: ["paused": paused]) }
-        .onChange(of: state.transcriptPhase) { _, phase in FeedbackDiagnostics.shared.record("transcription", "phase-changed", fields: ["phase": phase.rawValue]) }
-        .onChange(of: state.error != nil) { _, hasError in FeedbackDiagnostics.shared.record("app", "error-state-changed", fields: ["hasError": hasError]) }
-        .onChange(of: state.recordingNavigationRevision) { filter = "全部"; batchMode = false }
-        .sheet(isPresented: $managingCollections) { CollectionManager(state: state) }
-        .onChange(of: state.history.map(\.id)) { batchIDs.formIntersection(Set(state.history.map(\.id))) }
-        .sheet(isPresented: $recovering) { CaptureRecoveryView(state: state) }
-        .sheet(isPresented: $state.showModelDownload) {
-            VStack(alignment: .leading, spacing: 20) {
-                ASRModelSetupView(store: state.speechModels, close: { state.showModelDownload = false })
-            }.padding(28).frame(width: 720).controlSize(.large)
+        if let message = state.current?.recoveryMessage ?? state.current?.captureWarnings.last, !message.isEmpty, !state.isViewingRecording {
+            HStack(alignment: .top) {
+                Label(L10n.text(message), systemImage: "exclamationmark.circle").font(AppTypography.secondary).foregroundStyle(.secondary)
+                Spacer()
+                if state.current?.pendingAudioFiles.isEmpty == false {
+                    Button(L10n.text("继续转录")) { state.transcribe() }.disabled(state.locked || state.model == nil)
+                }
+                Button(L10n.text("检查原轨…")) { recovering = true }.disabled(state.locked)
+            }
         }
-        .sheet(isPresented: $delivering) { RecordingDeliveryView(state: state) }
-        .sheet(item: $state.deletionRequest) { record in ConfirmTrashView(state: state, record: record) }
-        .sheet(isPresented: $state.showSettings) { ConnectionsView(state: state) }
-        .sheet(isPresented: Binding(get: { state.error != nil && !missingMicrophone }, set: { if !$0 && !missingMicrophone { state.error = nil } })) {
-            TalkTuckErrorView(message: state.error ?? "", close: { state.error = nil }, retry: state.errorRetry == nil ? nil : { state.retryLastError() }, openScreenCaptureSettings: state.showScreenCaptureSettings ? {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
-            } : nil)
+    }
+
+    @ViewBuilder
+    private var recordingContent: some View {
+        if !state.syncStatus.isEmpty { compactSyncFeedback }
+        if !state.speechModels.ready && state.current != nil && !missingMicrophone && !state.isViewingRecording { modelDownloadBanner }
+        if missingMicrophone {
+            Spacer(minLength: 0)
+        } else if state.current == nil {
+            Spacer(minLength: 12)
+        } else {
+            MeetingReadingView(state: state).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        if state.current != nil && !(state.isViewingRecording && state.deferredTranscriptionReason != nil) &&
+            (state.locked || state.transcriptPhase == .failed || state.agentPublicationError != nil || state.status.hasPrefix("已重试")) {
+            HStack(spacing: 8) {
+                Circle().fill(state.locked ? Color.orange : accent).frame(width: 6, height: 6)
+                Text(L10n.processingStatus(state.status)).lineLimit(1)
+                Spacer()
+                if state.current != nil { Text(L10n.text("\(state.text.count) 字符")) }
+            }.font(AppTypography.secondary).foregroundStyle(.secondary)
         }
     }
 
