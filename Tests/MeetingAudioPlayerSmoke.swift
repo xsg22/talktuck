@@ -84,6 +84,28 @@ import AVFoundation
         precondition(abs(restored - fastPosition) < 0.02 && player.isPlaying && abs(next - fastPosition - 0.064) < 0.02,
                      "Unexpected rate transition \(fastPosition) → \(restored) → \(next), active=\(player.isPlaying)")
         player.stop()
+        let solo = try MeetingAudioPlayer(contentsOf: manifest, manualRendering: true)
+        try solo.selectParagraphSource("system")
+        solo.playbackEndTime = 2
+        precondition(solo.play())
+        // Only the microphone contains audio before the system track begins.
+        let quiet = try solo.renderForTesting(frames: 4096)
+        precondition((0..<4096).allSatisfy { abs(quiet.floatChannelData![0][$0]) < 0.0001 })
+        solo.currentTime = 1.25
+        let isolated = try solo.renderForTesting(frames: 4096)
+        let isolatedReference = try reference.isolated("system").read(startFrame: 20_000, count: 4096)
+        var isolationError: Float = 0
+        for i in 0..<4096 { isolationError += abs(isolated.floatChannelData![0][i] - isolatedReference.floatChannelData![0][i]) }
+        precondition(isolationError / 4096 < 0.01)
+        solo.pause()
+        solo.playbackEndTime = nil
+        solo.currentTime = 0
+        precondition(solo.play())
+        let mixed = try solo.renderForTesting(frames: 4096)
+        var mixError: Float = 0
+        for i in 0..<4096 { mixError += abs(mixed.floatChannelData![0][i] - expected.floatChannelData![0][i]) }
+        precondition(mixError / 4096 < 0.01)
+        solo.stop()
         print("PASS: offline dual-source playback, cross-buffer refill, EOF, pause and seek")
     }
 }

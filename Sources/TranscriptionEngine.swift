@@ -393,6 +393,40 @@ final class TranscriptionEngine: @unchecked Sendable {
         return String(current[end...])
     }
 
+    /// A warm request is optional. Any incompatible reply, decoding limit or
+    /// missing source goes back through transcribeBatch with its recovery policy.
+    func recordingWindow(_ reader: CanonicalAudioReader, using worker: RecordingASRWorker,
+                         allowSeparateSources: Bool, words: [String], context: String) throws -> TranscriptionOutput {
+        try checkCancelled()
+        let duration = Double(reader.durationFrames) / 16_000
+        let dual = allowSeparateSources && reader.sourceIDs == ["microphone", "system"]
+        let data = try worker.request { output in
+            let hints: [String: Any] = ["dual": dual, "words": words, "context": String(context.unicodeScalars.suffix(2000))]
+            try self.writeClip(dual ? reader.isolated("microphone") : reader, start: 0, end: duration,
+                               metadata: hints, to: output)
+            if dual { try self.writeClip(reader.isolated("system"), start: 0, end: duration, to: output) }
+        }
+        try checkCancelled()
+        let segments = try JSONDecoder().decode(QwenOutput.self, from: data).segments
+        let split = dual && segments.count == 2 && Set(segments.compactMap(\.source)) == reader.sourceIDs
+        guard split || (segments.count == 1 && segments[0].source == nil &&
+                         segments[0].start == 0 && abs(segments[0].end - duration) < 0.0001) else {
+            throw RecordingASRWorker.Failure.invalidResult
+        }
+        var rows: [TranscriptParagraph] = []
+        for segment in segments {
+            guard segment.start >= (rows.last?.start ?? 0), segment.end > segment.start,
+                  segment.end <= duration + 0.0001, segment.alignmentParts == nil,
+                  segment.originalText == nil, segment.fallback != true else { throw RecordingASRWorker.Failure.invalidResult }
+            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty { throw RecordingASRWorker.Failure.invalidResult }
+            rows.append(TranscriptParagraph(text: text, separator: rows.isEmpty ? "" : "\n",
+                                            start: segment.start, end: segment.end, recordingSource: segment.source))
+        }
+        if let evidenceRoot { try data.write(to: evidenceRoot.appendingPathComponent("recognition.json"), options: .atomic) }
+        return TranscriptionOutput(text: rows.map { $0.separator + $0.text }.joined(), subtitles: "", paragraphs: rows)
+    }
+
     /// A decoder-limit failure must not publish truncated text. Retry only
     /// this unacknowledged batch, with a finite smaller-window sequence.
     func transcribeBatch(audio:URL,model:URL,executable:URL,language:String,hotwords:[String],context:String,
@@ -513,7 +547,13 @@ final class TranscriptionEngine: @unchecked Sendable {
             try runStreaming(executable, ["--align-stream", aligner.path, turns.path, aligned.path], directory: directory, stage: "发言人与文字对齐") { pipe in
                 for paragraph in transcript.paragraphs {
                     guard let start = paragraph.start, let end = paragraph.end else { throw TranscriptionError.message("文字与录音片段不一致，未强行添加发言人。") }
-                    try self.writeClip(reader, start: start, end: end, metadata: ["text": paragraph.text, "language": language, "separator": paragraph.separator, "hotwords": hotwords], to: pipe)
+                    var metadata: [String: Any] = ["text": paragraph.text, "language": language, "separator": paragraph.separator, "hotwords": hotwords]
+                    let input: CanonicalAudioReader
+                    if let source = paragraph.recordingSource {
+                        input = try reader.isolated(source)
+                        metadata["source"] = source
+                    } else { input = reader }
+                    try self.writeClip(input, start: start, end: end, metadata: metadata, to: pipe)
                 }
             }
         } else {
@@ -604,7 +644,7 @@ final class TranscriptionEngine: @unchecked Sendable {
 
     static func decodeSpeakerParagraphs(_ data: Data, text: String, sourceAlignment: Data? = nil) throws -> [TranscriptParagraph] {
         struct Response: Decodable {
-            struct Row: Decodable { let text: String; let separator: String; let start: Double; let end: Double; let speakerIDs: [String]; let timingUncertain: Bool?; let alignedStart: Double?; let alignedEnd: Double? }
+            struct Row: Decodable { let source: String?; let text: String; let separator: String; let start: Double; let end: Double; let speakerIDs: [String]; let timingUncertain: Bool?; let alignedStart: Double?; let alignedEnd: Double? }
             let paragraphs: [Row]
         }
         let response = try JSONDecoder().decode(Response.self, from: data)
@@ -623,7 +663,7 @@ final class TranscriptionEngine: @unchecked Sendable {
             }
             // 边界不可靠时仍保留真实的语音锚点，供显示层补单调估算时间；不冒充整句时间。
             let anchor: Double? = timed ? nil : (row.start.isFinite && row.start >= 0 ? row.start : nil)
-            return TranscriptParagraph(text: row.text, separator: row.separator, start: timed ? row.start : nil, end: timed ? row.end : nil, speakerIDs: row.speakerIDs, alignedStart: timed ? nil : row.alignedStart, alignedEnd: timed ? nil : row.alignedEnd, timingAnchor: anchor)
+            return TranscriptParagraph(text: row.text, separator: row.separator, start: timed ? row.start : nil, end: timed ? row.end : nil, speakerIDs: row.speakerIDs, alignedStart: timed ? nil : row.alignedStart, alignedEnd: timed ? nil : row.alignedEnd, timingAnchor: anchor, recordingSource: row.source)
         }
         for pair in zip(response.paragraphs, response.paragraphs.dropFirst()) where pair.1.start < pair.0.start - 0.15 {
             throw TranscriptionError.message("时间戳分段顺序不一致，已保留正文。")
@@ -693,7 +733,7 @@ final class TranscriptionEngine: @unchecked Sendable {
 
     private struct QwenOutput: Decodable {
         struct Part: Decodable { let text: String; let start: Double; let end: Double }
-        struct Segment: Decodable { let text: String; let start: Double; let end: Double; let alignmentParts: [Part]?; let alignmentIssue: String?; let originalText: String?; let fallback: Bool? }
+        struct Segment: Decodable { let source: String?; let text: String; let start: Double; let end: Double; let alignmentParts: [Part]?; let alignmentIssue: String?; let originalText: String?; let fallback: Bool? }
         let segments: [Segment]
     }
     private static func timestamp(_ seconds: Double) -> String {

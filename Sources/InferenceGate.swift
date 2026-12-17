@@ -1,8 +1,8 @@
 import Foundation
 
 /// One optional heavy worker at a time, independent of window visibility.
-/// The audio callback never waits here. Processes exit between jobs, releasing
-/// model allocations rather than retaining a second resident finalizer.
+/// The audio callback never waits here. A recording may keep its recognizer
+/// loaded between requests, but releases both inference locks while idle.
 enum InferenceGate {
     private static let lock = NSRecursiveLock()
     static func enter() { lock.lock() }

@@ -175,6 +175,7 @@ final class AppState: ObservableObject {
     @Published var livePartial = ""
     @Published var transcriptPhase: TranscriptPhase = .idle
     @Published private(set) var offlineRecognitionProgress: OfflineRecognitionProgress?
+    @Published private(set) var finalizingPreview: String?
     private var offlineProgressFileIndex: Int?
     private var offlineProgressMilestone = 0
     private var transcriptionGeneration: UUID?
@@ -1186,10 +1187,10 @@ final class AppState: ObservableObject {
                 if activeRecordingSessionMode == .continuous { continuousMeetingID = record.id }
                 miniSessionID = record.id
                 select(record.id)
-                startLiveTranscription(for: record.id)
                 // Existing legacy chapter recordings retain their recovery path.
                 // All new sessions/profiles use one incremental finalizer.
                 if deferredTranscriptionReason == nil && record.continuousSegmentFiles.isEmpty { prepareProgressive(record) }
+                startLiveTranscription(for: record.id)
                 let directory = library.directory(for: record.id).appendingPathComponent("Capture", isDirectory: true)
                 let segmentDirectory = directory.appendingPathComponent("Segments", isDirectory: true)
                 if activeRecordingSessionMode == .continuous && progressiveSession == nil {
@@ -1469,9 +1470,17 @@ final class AppState: ObservableObject {
         progressiveTail=[];progressiveTailSubtitles=""
         progressiveFinalizedThrough=record.duration
         progressiveSession=ProgressiveTranscriptionSession(model:model,executable:executable,language:record.language,
-            hotwords:hotwords.words,context:record.title,baseOffset:record.duration,baseRecord:record,onUpdate:{ [weak self] snapshot in
+            hotwords:hotwords.words,context:record.title,baseOffset:record.duration,baseRecord:record,
+            onTailReady: { [weak self] text in
+                Task { @MainActor in
+                    guard let self, self.progressiveGeneration == generation,
+                          self.finishingSession != nil, self.transcriptionRecordingID == record.id else { return }
+                    self.finalizingPreview = text
+                }
+            }, onUpdate:{ [weak self] snapshot in
                 Task { @MainActor in
                     guard let self,self.progressiveGeneration==generation else { return }
+                    self.finalizingPreview = nil
                     do { try self.applyProgressive(snapshot,complete:false);if snapshot.pendingSeams==0 { self.progressiveIssue=nil } } catch { self.error=error.localizedDescription }
                 }
             },onFailure:{ [weak self] message in
@@ -1490,6 +1499,7 @@ final class AppState: ObservableObject {
     }
 
     private func startProgressiveFinish(_ session:ProgressiveTranscriptionSession,id:UUID,frames:Int64) {
+        finalizingPreview = nil
         finishingSession = session
         progressiveSession = nil
         busy=true;transcriptionRecordingID=id;transcriptPhase = .recognizing
@@ -1507,6 +1517,7 @@ final class AppState: ObservableObject {
                 self.error=error.localizedDescription
                 if var record=try? library?.load(id) { record.status = .recorded;record.speakerAnalysisStatus = .partial;try? update(record) }
             }
+            finalizingPreview = nil
             progressiveGeneration = nil; finishingSession = nil; busy = false
             transcriptionRecordingID = nil; progressiveFinishTask = nil
             if succeeded, var remaining = history.first(where: { $0.id == id }), !remaining.pendingAudioFiles.isEmpty {
@@ -1750,7 +1761,10 @@ final class AppState: ObservableObject {
         do {
             try session.start(model: model, executable: executable, language: sessionLanguage, hotwords:hotwords.words)
             liveSession = session
-            if !isCantonese, let qwenModel = self.model, let qwenExecutable = ASRResources.executable("qwen-asr") {
+            // When progressive finalization is due at least as often as
+            // optional preview correction, avoid decoding the same audio twice.
+            let coveredByFinalizer = progressiveSession.map { $0.recordingWindowSeconds <= liveWindowPolicy.liveTargetSeconds } ?? false
+            if !isCantonese, !coveredByFinalizer, let qwenModel = self.model, let qwenExecutable = ASRResources.executable("qwen-asr") {
                 let hints = hotwords.words
                 liveHotwordCount = hints.count
                 let title = history.first(where: { $0.id == id })?.title ?? ""
@@ -1974,7 +1988,7 @@ final class AppState: ObservableObject {
         }
         var cursor: UUID?
         if active, playbackRangeIndex < playbackRanges.count, playbackRanges[playbackRangeIndex].range.start <= position {
-            cursor = playbackRanges[playbackRangeIndex].id
+            cursor = playingParagraphID ?? playbackRanges[playbackRangeIndex].id
         }
         if playbackCursorID != cursor { playbackCursorID = cursor }
         if !playing { playbackTimer?.invalidate(); playbackTimer = nil; playingParagraphID = nil }
@@ -2277,6 +2291,7 @@ final class AppState: ObservableObject {
         guard let audio else { return }
         do {
             let prepared = try playbackFactory(audio)
+            if let source = latest.recordingSource { try prepared.selectParagraphSource(source) }
             guard let range = TranscriptPlaybackRange(paragraph: latest, record: record, duration: prepared.duration) else {
                 throw TranscriptionError.message("这段文字缺少有效的音频时间范围，无法单句回放。")
             }

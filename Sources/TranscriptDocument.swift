@@ -27,6 +27,8 @@ struct TranscriptParagraph: Codable, Equatable, Identifiable, Sendable {
     // Pairs of UTF-8 offsets and milliseconds from the paragraph start. Offsets
     // survive moving a capture on the timeline, but never a change of wording.
     var wordStarts: [Int]? = nil
+    /// Audio origin for overlapping sources. A system track can contain many speakers.
+    var recordingSource: String? = nil
 
     func wordTime(at index: String.Index) -> Double? {
         guard let start, let end, start.isFinite, start >= 0, end.isFinite,
@@ -79,11 +81,15 @@ extension MeetingRecord {
     }
     func displayParagraphSpeaker(_ paragraph: TranscriptParagraph) -> String {
         let ids = Array(Set(paragraph.speakerIDs.map { canonicalSpeaker($0) })).sorted()
+        if ids.isEmpty, paragraph.recordingSource == "microphone" { return L10n.text("麦克风") }
+        if ids.isEmpty, paragraph.recordingSource == "system" { return L10n.text("系统声音") }
         if ids.isEmpty { return L10n.text(paragraph.start == nil && paragraph.audioFile == nil ? "原有正文" : "发言人未确定") }
         return (ids.count > 1 ? L10n.text("重叠发言 · ") : "") + ids.map { displaySpeakerName($0) }.joined(separator: " / ")
     }
     func paragraphSpeaker(_ paragraph: TranscriptParagraph) -> String {
         let ids = Array(Set(paragraph.speakerIDs.map { canonicalSpeaker($0) })).sorted()
+        if ids.isEmpty, paragraph.recordingSource == "microphone" { return "麦克风" }
+        if ids.isEmpty, paragraph.recordingSource == "system" { return "系统声音" }
         if ids.isEmpty { return paragraph.start == nil && paragraph.audioFile == nil ? "原有正文" : "发言人未确定" }
         return (ids.count > 1 ? "重叠发言 · " : "") + ids.map { speakerName($0) }.joined(separator: " / ")
     }

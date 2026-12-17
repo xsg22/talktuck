@@ -137,7 +137,12 @@ struct TranscriptTimelineView: View {
                                     Text(progress.preview).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
                                 }.padding(.vertical, 12)
                             }
-                            if showingLive { currentLiveRows }
+                            if selectedProcessing, let preview = state.finalizingPreview {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(L10n.text("识别预览，最终结果可能变化")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                                    Text(preview).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
+                                }.padding(.vertical, 12)
+                            } else if showingLive { currentLiveRows }
                         }
                         Color.clear.frame(height: 1).id("transcript-tail")
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -159,6 +164,7 @@ struct TranscriptTimelineView: View {
             }
             .onChange(of: state.playbackCursorID) { scrollToPlayback(proxy) }
             .onChange(of: state.displayedLiveText) { if following && (showingLive || history) { proxy.scrollTo("transcript-tail", anchor: .bottom) } }
+            .onChange(of: state.finalizingPreview) { if following && selectedProcessing { proxy.scrollTo("transcript-tail", anchor: .bottom) } }
             .onChange(of: state.offlineRecognitionProgress?.processedSeconds) { if following && selectedProcessing { proxy.scrollTo("transcript-tail", anchor: .bottom) } }
             .onChange(of: following) {
                 guard following else { return }

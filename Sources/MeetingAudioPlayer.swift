@@ -51,7 +51,24 @@ import AVFoundation
     private let manual: Bool
     /// Set before starting a canonical sentence; no samples after this point
     /// are scheduled. Legacy AVAudioPlayer still needs its caller's timer.
-    var playbackEndTime: TimeInterval?
+    var playbackEndTime: TimeInterval? {
+        didSet {
+            // Seeking or switching to continuous playback must release both
+            // the source override and any paused, already scheduled buffers.
+            if playbackEndTime == nil, paragraphReader != nil {
+                paragraphReader = nil
+                if !active && scheduled > 0 { invalidateBuffers() }
+            }
+        }
+    }
+    private var paragraphReader: CanonicalAudioReader?
+
+    /// Called on a fresh player, before scheduling the first sentence buffer.
+    func selectParagraphSource(_ source: String) throws {
+        guard !active, scheduled == 0, let reader else { throw CanonicalAudioReader.Failure.missingStream }
+        paragraphReader = try reader.isolated(source)
+    }
+
     private var limitFrame: Int64 {
         guard let reader else { return 0 }
         guard let end = playbackEndTime, end.isFinite else { return reader.durationFrames }
@@ -145,7 +162,7 @@ import AVFoundation
         generation &+= 1; node?.stop(); scheduled = 0; active = false
     }
     private func refill() throws {
-        guard let reader, let node else { return }
+        guard let reader = paragraphReader ?? reader, let node else { return }
         let end = limitFrame
         while scheduled < bufferLimit && nextFrame < end {
             let buffer = try reader.read(startFrame: nextFrame, count: Int(min(Int64(chunkFrames), end - nextFrame)))

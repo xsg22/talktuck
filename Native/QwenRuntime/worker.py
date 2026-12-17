@@ -492,11 +492,29 @@ def align_stream(model_path,turns_path,output):
     voice=json.loads(pathlib.Path(turns_path).read_text())
     model=load(pathlib.Path(model_path).resolve(strict=True));paragraphs=[]
     hotwords=[];pending=None
+    isolated=[]
     for index,((clip,data),following) in enumerate(with_following(stream_clips(MAX_ALIGNMENT_SECONDS))):
         text=clip.get('text');language=clip.get('language','auto')
         if not isinstance(text,str) or not text or len(text)>100000:raise ValueError('Invalid alignment text')
-        next_clip,next_data=following if following is not None else (None,None)
         audio=np.frombuffer(data,dtype='<f4')
+        if 'source' in clip:
+            # Independent sources can speak simultaneously. Never borrow
+            # alignment context, seam words or speaker IDs across tracks.
+            source = clip['source']
+            if source not in ('microphone','system') or index != len(isolated) or index >= 2:
+                raise ValueError('Invalid recording source')
+            rows = align_words_with_context(model,audio,text,alignment_language(language,text),clip)
+            if not rows:
+                raise ValueError('Missing track alignment')
+            rows[0]['separator'] = clip['separator']
+            isolated.append(dict(text=text, separator=clip['separator'], start=clip['start'],
+                                 end=clip['end'], speakerIDs=[], source=source))
+            paragraphs.extend(rows)
+            mx.clear_cache()
+            continue
+        if isolated:
+            raise ValueError('Mixed alignment modes')
+        next_clip,next_data=following if following is not None else (None,None)
         next_audio=np.frombuffer(next_data,dtype='<f4') if next_data is not None else None
         rows=align_words_with_context(model,audio,text,alignment_language(language,text),clip,next_clip,next_audio)
         hotwords.extend(clip.get('hotwords',[]))
@@ -508,7 +526,12 @@ def align_stream(model_path,turns_path,output):
         pending=(clip,audio,rows);mx.clear_cache()
     if pending is not None:paragraphs.extend(pending[2])
     words=paragraphs
-    paragraphs=attribute_sentences(words,voice['turns'],frames=voice.get('frames'),protected_words=hotwords)
+    if isolated:
+        if len({row['source'] for row in isolated}) != 2:
+            raise ValueError('Incomplete track alignment')
+        paragraphs = isolated
+    else:
+        paragraphs=attribute_sentences(words,voice['turns'],frames=voice.get('frames'),protected_words=hotwords)
     pathlib.Path(output).write_text(json.dumps(dict(paragraphs=paragraphs,alignedWords=words,attributionPolicy='sentence-v1'),ensure_ascii=False))
 
 def align_speakers(model_path,manifest_path,turns_path,output):
@@ -547,6 +570,10 @@ def align_speakers(model_path,manifest_path,turns_path,output):
     pathlib.Path(output).write_text(json.dumps(dict(paragraphs=paragraphs,alignedWords=words,attributionPolicy='sentence-v1'),ensure_ascii=False))
 
 def main():
+    if len(sys.argv)==4 and sys.argv[1]=='--recording-stream':
+        from recording_stream import serve
+        serve(sys.argv[2], sys.argv[3], stream_clips(30), select_hotwords, recognized_segment)
+        return
     if len(sys.argv)==7 and sys.argv[1]=='--splice-seam':
         from overlap_words import splice_prefix
         source,prefix,count,seconds,output=sys.argv[2:]
@@ -625,7 +652,7 @@ if __name__=='__main__':
     multiprocessing.freeze_support()
     try:
         from inference_lock import exclusive
-        if len(sys.argv)>1 and sys.argv[1]=='--live':main()
+        if len(sys.argv)>1 and sys.argv[1] in ('--live','--recording-stream'):main()
         else:
             with exclusive():main()
     except Exception as e:

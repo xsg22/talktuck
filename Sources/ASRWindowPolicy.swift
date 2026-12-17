@@ -39,6 +39,10 @@ struct ASRWindowPolicy: Equatable, Sendable {
         guard memoryBytes >= 16*1024*1024*1024 else { return 8 }
         return ["zh", "en"].contains(language) ? 30 : 6
     }
+    // The offline setting governs imports. Recording windows are also bounded
+    // by how long we can leave the newest speech waiting to be finalized.
+    var recordingSeconds: Int { min(30, offlineSeconds) }
+
     static func load(_ defaults:UserDefaults = .standard,language:String = "auto",memoryBytes:UInt64 = ProcessInfo.processInfo.physicalMemory) -> Self {
         let requested=defaults.object(forKey:"TalkTuck.asr.offlineWindowSeconds") as? Int
         let offline=requested.flatMap { offlineChoices.contains($0) ? $0 : nil } ?? recommendedOfflineSeconds(language:language,memoryBytes:memoryBytes)

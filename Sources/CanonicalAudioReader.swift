@@ -54,6 +54,24 @@ final class CanonicalAudioReader: @unchecked Sendable {
         gain = streams.count == 1 ? 1 : 0.9 / Float(streams.count)
     }
 
+    /// Subviews retain the exact same origin and validated, immutable segments.
+    /// Each source has its own decoder position and is read at unity gain.
+    var sourceIDs: Set<String> { Set(streams.map(\.streamID)) }
+
+    func isolated(_ source: String) throws -> CanonicalAudioReader {
+        guard let stream = streams.first(where: { $0.streamID == source }) else { throw Failure.missingStream }
+        return CanonicalAudioReader(parent: self, stream: stream)
+    }
+
+    private init(parent: CanonicalAudioReader, stream: BalancedAudioStream) {
+        manifest = parent.manifest
+        root = parent.root
+        durationFrames = parent.durationFrames
+        originFrame = parent.originFrame
+        streams = [stream]
+        gain = 1
+    }
+
     /// Random access opens at most one AAC file per selected stream. Reads span
     /// any segment boundaries; silence outside a source's interval is explicit.
     func read(startFrame: Int64, count: Int) throws -> AVAudioPCMBuffer {

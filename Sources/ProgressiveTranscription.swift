@@ -48,7 +48,10 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
     private let worker=DispatchQueue(label:"com.xsg.talktuck.progressive-work",qos:.utility)
     private let model:URL,executable:URL,language:String,hotwords:[String],context:String
     private let baseOffset:Double,window:Int64
+    private let recognizer: RecordingASRWorker?
+    var recordingWindowSeconds: Int { Int(window / 16000) }
     private let onUpdate:@Sendable(ProgressiveSnapshot)->Void
+    private let onTailReady: @Sendable (String) -> Void
     private let onFailure:@Sendable(String)->Void
     private let processor:Processor?
     private let initialBaseRecord:MeetingRecord?
@@ -66,9 +69,18 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
     private let stateLock=NSLock()
 
     init(model:URL,executable:URL,language:String,hotwords:[String],context:String,baseOffset:Double,
-         baseRecord:MeetingRecord?=nil,windowSeconds:Int?=nil,processor:Processor?=nil,onUpdate:@escaping @Sendable(ProgressiveSnapshot)->Void,onFailure:@escaping @Sendable(String)->Void) {
+         baseRecord:MeetingRecord?=nil,windowSeconds:Int?=nil,processor:Processor?=nil,
+         onTailReady: @escaping @Sendable (String) -> Void = { _ in }, onUpdate:@escaping @Sendable(ProgressiveSnapshot)->Void,onFailure:@escaping @Sendable(String)->Void) {
         self.model=model;self.executable=executable;self.language=language;self.hotwords=hotwords;self.context=context;self.baseOffset=baseOffset
-        self.window=Int64(windowSeconds ?? ASRWindowPolicy.load(language:language).offlineSeconds)*16000
+        let seconds = windowSeconds ?? ASRWindowPolicy.load(language: language).recordingSeconds
+        self.window = Int64(seconds) * 16000
+        // Leave enough memory for voice analysis and alignment. The Cantonese
+        // live engine already uses MLX and retains its own memory budget.
+        if processor == nil, seconds <= 30, language != "yue",
+           ProcessInfo.processInfo.physicalMemory >= 16 * 1024 * 1024 * 1024 {
+            recognizer = RecordingASRWorker(model: model, executable: executable, language: language)
+        } else { recognizer = nil }
+        self.onTailReady = onTailReady
         self.onUpdate=onUpdate;self.onFailure=onFailure
         self.processor=processor;self.initialBaseRecord=baseRecord
     }
@@ -91,7 +103,8 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
                 for job in value.jobs {
                     guard job.ownedStart==previous,job.start>=0,job.start<=job.ownedStart,
                           job.ownedStart-job.start<=3*16000,job.end>job.ownedStart,
-                          job.end-job.start<=window,job.end<=value.observed else { throw BalancedAudioError.invalidManifest }
+                          // A saved job may predate the shorter recording window.
+                          job.end-job.start<=480*16000,job.end<=value.observed else { throw BalancedAudioError.invalidManifest }
                     previous=job.end
                 }
                 journal=value
@@ -152,7 +165,7 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
     private func closeReady() throws {
         while let observed=journal?.observed,observed-inputStart>=window {
             let limit=inputStart+window
-            let cut=lastQuiet>=max(ownedStart+1,limit-30*16000) && lastQuiet<=limit ? lastQuiet:limit
+            let cut=lastQuiet>=max(ownedStart+1,limit-min(30*16000,window/3)) && lastQuiet<=limit ? lastQuiet:limit
             try close(at:cut,forced:cut==limit && (quietSince==nil || limit-(quietSince ?? limit)<6400))
         }
     }
@@ -178,6 +191,7 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
         }
     }
     func cancel() {
+        recognizer?.close()
         stateLock.lock();cancellationRequested=true;currentEngine?.cancel();stateLock.unlock()
         queue.async { [self] in cancelled=true;for w in waiters { w.resume(throwing:CancellationError()) };waiters=[] }
     }
@@ -202,10 +216,11 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
     private func snapshot(limit:Int?=nil) -> ProgressiveSnapshot {
         var text="";var subtitles="";var rows:[TranscriptParagraph]=[];var completed:Int64=0;var fallbackCount=0
         func stamp(_ t:Double)->String { let m=Int((t*1000).rounded());return String(format:"%02d:%02d:%02d,%03d",m/3600000,m/60000%60,m/1000%60,m%1000) }
+        var subtitleNumber = 0
         for job in journal!.jobs.prefix(limit ?? journal!.jobs.count) {
             guard let output=outputs[job.id] else { break }
             fallbackCount += output.fallbackCount
-            if !output.text.isEmpty { subtitles+="\(subtitles.components(separatedBy:"\n\n").filter{!$0.isEmpty}.count+1)\n\(stamp(baseOffset+Double(job.ownedStart)/16000)) --> \(stamp(baseOffset+Double(job.end)/16000))\n\(output.text)\n\n" }
+            if !output.text.isEmpty { subtitleNumber += 1; subtitles+="\(subtitleNumber)\n\(stamp(baseOffset+Double(job.ownedStart)/16000)) --> \(stamp(baseOffset+Double(job.end)/16000))\n\(output.text)\n\n" }
             var first=true
             for var row in output.paragraphs {
                 let boundary=first && !rows.isEmpty;first=false
@@ -294,7 +309,7 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
                     let result=try processor(job,ref)
                     try BalancedAudioIO.save(result,to:resultURL(job));completed(job,result:result);return
                 }
-                guard try CanonicalAudioInput.reader(for:ref) != nil else { throw CanonicalAudioInput.Failure.notReady }
+                guard let reader = try CanonicalAudioInput.reader(for:ref) else { throw CanonicalAudioInput.Failure.notReady }
                 let attempt=root.appendingPathComponent("work-"+UUID().uuidString)
                 try FileManager.default.createDirectory(at:attempt,withIntermediateDirectories:false)
                 let engine=TranscriptionEngine(temporaryRoot:attempt,evidenceRoot:attempt,memoryLimitMB:language=="yue" ? 3072:nil)
@@ -307,16 +322,34 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
                 else {
                     let recovery=root.appendingPathComponent(job.id.uuidString+"-window-recovery.json")
                     let savedFailure=(try? Data(contentsOf:recovery)).flatMap{try? JSONDecoder().decode([String:Int].self,from:$0)}?["failedWindowSeconds"]
-                    let requested=Self.recoveryWindow(configured:ASRWindowPolicy.alignableRecognitionSeconds(Int(window/16000)),failed:savedFailure)
+                    let seconds = max(recordingWindowSeconds, Int((job.end - job.start + 15999) / 16000))
+                    let requested=Self.recoveryWindow(configured:ASRWindowPolicy.alignableRecognitionSeconds(seconds),failed:savedFailure)
                     let relevant = ConfirmedVocabulary.hints(hotwords, title: context, prior: priorText,
                                                               preview: preview, language: language)
-                    raw=try engine.transcribeBatch(audio:ref,model:model,executable:executable,language:language,hotwords:relevant,
-                        context:context+String(priorText.suffix(1200)),windowSeconds:requested,allowParaformerFallback:true,onRecovery:{seconds in
+                    let prompt = context + String(priorText.suffix(1200))
+                    var warm: TranscriptionOutput?
+                    if let recognizer, savedFailure == nil, reader.durationFrames <= 30 * 16000 {
+                        do {
+                            // A forced left overlap needs the original single
+                            // timeline to establish word ownership at the seam.
+                            warm = try engine.recordingWindow(reader, using: recognizer,
+                                allowSeparateSources: job.start == job.ownedStart, words: relevant, context: prompt)
+                        } catch is CancellationError { throw CancellationError() }
+                        catch { /* Replay this range through the bounded one-shot decoder. */ }
+                    }
+                    raw = try warm ?? engine.transcribeBatch(audio:ref,model:model,executable:executable,language:language,hotwords:relevant,
+                        context:prompt,windowSeconds:requested,allowParaformerFallback:true,onRecovery:{seconds in
                             try? BalancedAudioIO.save(["failedWindowSeconds":seconds],to:recovery)
                         })
                     try BalancedAudioIO.save(raw,to:recognition)
                 }
                 if raw.text.isEmpty && job.hasVoice { throw TranscriptionError.message("这一批有声音但尚未识别出文字，原音和检查点已保留，可重试。") }
+                // This is a preview of the saved recognition checkpoint only.
+                // Never display an unowned overlap or skip a missing prefix.
+                if !raw.text.isEmpty, job.start == job.ownedStart, prefix.completedFrames == job.start,
+                   queue.sync(execute: { !cancelled && self.journal?.sealed == true && self.journal?.observed == job.end }) {
+                    onTailReady(raw.text)
+                }
                 let state=attempt.appendingPathComponent("speaker.json")
                 let key=try ProgressiveAnalysisCache.key(job:job,root:root,previous:previous,model:model,language:language)
                 let analysis=ProgressiveAnalysisCache.directory(root:root,job:job)
@@ -350,7 +383,13 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
                         queue.sync { _ = analysisReady.insert(job.id) }
                     }
                     if raw.text.isEmpty { result=raw }
-                    else {
+                    else if job.start == job.ownedStart {
+                        // No overlap to crop. The checked alignment already
+                        // describes the whole owned window, including dual tracks.
+                        let data = try Data(contentsOf: analysis.appendingPathComponent("alignment.json"))
+                        let rows = try TranscriptionEngine.decodeSpeakerParagraphs(data, text: raw.text)
+                        result = TranscriptionOutput(text: raw.text, subtitles: "", paragraphs: rows)
+                    } else {
                         do { result=try engine.cropSpeakerEvidence(at:analysis,trimBefore:Double(job.ownedStart-job.start)/16000,previousText:priorText,executable:executable,hotwords:hotwords) }
                         catch is CancellationError { throw CancellationError() }
                         catch {
@@ -403,6 +442,7 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
         guard !running,!waiters.isEmpty,let journal,journal.sealed else { return }
         let ready=snapshot()
         guard ready.completedFrames==journal.observed || !failures.isEmpty else { return }
+        recognizer?.close()
         let current=waiters;waiters=[]
         for w in current {
             if ready.completedFrames==journal.observed { w.resume(returning:ready) }

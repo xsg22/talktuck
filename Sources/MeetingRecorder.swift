@@ -670,14 +670,16 @@ final class MeetingAudioSink: NSObject, SCStreamOutput, SCStreamDelegate, @unche
     private func write(_ buffer: AVAudioPCMBuffer, kind: MeetingAudioTrack.Kind, at timestamp: TimeInterval) {
         guard !finished, !failed, buffer.frameLength > 0 else { return }
         for range in sourceTimeline.slices(kind: kind, at: timestamp, frames: Int(buffer.frameLength), sampleRate: buffer.format.sampleRate) {
-            guard let allowed = Self.copy(buffer, frames: range) else { continue }
+            // The queue already owns a detached copy. Only slice a buffer
+            // again when a source switch or pause cuts through it.
+            guard let allowed = range.count == Int(buffer.frameLength) ? buffer : Self.copy(buffer, frames: range) else { continue }
             writeAllowed(allowed, kind: kind, at: timestamp + Double(range.lowerBound) / buffer.format.sampleRate)
         }
     }
 
     private func writeAllowed(_ buffer: AVAudioPCMBuffer, kind: MeetingAudioTrack.Kind, at timestamp: TimeInterval) {
         for slice in timeline.slices(at: timestamp, frames: Int(buffer.frameLength), sampleRate: buffer.format.sampleRate) {
-            guard let active = Self.copy(buffer, frames: slice.frames) else { continue }
+            guard let active = slice.frames.count == Int(buffer.frameLength) ? buffer : Self.copy(buffer, frames: slice.frames) else { continue }
             writeActive(active, kind: kind, offset: slice.offset)
             if live != nil, !failed {
                 do {

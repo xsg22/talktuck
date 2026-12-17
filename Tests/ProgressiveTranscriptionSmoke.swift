@@ -39,7 +39,9 @@ private final class ProgressiveCalls: @unchecked Sendable {
             precondition(result.paragraphs.count==jobs.count && Set(result.paragraphs.flatMap(\.speakerIDs)).count==1,"Speaker namespace must belong to the capture, never to each batch")
             precondition(result.paragraphs[0].start==7 && result.paragraphs[0].localStart==0)
             let restoredCalls=ProgressiveCalls()
-            let restored=ProgressiveTranscriptionSession(model:root,executable:root,language:language,hotwords:[],context:"",baseOffset:7,windowSeconds:window,processor:{job,_ in try restoredCalls.run(job)},onUpdate:{_ in},onFailure:{_ in})
+            // Reopen a saved long-window journal under the new recording default.
+            let restored=ProgressiveTranscriptionSession(model:root,executable:root,language:language,hotwords:[],context:"",baseOffset:7,processor:{job,_ in try restoredCalls.run(job)},onUpdate:{_ in},onFailure:{_ in})
+            precondition(restored.recordingWindowSeconds <= 30)
             try restored.bindCanonicalArchive(capture)
             let after=try await restored.finish(totalFrames:Int64(total)*16000)
             precondition(restored.acceptsBody("") && restored.acceptsBody(result.paragraphs[0].text) && !restored.acceptsBody("manual edit"))
@@ -48,6 +50,20 @@ private final class ProgressiveCalls: @unchecked Sendable {
             let files=FileManager.default.enumerator(at:root,includingPropertiesForKeys:[.fileSizeKey])!.allObjects as! [URL]
             precondition(!files.contains{["wav","caf","m4a","pcm"].contains($0.pathExtension)},"The indexer must not spool a second full audio copy")
         }
+        let shortCapture = root.appendingPathComponent("short/Capture/" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: shortCapture, withIntermediateDirectories: true)
+        let shortCalls = ProgressiveCalls()
+        let short = ProgressiveTranscriptionSession(model:root, executable:root, language:"zh", hotwords:[], context:"", baseOffset:0,
+            windowSeconds:30, processor:{job,_ in try shortCalls.run(job)}, onUpdate:{_ in}, onFailure:{_ in})
+        try short.bindCanonicalArchive(shortCapture)
+        for end in 1...44 {
+            short.observe(endFrame:Int64(end * 16000),frameCount:16000,quiet:end==1 || end==29)
+        }
+        for _ in 0..<100 where short.currentSnapshot()?.jobs == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(short.currentSnapshot()?.completedFrames == 29 * 16000)
+        let shortResult = try await short.finish(totalFrames: 44 * 16000)
+        precondition(shortCalls.all.count == 2 && shortCalls.all[1].start == 29 * 16000 && shortResult.completedFrames == 44 * 16000)
+
         let calls=ProgressiveCalls(),capture=root.appendingPathComponent("retry/Capture/"+UUID().uuidString)
         try FileManager.default.createDirectory(at:capture,withIntermediateDirectories:true)
         let retry=ProgressiveTranscriptionSession(model:root,executable:root,language:"zh",hotwords:[],context:"",baseOffset:0,windowSeconds:24,processor:{job,_ in try calls.run(job,failSecond:true)},onUpdate:{_ in},onFailure:{_ in})

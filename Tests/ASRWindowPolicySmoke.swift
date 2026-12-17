@@ -18,6 +18,8 @@ import Foundation
         defer { defaults.removePersistentDomain(forName:suite) }
         let zh=ASRWindowPolicy.load(defaults,language:"zh",memoryBytes:memory)
         let en=ASRWindowPolicy.load(defaults,language:"en",memoryBytes:memory)
+        precondition(zh.recordingSeconds == 30 && en.recordingSeconds == 30)
+        precondition(ASRWindowPolicy(offlineSeconds: 24).recordingSeconds == 24)
         precondition(zh.offlineSeconds==480 && zh.liveTargetSeconds==30 && zh.liveMaximumSeconds>=30+24 && zh.liveAudioBufferSeconds>=zh.liveMaximumSeconds+24)
         precondition(en.offlineSeconds==360 && en.liveTargetSeconds==30 && en.liveMaximumSeconds==54 && en.liveAudioBufferSeconds==120)
         precondition(ASRWindowPolicy.recommendedLiveTargetSeconds(language:"zh",memoryBytes:8*1024*1024*1024)==8)
