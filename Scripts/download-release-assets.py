@@ -15,8 +15,8 @@ parser.add_argument('--destination', type=Path, required=True)
 parser.add_argument('--report', type=Path, required=True)
 parser.add_argument('--metadata', type=Path, help='Release JSON read through an authenticated GitHub connection; avoids anonymous API limits')
 args = parser.parse_args()
-match = re.fullmatch(r'v(\d+\.\d+\.\d+)(?:-functional\.[1-9][0-9]*)?',args.tag)
-if not match: parser.error('Expected a TalkTuck version or functional release tag')
+match = re.fullmatch(r'v(\d+\.\d+\.\d+)(?:-(?:functional|preview)\.[1-9][0-9]*)?',args.tag)
+if not match: parser.error('Expected a TalkTuck version, preview or functional release tag')
 version = match[1]
 dest = args.destination.resolve(); dest.mkdir(parents=True,exist_ok=True)
 api = 'https://api.github.com/repos/xsg22/talktuck/releases/tags/'+args.tag

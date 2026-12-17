@@ -48,6 +48,10 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
     private let worker=DispatchQueue(label:"com.xsg.talktuck.progressive-work",qos:.utility)
     private let model:URL,executable:URL,language:String,hotwords:[String],context:String
     private let baseOffset:Double,window:Int64
+    // Only accessed on the serial inference queue.
+    private let corrections: [VocabularyCorrection]
+    private lazy var vocabulary = ConfirmedVocabulary.Index(hotwords, language: language, corrections: corrections)
+    private lazy var spellings = TechnicalSpellings(hotwords)
     private let recognizer: RecordingASRWorker?
     var recordingWindowSeconds: Int { Int(window / 16000) }
     private let onUpdate:@Sendable(ProgressiveSnapshot)->Void
@@ -69,7 +73,7 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
     private let stateLock=NSLock()
 
     init(model:URL,executable:URL,language:String,hotwords:[String],context:String,baseOffset:Double,
-         baseRecord:MeetingRecord?=nil,windowSeconds:Int?=nil,processor:Processor?=nil,
+         baseRecord:MeetingRecord?=nil,corrections:[VocabularyCorrection]=[],windowSeconds:Int?=nil,processor:Processor?=nil,
          onTailReady: @escaping @Sendable (String) -> Void = { _ in }, onUpdate:@escaping @Sendable(ProgressiveSnapshot)->Void,onFailure:@escaping @Sendable(String)->Void) {
         self.model=model;self.executable=executable;self.language=language;self.hotwords=hotwords;self.context=context;self.baseOffset=baseOffset
         let seconds = windowSeconds ?? ASRWindowPolicy.load(language: language).recordingSeconds
@@ -80,6 +84,7 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
            ProcessInfo.processInfo.physicalMemory >= 16 * 1024 * 1024 * 1024 {
             recognizer = RecordingASRWorker(model: model, executable: executable, language: language)
         } else { recognizer = nil }
+        self.corrections = corrections
         self.onTailReady = onTailReady
         self.onUpdate=onUpdate;self.onFailure=onFailure
         self.processor=processor;self.initialBaseRecord=baseRecord
@@ -244,7 +249,7 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
     /// A transport edge is not a sentence boundary. Join only a confident,
     /// same-speaker unfinished sentence; never join an actual pause or change.
     static func joinBoundary(_ a:TranscriptParagraph,_ b:TranscriptParagraph)->TranscriptParagraph? {
-        guard a.speakerIDs.count==1,a.speakerIDs==b.speakerIDs,a.audioFile==b.audioFile,
+        guard a.beforeCorrection == nil, b.beforeCorrection == nil, a.speakerIDs.count==1,a.speakerIDs==b.speakerIDs,a.audioFile==b.audioFile,
               let end=a.end ?? a.alignedEnd,let start=b.start ?? b.alignedStart,
               start>=end-0.15,start-end<=5,
               !SentencePolicy.boundaries(Array(a.text)).contains(a.text.count) else { return nil }
@@ -324,8 +329,7 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
                     let savedFailure=(try? Data(contentsOf:recovery)).flatMap{try? JSONDecoder().decode([String:Int].self,from:$0)}?["failedWindowSeconds"]
                     let seconds = max(recordingWindowSeconds, Int((job.end - job.start + 15999) / 16000))
                     let requested=Self.recoveryWindow(configured:ASRWindowPolicy.alignableRecognitionSeconds(seconds),failed:savedFailure)
-                    let relevant = ConfirmedVocabulary.hints(hotwords, title: context, prior: priorText,
-                                                              preview: preview, language: language)
+                    let relevant = vocabulary.hints(title: context, prior: priorText, preview: preview)
                     let prompt = context + String(priorText.suffix(1200))
                     var warm: TranscriptionOutput?
                     if let recognizer, savedFailure == nil, reader.durationFrames <= 30 * 16000 {
@@ -410,6 +414,9 @@ final class ProgressiveTranscriptionSession: @unchecked Sendable {
                 }
                 // Alignment and seam ownership return new output objects. Keep
                 // the recognition provenance through those transformations.
+                if !hotwords.isEmpty {
+                    result = spellings.correcting(result)
+                }
                 result.fallbackCount=raw.fallbackCount
                 // Commit result last. A crash before this marker reruns only
                 // annotations using cached ASR, never the acknowledged prefix.

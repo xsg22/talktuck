@@ -9,8 +9,9 @@ struct HotwordCandidate: Codable, Identifiable, Equatable {
 
 /// Only confirmed words are passed to ASR. Candidate generation never changes the confirmed list.
 @MainActor final class PersonalHotwords: ObservableObject {
-    private struct DataFile: Codable { var words: [String] = []; var candidates: [HotwordCandidate] = []; var syncVersion: Int? = nil; var syncBase: [String]? = nil }
+    private struct DataFile: Codable { var words: [String] = []; var candidates: [HotwordCandidate] = []; var syncVersion: Int? = nil; var syncBase: [String]? = nil; var corrections: [VocabularyCorrection]? = nil }
     @Published private(set) var words: [String] = []
+    @Published private(set) var corrections: [VocabularyCorrection] = []
     @Published private(set) var candidates: [HotwordCandidate] = []
     @Published private(set) var status = ""
     @Published private(set) var extracting = false
@@ -33,7 +34,7 @@ struct HotwordCandidate: Codable, Identifiable, Equatable {
         load()
     }
     private func load() {
-        words = []; candidates = []; syncVersion = 0; syncBase = []; readFailed = false
+        words = []; candidates = []; corrections = []; syncVersion = 0; syncBase = []; readFailed = false
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         do {
             let saved = try JSONDecoder().decode(DataFile.self, from: Data(contentsOf: file))
@@ -44,6 +45,12 @@ struct HotwordCandidate: Codable, Identifiable, Equatable {
             }
             guard (saved.syncVersion ?? 0) >= 0, (saved.syncBase ?? []).count <= 1000,
                   (saved.syncBase ?? []).allSatisfy({ Self.clean($0) == $0 }), Self.unique(saved.syncBase ?? []) else { throw TranscriptionError.message("词库同步状态无效") }
+            let stored = saved.corrections ?? []
+            guard stored.count <= 1000, Set(stored.map(\.id)).count == stored.count,
+                  stored.allSatisfy({ Self.validPair($0.original, $0.replacement) && (1...10000).contains($0.confirmations) }) else {
+                throw TranscriptionError.message("词库内容无效")
+            }
+            corrections = Self.retained(stored, words: saved.words)
             words = saved.words; candidates = saved.candidates.filter { Self.isPlausibleCandidate($0.word) }
             syncVersion = saved.syncVersion ?? 0; syncBase = saved.syncBase ?? []
         }
@@ -57,8 +64,9 @@ struct HotwordCandidate: Codable, Identifiable, Equatable {
         guard !readFailed else { status = "词库读取失败，请先恢复原文件。"; return false }
         do {
             var value = value; value.syncVersion = syncVersion; value.syncBase = syncBase
+            value.corrections = Self.retained(value.corrections ?? corrections, words: value.words)
             let changed = words != value.words
-            try save(value); words = value.words; candidates = value.candidates; status = "已保存在本机"
+            try save(value); corrections = value.corrections ?? []; words = value.words; candidates = value.candidates; status = "已保存在本机"
             if changed { onWordsChanged?() }; return true
         }
         catch { status = "词库保存失败：\(error.localizedDescription)"; return false }
@@ -121,6 +129,43 @@ struct HotwordCandidate: Codable, Identifiable, Equatable {
     func accept(_ candidate: HotwordCandidate) { add(candidate.word) }
     func reject(_ candidate: HotwordCandidate) { commit(DataFile(words: words, candidates: candidates.filter { $0.id != candidate.id })) }
     func remove(_ word: String) { commit(DataFile(words: words.filter { $0 != word }, candidates: candidates)) }
+    private static func retained(_ stored: [VocabularyCorrection], words: [String]) -> [VocabularyCorrection] {
+        let known = Set(words)
+        let spellings = Set(words.map { $0.lowercased() })
+        return stored.filter { known.contains($0.replacement) && !spellings.contains($0.id) }
+    }
+    static func validPair(_ source: String, _ target: String) -> Bool {
+        guard clean(source) == source, clean(target) == target,
+              source.localizedCaseInsensitiveCompare(target) != .orderedSame else { return false }
+        return [source, target].allSatisfy { value in
+            value.contains(where: \.isLetter) && value.allSatisfy { $0.isLetter || $0.isNumber || " +.#-_".contains($0) }
+        }
+    }
+    @discardableResult func remember(_ original: String, as replacement: String) -> Bool {
+        let source = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.validPair(source, target), !words.contains(where: { $0.localizedCaseInsensitiveCompare(source) == .orderedSame }) else {
+            status = "请检查两种写法，原写法不能是已确认热词。"; return false
+        }
+        let known = words.first { $0.localizedCaseInsensitiveCompare(target) == .orderedSame }
+        var rule = VocabularyCorrection(original: source, replacement: known ?? target)
+        if let existing = corrections.first(where: { $0.id == rule.id }) {
+            guard existing.replacement == rule.replacement else {
+                status = "已有其他纠正，请先移除原记录。"; return false
+            }
+            rule.confirmations = min(10000, existing.confirmations + 1)
+        }
+        let next = corrections.filter { $0.id != rule.id } + [rule]
+        guard next.count <= 1000, known != nil || words.count < 1000 else {
+            status = "词库已达 1000 词上限。"; return false
+        }
+        return commit(DataFile(words: known == nil ? words + [target] : words,
+            candidates: candidates.filter { $0.word.localizedCaseInsensitiveCompare(target) != .orderedSame }, corrections: next))
+    }
+    func forget(_ correction: VocabularyCorrection) {
+        commit(DataFile(words: words, candidates: candidates, corrections: corrections.filter { $0.id != correction.id }))
+    }
+
     func activate(account: UUID?) throws {
         extractionTask?.cancel(); extractionTask = nil
         let guest = root.appendingPathComponent("personal-hotwords.json")
@@ -136,7 +181,11 @@ struct HotwordCandidate: Codable, Identifiable, Equatable {
             guard UUID(uuidString: owner) != nil else { throw TranscriptionError.message("词库归属记录无效") }
             if owner == account.uuidString.lowercased(), !FileManager.default.fileExists(atPath: target.path), FileManager.default.fileExists(atPath: guest.path) {
                 try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try FileManager.default.copyItem(at: guest, to: target)
+                // Only the existing guest vocabulary migrates. Personal
+                // corrections are scoped to the profile that approved them.
+                var initial = try JSONDecoder().decode(DataFile.self, from: Data(contentsOf: guest))
+                initial.corrections = nil
+                try JSONEncoder().encode(initial).write(to: target, options: [.atomic, .completeFileProtectionUnlessOpen])
             }
         }
         file = target; accountID = account; load()
@@ -145,8 +194,8 @@ struct HotwordCandidate: Codable, Identifiable, Equatable {
     func applySync(words: [String], version: Int, base: [String]) throws {
         guard !readFailed, accountID != nil, version >= 0, words.count <= 1000, base.count <= 1000,
               words.allSatisfy({ Self.clean($0) == $0 }), base.allSatisfy({ Self.clean($0) == $0 }), Self.unique(words), Self.unique(base) else { throw TranscriptionError.message("同步数据无效") }
-        let updated = DataFile(words: words, candidates: candidates.filter { c in !words.contains(where: { $0.localizedCaseInsensitiveCompare(c.word) == .orderedSame }) }, syncVersion: version, syncBase: base)
-        try save(updated); self.words = words; candidates = updated.candidates; syncVersion = version; syncBase = base
+        let updated = DataFile(words: words, candidates: candidates.filter { c in !words.contains(where: { $0.localizedCaseInsensitiveCompare(c.word) == .orderedSame }) }, syncVersion: version, syncBase: base, corrections: Self.retained(corrections, words: words))
+        try save(updated); corrections = updated.corrections ?? []; self.words = words; candidates = updated.candidates; syncVersion = version; syncBase = base
     }
     func extract(from text: String) {
         guard !extracting, !readFailed else { return }

@@ -20,9 +20,10 @@ import Foundation
         precondition(okA && okB)
         await syncA.synchronize(); await syncB.synchronize()
         precondition(a.words == ["本机项目"] && b.words == ["本机项目"], "a=\(a.words) b=\(b.words) A=\(syncA.status) B=\(syncB.status)")
-        a.remove("本机项目"); precondition(a.add("苹果项目")); precondition(b.add("香蕉项目"))
+        a.remove("本机项目"); precondition(a.remember("苹裹项目", as: "苹果项目")); precondition(b.add("香蕉项目"))
         await syncB.synchronize(); await syncA.synchronize(); await syncB.synchronize()
         precondition(Set(a.words) == Set(["苹果项目","香蕉项目"]) && Set(a.words) == Set(b.words))
+        precondition(a.corrections.count == 1 && b.corrections.isEmpty, "Only standard spellings may sync")
         var arm = URLRequest(url:url.appendingPathComponent("test/arm-conflict")); arm.httpMethod = "POST"
         arm.setValue("application/json",forHTTPHeaderField:"Content-Type")
         arm.httpBody = try JSONSerialization.data(withJSONObject:["word":"并发项目"])

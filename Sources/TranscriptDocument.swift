@@ -7,7 +7,7 @@ enum SpeakerAnalysisStatus: String, Codable { case notStarted, processing, compl
 struct TranscriptParagraph: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     var text: String {
-        didSet { if !oldValue.utf8.elementsEqual(text.utf8) { wordStarts = nil } }
+        didSet { if !oldValue.utf8.elementsEqual(text.utf8) { wordStarts = nil; beforeCorrection = nil } }
     }
     var separator = ""
     var start: Double? = nil
@@ -29,6 +29,11 @@ struct TranscriptParagraph: Codable, Equatable, Identifiable, Sendable {
     var wordStarts: [Int]? = nil
     /// Audio origin for overlapping sources. A system track can contain many speakers.
     var recordingSource: String? = nil
+    struct Original: Codable, Equatable, Sendable {
+        var text: String
+        var wordStarts: [Int]?
+    }
+    var beforeCorrection: Original? = nil
 
     func wordTime(at index: String.Index) -> Double? {
         guard let start, let end, start.isFinite, start >= 0, end.isFinite,

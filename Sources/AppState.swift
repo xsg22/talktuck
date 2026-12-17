@@ -899,6 +899,7 @@ final class AppState: ObservableObject {
         let engine = TranscriptionEngine(); self.engine = engine
         let selectedLanguage = record.language
         let selectedHotwords = hotwords.words
+        let selectedCorrections = hotwords.corrections
         let allowParaformerFallback = true
         let meetingTitle = record.title
         let priorText = String(record.text.suffix(1800))
@@ -922,7 +923,7 @@ final class AppState: ObservableObject {
                         try await Task.detached(priority: .userInitiated) {
                             let checkpoint = library.root.appendingPathComponent("TranscriptionCheckpoints", isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true).appendingPathComponent(String(index), isDirectory: true)
                             let relevant = ConfirmedVocabulary.hints(selectedHotwords, title: meetingTitle, prior: priorText,
-                                                                     preview: preview, language: selectedLanguage)
+                                                                     preview: preview, language: selectedLanguage, corrections: selectedCorrections)
                             return try engine.transcribeBatch(audio: url, model: model, executable: executable, language: selectedLanguage, hotwords: relevant, context: initialHotwordContext, windowSeconds: ASRWindowPolicy.alignableRecognitionSeconds(ASRWindowPolicy.load(language: selectedLanguage).offlineSeconds), initialOverlapSeconds: ASRWindowPolicy.load(language: selectedLanguage).overlapSeconds, recoverRepeatedOutput: true, checkpointDirectory: checkpoint, allowParaformerFallback: allowParaformerFallback, onProgress: { [weak self] progress in
                                 DispatchQueue.main.async {
                                     guard let self, self.transcriptionGeneration == generation, self.offlineProgressFileIndex == index, self.busy, self.transcriptPhase == .recognizing else { return }
@@ -995,6 +996,9 @@ final class AppState: ObservableObject {
                 }
                 saveEdits()
                 var analyzed = try library.load(id)
+                // Speaker analysis validates the raw ASR text. Normalize
+                // only the newly transcribed audio after that check.
+                TechnicalSpellings(selectedHotwords).apply(to: &analyzed, files: Set(files))
                 let hasLegacy = analyzed.transcriptParagraphs.contains { $0.start == nil && $0.audioFile == nil }
                 let hasPendingTiming = analyzed.transcriptParagraphs.contains { $0.start == nil && $0.audioFile != nil }
                 let hasEstimated = analyzed.transcriptParagraphs.contains { $0.timingEstimated == true }
@@ -1002,6 +1006,7 @@ final class AppState: ObservableObject {
                 if failures == 0 { analyzed.speakerAnalysisMessage = hasPendingTiming ? "部分文字时间待对齐，正文与已确认的发言人已保留。" : hasEstimated ? "部分时间戳为按上下文估算，正文与已确认的发言人已保留。" : hasLegacy ? "新增录音已分人；原有正文需重新识别后才能分人。" : "最多区分4位发言人；续录标签独立，可手动改名或合并。重叠与不确定片段请核对。" }
                 analyzed.seconds = Date().timeIntervalSince(start)
                 try update(analyzed)
+                if selection == id { text = analyzed.text }
                 queueEvent("transcription-finished", id: id, phase: "analysis", outcome: analyzed.speakerAnalysisStatus == .completed ? "success" : "partial", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
                 transcriptPhase = .completed
                 status = "\(appending && latest.audioFiles.count > 1 ? "续录转写已追加" : "转录完成") · 用时 \(Int(analyzed.seconds)) 秒 · 已保存到本机"
@@ -1470,7 +1475,7 @@ final class AppState: ObservableObject {
         progressiveTail=[];progressiveTailSubtitles=""
         progressiveFinalizedThrough=record.duration
         progressiveSession=ProgressiveTranscriptionSession(model:model,executable:executable,language:record.language,
-            hotwords:hotwords.words,context:record.title,baseOffset:record.duration,baseRecord:record,
+            hotwords:hotwords.words,context:record.title,baseOffset:record.duration,baseRecord:record,corrections:hotwords.corrections,
             onTailReady: { [weak self] text in
                 Task { @MainActor in
                     guard let self, self.progressiveGeneration == generation,
@@ -1629,6 +1634,7 @@ final class AppState: ObservableObject {
         } catch { self.error = "持续录音片段读取失败：\(error.localizedDescription)"; return }
         let engine = TranscriptionEngine()
         let selectedHotwords = hotwords.words
+        let selectedCorrections = hotwords.corrections
         let hotwordContext = record.title + "\n" + String(record.text.suffix(1800))
         continuousWorkerEngine = engine
         setContinuousSegmentStatus(segment.id, "transcribing")
@@ -1637,7 +1643,7 @@ final class AppState: ObservableObject {
                 let output = try await withTaskCancellationHandler {
                     try await Task.detached(priority: .utility) {
                         let hints = ConfirmedVocabulary.hints(selectedHotwords, title: record.title, prior: record.text,
-                                                              preview: record.previewText, language: record.language)
+                                                              preview: record.previewText, language: record.language, corrections: selectedCorrections)
                         return try engine.transcribe(audio: audio, model: model, executable: executable, language: record.language, hotwords: hints, context: hotwordContext)
                     }.value
                 } onCancel: { engine.cancel() }
@@ -1664,7 +1670,9 @@ final class AppState: ObservableObject {
                         if selection == id { saveEdits() }
                         var analyzed = try library.load(id)
                         try MeetingRecordingAppend.applySpeakerParagraphs(rows, base: output, file: file, to: &analyzed)
+                        TechnicalSpellings(selectedHotwords).apply(to: &analyzed, files: [file])
                         try update(analyzed)
+                        if selection == id { text = analyzed.text }
                     } catch {
                         var partial = try library.load(id)
                         partial.speakerAnalysisMessage = "片段正文已保存，发言人对齐未完成：" + String(error.localizedDescription.prefix(160))
@@ -1770,7 +1778,7 @@ final class AppState: ObservableObject {
                 let title = history.first(where: { $0.id == id })?.title ?? ""
                 do {
                 let refiner = try LivePreviewRefiner.production(model: qwenModel, executable: qwenExecutable, language: sessionLanguage,
-                    hotwords: hints, context: title, cacheBaseURL: liveCacheBaseURL,
+                    hotwords: hints, context: title, corrections: hotwords.corrections, cacheBaseURL: liveCacheBaseURL,
                     onFailure: { [weak self] code in
                         Task { @MainActor in
                             guard let self, self.liveGeneration == generation, self.recordingID == id else { return }
@@ -2236,7 +2244,7 @@ final class AppState: ObservableObject {
     @discardableResult func editTranscriptParagraph(_ id: UUID, text: String) -> Bool {
         guard !locked, saveEdits(), var current, current.hasCurrentParagraphs,
               let index = current.transcriptParagraphs.firstIndex(where: { $0.id == id }) else { return false }
-        current.transcriptParagraphs[index].text = text
+        current.transcriptParagraphs[index].applyCorrection(text)
         current.text = current.paragraphText
         do { try update(current); self.text = current.text; return true } catch { self.error = error.localizedDescription; return false }
     }

@@ -18,21 +18,24 @@ final class LivePreviewRefiner: @unchecked Sendable {
     private var outstanding = 0
     private var stopped = false
     private var runningEngine: TranscriptionEngine?
+    private let corrections: [VocabularyCorrection]
+    private lazy var vocabulary = ConfirmedVocabulary.Index(hotwords, language: language, corrections: corrections)
     private let policy: ASRWindowPolicy
     private let sampleRate = 16_000
     private var maximumSamples: Int { sampleRate * policy.liveAudioBufferSeconds }
 
-    init(model: URL, executable: URL, language: String, hotwords: [String], context: String,
+    init(model: URL, executable: URL, language: String, hotwords: [String], context: String, corrections: [VocabularyCorrection] = [],
          scratchRoot: URL, prepareScratch: (() throws -> URL)? = nil,
          onFailure: @escaping (String) -> Void = { _ in }, onProcessing: @escaping () -> Void = {},
          onResult: @escaping ([LiveUtterance], [TranscriptParagraph]) -> Void) {
         self.model = model; self.executable = executable; self.language = language
+        self.corrections = corrections
         self.hotwords = hotwords; self.context = context; self.scratchRoot = scratchRoot; self.onResult = onResult
         self.prepareScratch = prepareScratch; self.onFailure = onFailure; self.onProcessing = onProcessing
         self.policy = ASRWindowPolicy.load(language: language)
     }
 
-    static func production(model: URL, executable: URL, language: String, hotwords: [String], context: String,
+    static func production(model: URL, executable: URL, language: String, hotwords: [String], context: String, corrections: [VocabularyCorrection] = [],
                            cacheBaseURL: URL? = nil, migrationDefaults: UserDefaults? = nil,
                            onFailure: @escaping (String) -> Void = { _ in }, onProcessing: @escaping () -> Void = {},
                            onResult: @escaping ([LiveUtterance], [TranscriptParagraph]) -> Void) throws -> LivePreviewRefiner {
@@ -40,7 +43,7 @@ final class LivePreviewRefiner: @unchecked Sendable {
         else if cacheBaseURL == nil { LiveRefinementCache.discardLegacyOverride() }
         let prepare = { try LiveRefinementCache.prepare(baseURL: cacheBaseURL) }
         return LivePreviewRefiner(model: model, executable: executable, language: language, hotwords: hotwords,
-            context: context, scratchRoot: try prepare(), prepareScratch: prepare, onFailure: onFailure,
+            context: context, corrections: corrections, scratchRoot: try prepare(), prepareScratch: prepare, onFailure: onFailure,
             onProcessing: onProcessing, onResult: onResult)
     }
 
@@ -103,7 +106,7 @@ final class LivePreviewRefiner: @unchecked Sendable {
                 lock.lock(); if stopped { lock.unlock(); return }; runningEngine = engine; lock.unlock()
                 defer { lock.lock(); runningEngine = nil; lock.unlock() }
                 NSLog("TalkTuck live refinement: recognition started")
-                let relevant = ConfirmedVocabulary.hints(hotwords, title: context, preview: rows.map(\.text).joined(separator: " "), language: language)
+                let relevant = vocabulary.hints(title: context, preview: rows.map(\.text).joined(separator: " "))
                 let output = try engine.transcribe(audio: url, model: model, executable: executable, language: language, hotwords: relevant, context: context, offlineWindows:true, windowSeconds:policy.liveMaximumSeconds, overlapSeconds:0)
                 lock.lock(); let allowed = !stopped; lock.unlock()
                 if allowed && !output.paragraphs.isEmpty { NSLog("TalkTuck live refinement: recognition completed"); onResult(rows, output.paragraphs) }

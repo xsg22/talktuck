@@ -68,6 +68,7 @@ jobs:
           python3 Scripts/check-localization.py
           zsh Scripts/test-localization.zsh
           python3 Tests/LanguagePolicySmoke.py
+          python3 Tests/hotword_selection_smoke.py
           python3 Scripts/test-recording-entry.py
           python3 Scripts/test-ui-contracts.py
           python3 Scripts/test-agent-setup.py
@@ -75,10 +76,11 @@ jobs:
           zsh Scripts/test-library-management.zsh
       - name: Build and sign application packages
         run: |
-          COHEAR_STAGE_ONLY=1 TALKTUCK_BUILD_APP_PATH="$PWD/.build/local/TalkTuck.app" \
+          ASR_BUILD_PYTHON="$(command -v python3)" TALKTUCK_STAGE_ONLY=1 TALKTUCK_BUILD_APP_PATH="$PWD/.build/local/TalkTuck.app" \
             zsh Scripts/build.zsh
       - name: Verify release assets
         run: |
+          .tools/asr-venv/bin/python Tests/recording_stream_smoke.py
           TALKTUCK_BUILD_APP_PATH="$PWD/.build/local/TalkTuck.app" zsh Scripts/verify-release.zsh
       - uses: actions/upload-artifact@v4
         with:

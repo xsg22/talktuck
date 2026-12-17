@@ -156,6 +156,24 @@ struct RecordingAppConfigurationView: View {
                 }
                 if state.hotwords.words.isEmpty { Text(L10n.text("暂无热词")).foregroundStyle(.secondary) }
             }
+            if !state.hotwords.corrections.isEmpty {
+                TalkTuckCard(spacing: 10) {
+                    Text(L10n.text("本机纠错记录")).font(AppTypography.heading)
+                    Text(L10n.text("用于后续转写和编辑建议。移除记录会保留已确认的热词。"))
+                        .font(AppTypography.secondary).foregroundStyle(.secondary)
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(state.hotwords.corrections.reversed()) { item in
+                            HStack {
+                                Text(verbatim: item.original).foregroundStyle(.secondary)
+                                Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                                Text(verbatim: item.replacement).fontWeight(.medium)
+                                Spacer()
+                                Button(L10n.text("移除记录")) { state.hotwords.forget(item) }
+                            }
+                        }
+                    }
+                }
+            }
             TalkTuckCard {
                 HStack {
                     Text(L10n.format("待确认 · {0}", String(state.hotwords.candidates.count))).font(AppTypography.heading)

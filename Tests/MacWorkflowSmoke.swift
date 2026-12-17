@@ -103,6 +103,8 @@ import AVFoundation
         try await verifyIndex(state)
         try verifyWordTiming()
         try verifyVocabulary()
+        try verifyCorrectionMemory(root)
+        try verifyTechnicalSpellings()
         print("PASS: muted capture while busy and offline, queued archives, corrections, search, undo and snapshot repair")
     }
 
@@ -146,6 +148,61 @@ import AVFoundation
         try check(TranscriptOccurrence.matches(in: partial, query:"预算").map(\.seconds) == [0,nil])
     }
 
+    @MainActor static func verifyCorrectionMemory(_ root: URL) throws {
+        let path = root.appendingPathComponent("vocabulary")
+        let store = PersonalHotwords(root: path)
+        try check(store.remember("林之远", as: "林知远"))
+        try check(store.remember("林之远", as: "林知远"))
+        try check(!store.remember("林之远", as: "林志远"))
+        try check(!store.remember("林知远", as: "林志远"))
+        try check(!store.remember("两句。话", as: "姓名"))
+        let loaded = PersonalHotwords(root: path)
+        try check(loaded.words == ["林知远"] && loaded.corrections.first?.confirmations == 2)
+        let hints = ConfirmedVocabulary.hints(loaded.words, title: "", preview: "林之远", language: "zh", corrections: loaded.corrections)
+        try check(hints == loaded.words)
+        let account = UUID()
+        try loaded.activate(account: account)
+        try check(loaded.corrections.isEmpty && loaded.words == ["林知远"])
+        try check(loaded.remember("苏雨同", as: "苏雨桐"))
+        try loaded.applySync(words: ["苏雨桐"], version: 2, base: ["苏雨桐"])
+        try check(loaded.corrections.first?.original == "苏雨同")
+        try loaded.activate(account: UUID())
+        try check(loaded.corrections.isEmpty && loaded.words.isEmpty)
+        try loaded.activate(account: account)
+        try loaded.applySync(words: [], version: 3, base: [])
+        try check(loaded.corrections.isEmpty)
+        try loaded.activate(account: nil)
+        try check(loaded.corrections.count == 1)
+        loaded.forget(loaded.corrections[0])
+        try check(PersonalHotwords(root: path).corrections.isEmpty && loaded.words == ["林知远"])
+        try check(loaded.remember("林之远", as: "林知远"))
+        loaded.remove("林知远")
+        try check(loaded.corrections.isEmpty)
+    }
+
+    static func verifyTechnicalSpellings() throws {
+        let terms = TechnicalSpellings(["SwiftUI", "WebRTC", "Core ML", "SQLite", "API"])
+        try check(terms.normalized("用 Swift U I 和 Web R T C、Core M L 写入 S Q Lite。") == "用 SwiftUI 和 WebRTC、Core ML 写入 SQLite。")
+        let control = "SQLite3 MySwiftUI2 https://sample.invalid/sqlite XWebRTCDev A P I"
+        try check(terms.normalized(control) == control)
+        try check(TechnicalSpellings(["CoreML", "Core ML"]).normalized("Core M L") == "Core M L")
+        let source = "Swift U I 发布"
+        let row = TranscriptParagraph(text: source, start: 1, end: 5, wordStarts: [10, 2200, 8, 1300, 6, 600, 0, 0], recordingSource: "system")
+        var result = row
+        terms.apply(to: &result)
+        try check(result.text == "SwiftUI 发布" && result.wordStarts == [8, 2200, 6, 1300, 5, 600, 0, 0])
+        try check(result.recordingSource == "system" && result.firstWordTime(matching: "发布") == 3.2)
+        let saved = try JSONDecoder().decode(TranscriptParagraph.self, from: JSONEncoder().encode(result))
+        try check(saved.beforeCorrection?.text == source)
+        result.applyCorrection(source)
+        try check(result == row)
+        let name = TranscriptParagraph(text: "请林之远", start: 1, end: 4, wordStarts: [0,0,3,200,6,400,9,600])
+        var fixed = name
+        fixed.applyCorrection("请林知远")
+        try check(fixed.wordStarts == name.wordStarts && fixed.beforeCorrection?.text == name.text)
+        try check(ConfirmedVocabulary.editedPair(from: name.text, to: fixed.text) == .init(original: "林之远", replacement: "林知远"))
+    }
+
     static func verifyVocabulary() throws {
         let words = ["青禾数据平台", "林知远"] + (1...18).map { "项目\($0)" }
         let selected = ConfirmedVocabulary.hints(words, title: "产品例会", preview:"林知远明天演示", language:"zh")
@@ -159,6 +216,14 @@ import AVFoundation
         try check(ConfirmedVocabulary.hints(conflicts, title: "", preview:place, language:"zh").isEmpty)
         try check(ConfirmedVocabulary.hints(conflicts, title: "", preview:"北京的星河数据平台", language:"zh").isEmpty)
         try check(ConfirmedVocabulary.hints(conflicts, title: "青禾数据平台", preview:place, language:"zh") == conflicts)
+        let names = ["林知远", "青禾数据平台", "星澜计划"] + (0..<997).map { "term\($0)" }
+        let index = ConfirmedVocabulary.Index(names, language: "zh")
+        let ranked = index.hints(title: "产品例会", preview: "演示亲和数据平台，请发给林之远。星蓝计划的交付日期。")
+        try check(Set(ranked.suffix(12)).isSuperset(of: names.prefix(3)))
+        try check(ConfirmedVocabulary.hints(["林知远","林志远"], title: "", preview:"联系林之远", language:"zh").isEmpty)
+        try check(ConfirmedVocabulary.suggestions(in:"通知李鸣", words:["李明"], language:"zh").first?.replacement == "李明")
+        try check(ConfirmedVocabulary.suggestions(in:"请联系张新文", words:["张兴文"], language:"zh").first?.replacement == "张兴文")
+        try check(ConfirmedVocabulary.suggestions(in:"林知远和林之远", words:["林知远"], language:"zh").count == 1)
         let options = ConfirmedVocabulary.suggestions(in: place, words: conflicts, language:"zh")
         try check(options == [.init(original:"清河数据平台",replacement:"青禾数据平台")])
         try check(ConfirmedVocabulary.suggestions(in: place, words: conflicts, language:"yue").isEmpty)

@@ -17,7 +17,7 @@ if not node:
 with tempfile.TemporaryDirectory(prefix="talktuck-hotword-e2e-") as temp:
     binary = str(pathlib.Path(temp) / "account-e2e")
     subprocess.run(["xcrun", "swiftc", "-warnings-as-errors", "-swift-version", "5", "-parse-as-library",
-                    "Sources/PersonalHotwords.swift", "Sources/HotwordSync.swift", "Sources/TalkTuckAccountStore.swift",
+                    "Sources/ConfirmedVocabulary.swift", "Sources/PersonalHotwords.swift", "Sources/HotwordSync.swift", "Sources/TalkTuckAccountStore.swift",
                     "Tests/HotwordSyncE2E.swift", "Tests/HotwordTestStubs.swift", "-o", binary], cwd=root, check=True)
     process = subprocess.Popen([node, "--import", "tsx", "test/support/hotword-e2e-server.ts"],
                                cwd=server, stdout=subprocess.PIPE, text=True)

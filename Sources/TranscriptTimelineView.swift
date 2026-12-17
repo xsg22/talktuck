@@ -65,7 +65,17 @@ struct TranscriptTimelineView: View {
         .onChange(of: history) { following = !history }
         .sheet(item: $editing) { paragraph in
             TranscriptParagraphEditor(paragraph: paragraph, speakerName: state.current?.displayParagraphSpeaker(paragraph) ?? "",
-                                      confirmed: state.hotwords.words, language: state.current?.language ?? "", cancel: { editing = nil }, save: { updated in
+                                      confirmed: state.hotwords.words, language: state.current?.language ?? "",
+                                      corrections: state.hotwords.corrections, account: state.hotwords.accountID,
+                                      remember: { original, replacement, account in
+                guard account == state.hotwords.accountID else {
+                    state.error = "正文已保存，账号已更改，未记住纠正。"; return
+                }
+                if !state.hotwords.remember(original, as: replacement) {
+                    state.error = L10n.format("正文已保存，未记住纠正。{0}", L10n.text(state.hotwords.status))
+                }
+            }, cancel: { editing = nil }, save: { updated in
+                guard state.current?.transcriptParagraphs.first(where: { $0.id == paragraph.id })?.text == paragraph.text else { return false }
                 let success = state.editTranscriptParagraph(paragraph.id, text: updated)
                 if success { editing = nil }; return success
             })
@@ -355,11 +365,27 @@ struct TranscriptParagraphEditor: View {
     @State private var failed = false
     private let confirmed: [String]
     private let language: String
+    private let corrections: [VocabularyCorrection]
+    private let remember: ((String, String, UUID?) -> Void)?
+    @State private var originalAccount: UUID?
+    @State private var keepPair = false
+    @State private var originalWord = ""
+    @State private var correctedWord = ""
     @State private var suggestions: [ConfirmedVocabulary.Suggestion] = []
+    private var validPair: Bool {
+        PersonalHotwords.validPair(originalWord, correctedWord) &&
+            paragraph.text.contains(originalWord) && draft.contains(correctedWord) &&
+            !confirmed.contains(where: { $0.localizedCaseInsensitiveCompare(originalWord) == .orderedSame })
+    }
     @State private var draft: String
-    init(paragraph: TranscriptParagraph, speakerName: String = "", confirmed: [String] = [], language: String = "", cancel: @escaping () -> Void, save: @escaping (String) -> Bool) {
+    init(paragraph: TranscriptParagraph, speakerName: String = "", confirmed: [String] = [], language: String = "",
+         corrections: [VocabularyCorrection] = [], account: UUID? = nil, remember: ((String, String, UUID?) -> Void)? = nil,
+         cancel: @escaping () -> Void, save: @escaping (String) -> Bool) {
         self.cancel = cancel; self.save = save; self.paragraph = paragraph; self.speakerName = speakerName
         self.confirmed = confirmed
+        self.corrections = corrections
+        self.remember = remember
+        _originalAccount = State(initialValue: account)
         self.language = language
         _draft = State(initialValue: paragraph.text)
     }
@@ -372,17 +398,21 @@ struct TranscriptParagraphEditor: View {
                 .accessibilityLabel(L10n.text("段落正文"))
                 .task {
                     let original = paragraph.text
-                    let options = await Task.detached(priority: .utility) { [confirmed, language] in
-                        ConfirmedVocabulary.suggestions(in: original, words: confirmed, language: language)
+                    let options = await Task.detached(priority: .utility) { [confirmed, language, corrections] in
+                        ConfirmedVocabulary.suggestions(in: original, words: confirmed, language: language, corrections: corrections)
                     }.value
                     if !Task.isCancelled { suggestions = options }
                 }
             if let option = suggestions.first(where: { draft.contains($0.original) }) {
                 HStack(spacing: 10) {
-                    Text(L10n.text("词库同音词，核对后再替换")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                    Text(L10n.text("可能的专名，请核对")).font(AppTypography.secondary).foregroundStyle(.secondary)
                     Button {
                         if let range = draft.range(of: option.original) {
                             draft.replaceSubrange(range, with: option.replacement)
+                            if !keepPair {
+                                originalWord = option.original
+                                correctedWord = option.replacement
+                            }
                         }
                     } label: {
                         Text(verbatim: option.original + " → " + option.replacement).lineLimit(1)
@@ -390,14 +420,47 @@ struct TranscriptParagraphEditor: View {
                     Button(L10n.text("忽略")) { suggestions.removeAll { $0 == option } }.buttonStyle(.plain)
                 }
             }
+            if remember != nil && draft != paragraph.text {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle(L10n.text("记住这次纠正"), isOn: $keepPair).toggleStyle(.checkbox)
+                        .onChange(of: keepPair) {
+                            guard keepPair, !validPair else { return }
+                            if let pair = ConfirmedVocabulary.editedPair(from: paragraph.text, to: draft) {
+                                originalWord = pair.original
+                                correctedWord = pair.replacement
+                            }
+                        }
+                    if keepPair {
+                        HStack {
+                            TextField(L10n.text("原写法"), text: $originalWord)
+                            Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                            TextField(L10n.text("正确写法"), text: $correctedWord)
+                        }.textFieldStyle(.roundedBorder)
+                        Text(L10n.text(validPair ? "正确写法加入个人热词并按设置同步。纠错关系仅保存在本机。" : "请各填入修改前后的一个专名，原写法不能是已确认热词。"))
+                            .font(AppTypography.secondary).foregroundStyle(.secondary)
+                    }
+                }
+            }
             if failed { TalkTuckInfo(text: L10n.text("尚未保存，输入仍保留，请重试。"), warning: true) }
             HStack {
                 if let start = paragraph.start, let end = paragraph.end {
                     Text(String(format: "%02d:%02d—%02d:%02d", Int(start) / 60, Int(start) % 60, Int(end) / 60, Int(end) % 60) + (speakerName.isEmpty ? "" : " · " + speakerName)).font(AppTypography.secondary).foregroundStyle(.secondary)
                 }
-                Spacer(); Button(L10n.text("保存")) { failed = !save(draft) }.buttonStyle(TalkTuckPrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+                Spacer()
+                if draft != paragraph.text {
+                    Button(L10n.text("撤销修改")) { draft = paragraph.text; keepPair = false }
+                } else if let saved = paragraph.beforeCorrection {
+                    Button(L10n.text("还原这段原文")) { draft = saved.text; keepPair = false }
+                }
+                Button(L10n.text("保存")) {
+                    let learn = keepPair && draft != paragraph.text && validPair
+                    failed = !save(draft)
+                    if !failed && learn { remember?(originalWord, correctedWord, originalAccount) }
+                }
+                .disabled(keepPair && draft != paragraph.text && !validPair)
+                .buttonStyle(TalkTuckPrimaryButtonStyle()).keyboardShortcut(.defaultAction)
             }
-        }.padding(28).frame(width: 720, height: 446).buttonStyle(TalkTuckSecondaryButtonStyle())
+        }.padding(28).frame(width: 720, height: keepPair ? 574 : 492).buttonStyle(TalkTuckSecondaryButtonStyle())
     }
 }
 
