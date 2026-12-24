@@ -20,14 +20,6 @@ struct RecordingCanvasView: View {
                     .padding(.top, 22).help(L10n.text("录音状态也可从菜单栏查看，随时暂停或停止。"))
                 Spacer(minLength: 0)
             } else {
-                if let summary = state.current?.summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    DisclosureGroup(L10n.text("摘要")) {
-                        ScrollView {
-                            Text(Self.readableSummary(summary)).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }.frame(maxHeight: 180)
-                    }.padding(12).background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 10))
-                }
                 TranscriptTimelineView(state: state).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 12))
             }

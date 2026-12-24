@@ -20,7 +20,10 @@ import CryptoKit
               let current = try? library.load(incoming.id, includingHidden: true),
               current.status != .recording, current.status != .transcribing,
               current.audioFiles == base.projected.audioFiles else { return false }
-        let worker = Task.detached(priority: .utility) { try Self.verifyExisting(base.remote, target: target, audioFiles: current.audioFiles) }
+        let worker = Task.detached(priority: .utility) {
+            try Self.verifyExisting(base.remote, target: target, audioFiles: current.audioFiles)
+            try Self.verifyPhotos(incoming, target: target)
+        }
         do { try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() } }
         catch is CancellationError { throw CancellationError() }
         catch { return false }
@@ -30,19 +33,25 @@ import CryptoKit
 
     func install(_ incoming: LANSyncRecord, files: [URL]) async throws {
         try incoming.validate()
-        if files.isEmpty {
-            guard FileManager.default.fileExists(atPath: library.directory(for: incoming.id).path) else { throw Failure.conflict }
-            try await updateExisting(incoming, target: library.directory(for: incoming.id))
-            return
-        }
-        guard files.count == incoming.audio.count else { throw Failure.invalidAudio }
-        let verifyWorker = Task.detached(priority: .utility) {
-            for (index, file) in files.enumerated() { try LANSyncIntegrity.verify(file, against: incoming.audio[index]) }
-        }
-        try await withTaskCancellationHandler { try await verifyWorker.value } onCancel: { verifyWorker.cancel() }
         let target = library.directory(for: incoming.id)
-        if FileManager.default.fileExists(atPath: target.path) {
-            try await updateExisting(incoming, target: target)
+        let exists = FileManager.default.fileExists(atPath: target.path)
+        if files.isEmpty {
+            if exists {
+                try await updateExisting(incoming, files: [], target: target)
+                return
+            }
+            // 手机端删掉原音后只剩文字、总结与标记，这类记录首次同步不带任何文件。
+            guard incoming.audio.isEmpty else { throw Failure.conflict }
+        } else {
+            guard files.count == incoming.transferFiles.count else { throw Failure.invalidAudio }
+            let expected = incoming.transferFiles
+            let verifyWorker = Task.detached(priority: .utility) {
+                for (index, file) in files.enumerated() { try LANSyncIntegrity.verify(file, against: expected[index]) }
+            }
+            try await withTaskCancellationHandler { try await verifyWorker.value } onCancel: { verifyWorker.cancel() }
+        }
+        if exists {
+            try await updateExisting(incoming, files: files, target: target)
             return
         }
         guard !(try library.listTrashed().contains { $0.id == incoming.id }) else { throw Failure.conflict }
@@ -63,20 +72,37 @@ import CryptoKit
         try BalancedAudioIO.syncDirectory(target)
     }
 
-    private func updateExisting(_ incoming: LANSyncRecord, target: URL) async throws {
+    private func updateExisting(_ incoming: LANSyncRecord, files: [URL], target: URL) async throws {
         let url = target.appendingPathComponent("lan-sync-base.json")
-        guard let data = try? Data(contentsOf: url), let base = try? JSONDecoder().decode(Baseline.self, from: data),
-              base.remote.id == incoming.id, base.remote.audio == incoming.audio,
-              base.remote.entryPoint == incoming.entryPoint else { throw Failure.conflict }
+        guard let data = try? Data(contentsOf: url), let base = try? JSONDecoder().decode(Baseline.self, from: data) else { throw Failure.conflict }
+        // 手机后来删除了原音：允许从「有音频」合并为纯文字更新，但 Mac 自己这份音频继续保留。
+        let removedOnPhone = incoming.audio.isEmpty && incoming.audioRemoved == true
+        guard base.remote.id == incoming.id,
+              (base.remote.entryPoint == incoming.entryPoint || removedOnPhone),
+              base.remote.audio == incoming.audio || removedOnPhone else { throw Failure.conflict }
         var local = try library.load(incoming.id, includingHidden: true)
         guard local.status != .recording, local.status != .transcribing else { throw Failure.unavailable }
         guard local.audioFiles == base.projected.audioFiles else { throw Failure.conflict }
         let before = local
-        let verifyWorker = Task.detached(priority: .utility) { try Self.verifyExisting(base.remote, target: target, audioFiles: before.audioFiles) }
-        try await withTaskCancellationHandler { try await verifyWorker.value } onCancel: { verifyWorker.cancel() }
+        if !files.isEmpty {
+            guard files.count == incoming.transferFiles.count else { throw Failure.invalidAudio }
+            let photoFiles = Array(files.dropFirst(incoming.audio.count))
+            guard photoFiles.count == incoming.photoEvents.count else { throw Failure.invalidAudio }
+            let snapshot = incoming
+            let photoWorker = Task.detached(priority: .utility) { try Self.verifyPhotos(snapshot, photoFiles: photoFiles) }
+            try await withTaskCancellationHandler { try await photoWorker.value } onCancel: { photoWorker.cancel() }
+        }
+        if !base.remote.audio.isEmpty {
+            let verifyWorker = Task.detached(priority: .utility) { try Self.verifyExisting(base.remote, target: target, audioFiles: before.audioFiles) }
+            try await withTaskCancellationHandler { try await verifyWorker.value } onCancel: { verifyWorker.cancel() }
+        }
         try Task.checkCancellation()
         guard try library.load(incoming.id, includingHidden: true) == before,
               (try? Data(contentsOf: url)) == data else { throw Failure.conflict }
+        if !files.isEmpty {
+            let photoFiles = Array(files.dropFirst(incoming.audio.count))
+            try Self.installPhotos(incoming, photoFiles: photoFiles, target: target)
+        }
         if incoming == base.remote { return }
         let next = Self.project(incoming, audioFiles: base.projected.audioFiles)
         local.lanTranscriptionState = next.lanTranscriptionState
@@ -85,6 +111,13 @@ import CryptoKit
         }
         if local.title == base.projected.title { local.title = next.title }
         if local.summary == base.projected.summary { local.summary = next.summary }
+        if local.visualSummary == base.projected.visualSummary { local.visualSummary = next.visualSummary }
+        if local.mindMap == base.projected.mindMap { local.mindMap = next.mindMap }
+        if local.summaryModel == base.projected.summaryModel && local.summarySource == base.projected.summarySource && local.summaryFormat == base.projected.summaryFormat {
+            local.summaryModel = next.summaryModel; local.summarySource = next.summarySource; local.summaryFormat = next.summaryFormat
+        }
+        if local.recordingEvents == base.projected.recordingEvents { local.recordingEvents = next.recordingEvents }
+        if local.audioRemoved == base.projected.audioRemoved { local.audioRemoved = next.audioRemoved }
         if (incoming.paragraphs != base.remote.paragraphs || incoming.transcriptOrigin != base.remote.transcriptOrigin) &&
             local.transcriptOrigin == base.projected.transcriptOrigin && local.text == base.projected.text && local.transcriptParagraphs == base.projected.transcriptParagraphs &&
             local.speakerNames == base.projected.speakerNames && local.customSpeakerNameIDs == base.projected.customSpeakerNameIDs &&
@@ -106,6 +139,10 @@ import CryptoKit
     }
 
     private nonisolated static func verifyExisting(_ input: LANSyncRecord, target: URL, audioFiles: [String]) throws {
+        if input.audio.isEmpty {
+            // 手机端删了原音；Mac 自己保留的音频不在这份快照的校验范围内。
+            return
+        }
         guard !audioFiles.isEmpty else { throw Failure.invalidAudio }
         if input.entryPoint == ["final.manifest.json"] {
             let folder = target.appendingPathComponent("Capture").appendingPathComponent(input.id.uuidString)
@@ -123,6 +160,47 @@ import CryptoKit
         }
     }
 
+    private nonisolated static func verifyPhotos(_ input: LANSyncRecord, target: URL) throws {
+        let folder = target.appendingPathComponent("Photos", isDirectory: true)
+        for event in input.photoEvents {
+            guard let part = event.photo else { throw Failure.invalidAudio }
+            let file = folder.appendingPathComponent(event.id.uuidString + ".jpg")
+            try LANSyncIntegrity.verify(file, against: part)
+        }
+    }
+
+    private nonisolated static func verifyPhotos(_ input: LANSyncRecord, photoFiles: [URL]) throws {
+        guard photoFiles.count == input.photoEvents.count else { throw Failure.invalidAudio }
+        for (event, file) in zip(input.photoEvents, photoFiles) {
+            guard let part = event.photo else { throw Failure.invalidAudio }
+            try LANSyncIntegrity.verify(file, against: part)
+        }
+    }
+
+    private nonisolated static func installPhotos(_ input: LANSyncRecord, photoFiles: [URL], target: URL) throws {
+        guard !photoFiles.isEmpty else { return }
+        let manager = FileManager.default
+        let folder = target.appendingPathComponent("Photos", isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (event, source) in zip(input.photoEvents, photoFiles) {
+            guard let part = event.photo else { throw Failure.invalidAudio }
+            let destination = folder.appendingPathComponent(event.id.uuidString + ".jpg")
+            try LANSyncIntegrity.verify(source, against: part)
+            if let digest = try? LANSyncIntegrity.digest(destination), digest.sha256 == part.sha256, digest.byteCount == part.byteCount { continue }
+            let temp = folder.appendingPathComponent(".photo-" + UUID().uuidString + ".tmp")
+            try manager.copyItem(at: source, to: temp)
+            defer { try? manager.removeItem(at: temp) }
+            try LANSyncIntegrity.verify(temp, against: part)
+            if manager.fileExists(atPath: destination.path) {
+                _ = try manager.replaceItemAt(destination, withItemAt: temp)
+            } else {
+                try manager.moveItem(at: temp, to: destination)
+            }
+            try syncFile(destination)
+        }
+        try BalancedAudioIO.syncDirectory(folder)
+    }
+
     private nonisolated static func syncFile(_ url: URL) throws {
         let file = try FileHandle(forWritingTo: url)
         defer { try? file.close() }
@@ -137,6 +215,16 @@ import CryptoKit
         result.source = RecordingOrigin(rawValue: input.source) ?? .unknown
         result.transcriptOrigin = TranscriptionOrigin(rawValue: input.transcriptOrigin) ?? .notGenerated
         result.lanTranscriptionState = input.transcriptionState ?? (input.paragraphs.isEmpty ? "notRequested" : "ready")
+        result.visualSummary = input.visualSummary
+        result.mindMap = input.mindMap
+        result.summaryModel = input.summaryInfo?.model
+        result.summarySource = input.summaryInfo?.source
+        result.summaryFormat = input.summaryInfo?.format
+        result.recordingEvents = (input.events ?? []).map { event in
+            MeetingRecordingEvent(id: event.id, kind: event.kind == "photo" ? .photo : .highlight, timeMs: event.timeMs,
+                filename: event.kind == "photo" ? event.id.uuidString + ".jpg" : nil)
+        }
+        result.audioRemoved = input.audioRemoved == true && audioFiles.isEmpty
         if audioFiles.count == input.audio.count {
             for (name, part) in zip(audioFiles, input.audio) {
                 if let ms = part.durationMs { result.audioDurations[name] = Double(ms) / 1000 }
@@ -183,7 +271,9 @@ import CryptoKit
         var complete = false
         defer { if !complete { try? manager.removeItem(at: work) } }
         var entries: [String] = []
-        if input.entryPoint == ["final.manifest.json"] {
+        if input.audio.isEmpty {
+            // 音频已删除的手机记录：只同步文字、总结与标记（照片在下方安装）。
+        } else if input.entryPoint == ["final.manifest.json"] {
             guard let manifestIndex = input.audio.firstIndex(where: { $0.components == input.entryPoint }) else { throw Failure.incompleteArchive }
             let size = try files[manifestIndex].resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             guard size > 0, size <= 32 * 1024 * 1024 else { throw Failure.incompleteArchive }
@@ -242,6 +332,11 @@ import CryptoKit
                 entries.append(name)
             }
             try BalancedAudioIO.syncDirectory(folder)
+        }
+        let photoFiles = Array(files.dropFirst(input.audio.count))
+        if !input.photoEvents.isEmpty {
+            guard photoFiles.count == input.photoEvents.count else { throw Failure.incompleteArchive }
+            try installPhotos(input, photoFiles: photoFiles, target: work)
         }
         let projected = project(input, audioFiles: entries)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]

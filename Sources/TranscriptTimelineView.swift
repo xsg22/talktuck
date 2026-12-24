@@ -9,6 +9,10 @@ struct TranscriptTimelineView: View {
     @State private var following = true
     @State private var editing: TranscriptParagraph?
     @State private var renaming: String?
+    @State private var viewingPhoto: MeetingRecordingEvent?
+    @State private var showingHighlights = false
+    @State private var locatedParagraph: UUID?
+    @State private var locatedFlash: UUID?
     private let accent = TalkTuckTheme.accent
     private var selectedRecording: Bool { state.isViewingRecording }
     private var selectedPreparing: Bool { state.preparing && state.isViewingActiveTask }
@@ -50,11 +54,6 @@ struct TranscriptTimelineView: View {
                 Text(L10n.text("部分音频由本地备用模型识别，文字可能不准确，边界可能重复，请结合录音核对。"))
                     .font(AppTypography.secondary).foregroundStyle(.secondary)
             }
-            if !selectedRecording && !(state.current?.subtitles.isEmpty ?? true) && !history {
-                DisclosureGroup(L10n.text("原始字幕与时间戳")) {
-                    ScrollView { Text(state.current?.subtitles ?? "").font(.system(size: 15, design: .monospaced)).textSelection(.enabled) }.frame(maxHeight: 100)
-                }.font(AppTypography.secondary)
-            }
         }
         .contextMenu {
             Toggle(L10n.text("查看实时历史"), isOn: $history)
@@ -87,6 +86,41 @@ struct TranscriptTimelineView: View {
                     let success = state.renameSpeaker(id, name: value, mergeInto: target)
                     if success { renaming = nil }; return success
                 }
+            }
+        }
+        .sheet(isPresented: $showingHighlights) {
+            RecordingHighlightsSheetMac(highlights: currentHighlights, audioRemoved: state.current?.audioRemoved ?? false) { marker in
+                handleHighlightSelection(marker)
+            }
+        }
+        .sheet(item: $viewingPhoto) { event in
+            TranscriptPhotoSheetMac(event: event, url: state.recordingPhotoURL(for: event))
+        }
+    }
+
+    private var currentHighlights: [MeetingRecordingEvent] { state.current?.highlightedRecordingEvents ?? [] }
+    private var showsRemovedHighlightsButton: Bool {
+        guard let record = state.current else { return false }
+        return record.audioRemoved && !record.highlightedRecordingEvents.isEmpty && state.currentHasParagraphs && !showingLive && !history
+    }
+    private func handleHighlightSelection(_ marker: MeetingRecordingEvent) {
+        if state.audio != nil, state.canPlayCurrentRecording, !(state.current?.audioRemoved ?? false) {
+            state.seek(Double(marker.timeMs) / 1000)
+            return
+        }
+        guard let record = state.current, let id = TranscriptEvents.nearestParagraphID(to: marker.timeMs, in: record) else { return }
+        locateParagraph(containing: id)
+    }
+    private func locateParagraph(containing paragraphID: UUID) {
+        let target = state.search.isEmpty
+            ? (state.readingGroups.first(where: { $0.paragraphs.contains(where: { $0.id == paragraphID }) })?.id ?? paragraphID)
+            : paragraphID
+        locatedParagraph = nil
+        DispatchQueue.main.async {
+            locatedParagraph = target
+            locatedFlash = paragraphID
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                if locatedFlash == paragraphID { locatedFlash = nil }
             }
         }
     }
@@ -166,6 +200,23 @@ struct TranscriptTimelineView: View {
                         Label(L10n.text("跟随播放"), systemImage: "play.circle")
                     }.buttonStyle(.bordered).padding(6).background(.regularMaterial, in: Capsule())
                 }
+                if showsRemovedHighlightsButton {
+                    Button { showingHighlights = true } label: {
+                        Image(systemName: "bookmark.fill").font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(TalkTuckTheme.onPrimary)
+                            .frame(width: 48, height: 48)
+                            .background(accent, in: Circle())
+                            .overlay(alignment: .topTrailing) {
+                                Text("\(currentHighlights.count)").font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white).padding(.horizontal, 5).padding(.vertical, 2)
+                                    .background(Color.black.opacity(0.55), in: Capsule()).offset(x: 6, y: -2)
+                            }
+                            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                    }.buttonStyle(.plain).padding(8)
+                        .help(L10n.text("重点列表"))
+                        .accessibilityLabel(L10n.text("重点列表"))
+                        .accessibilityIdentifier("removed-highlights-button")
+                }
             }
             .task(id: state.focusedMatch?.id) {
                 guard !history, !showingLive, let id = state.focusedMatch?.id else { return }
@@ -173,6 +224,10 @@ struct TranscriptTimelineView: View {
                 if !Task.isCancelled { proxy.scrollTo(id, anchor: .center) }
             }
             .onChange(of: state.playbackCursorID) { scrollToPlayback(proxy) }
+            .onChange(of: locatedParagraph) {
+                guard let id = locatedParagraph else { return }
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            }
             .onChange(of: state.displayedLiveText) { if following && (showingLive || history) { proxy.scrollTo("transcript-tail", anchor: .bottom) } }
             .onChange(of: state.finalizingPreview) { if following && selectedProcessing { proxy.scrollTo("transcript-tail", anchor: .bottom) } }
             .onChange(of: state.offlineRecognitionProgress?.processedSeconds) { if following && selectedProcessing { proxy.scrollTo("transcript-tail", anchor: .bottom) } }
@@ -194,14 +249,18 @@ struct TranscriptTimelineView: View {
 
     @ViewBuilder private var finalRows: some View {
         if let record = state.current, state.currentHasParagraphs {
+            let grouped = TranscriptEvents.grouped(record.recordingEvents, record: record)
             if !state.search.isEmpty && !showingLive {
                 ForEach(record.transcriptParagraphs) { paragraph in
-                    paragraphRow(paragraph, record: record).id(paragraph.id)
+                    paragraphRow(paragraph, record: record, events: grouped[paragraph.id] ?? []).id(paragraph.id)
                 }
             } else {
                 ForEach(state.readingGroups) { group in
-                    if group.paragraphs.count == 1 { paragraphRow(group.paragraphs[0], record: record) }
-                    else {
+                    if group.paragraphs.count == 1 {
+                        paragraphRow(group.paragraphs[0], record: record, events: grouped[group.paragraphs[0].id] ?? [])
+                            .id(group.paragraphs[0].id)
+                    } else {
+                        let groupEvents = group.paragraphs.flatMap { grouped[$0.id] ?? [] }.sorted { $0.timeMs < $1.timeMs }
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .top, spacing: 12) {
                                 if let time = group.combined.start {
@@ -212,17 +271,25 @@ struct TranscriptTimelineView: View {
                                 Text(Set(group.paragraphs.map { Set($0.speakerIDs) }).count > 1 ? L10n.text("发言人需核对") : record.displayParagraphSpeaker(group.combined))
                                     .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                                     .frame(width: 104, alignment: .leading).padding(.top, 4)
-                                Button { state.playReadingGroup(group.id) } label: {
-                                    Text(group.combined.text).font(.system(size: 16)).lineSpacing(4).lineLimit(nil)
-                                        .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                                }.buttonStyle(.plain).disabled(!state.canPlayTranscriptParagraph(group.combined))
-                                    .accessibilityLabel(L10n.text("播放合并片段：") + group.combined.text)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Button { state.playReadingGroup(group.id) } label: {
+                                        Text(group.combined.text).font(.system(size: 16)).lineSpacing(4).lineLimit(nil)
+                                            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                                    }.buttonStyle(.plain).disabled(!state.canPlayTranscriptParagraph(group.combined))
+                                        .accessibilityLabel(L10n.text("播放合并片段：") + group.combined.text)
+                                    if !groupEvents.isEmpty {
+                                        TranscriptEventsStrip(state: state, events: groupEvents, record: record,
+                                            onHighlight: { handleHighlightSelection($0) }, onPhoto: { viewingPhoto = $0 })
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
                             }
                             DisclosureGroup(L10n.text("原始分段（\(group.paragraphs.count)）· 播放与编辑")) {
-                                ForEach(group.paragraphs) { paragraph in paragraphRow(paragraph, record: record) }
+                                ForEach(group.paragraphs) { paragraph in
+                                    paragraphRow(paragraph, record: record, events: grouped[paragraph.id] ?? [])
+                                }
                             }.font(AppTypography.secondary).padding(.leading, 70)
                         }.padding(.vertical, 6)
-                            .background(group.paragraphs.contains { $0.id == state.playbackCursorID } ? accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .background(group.paragraphs.contains { $0.id == state.playbackCursorID || $0.id == locatedFlash } ? accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 6))
                     }
                 }
             }
@@ -230,6 +297,10 @@ struct TranscriptTimelineView: View {
             VStack(alignment: .leading, spacing: 7) {
                 if showingLive { Text(L10n.text("已有定稿")).font(AppTypography.secondary).foregroundStyle(.secondary) }
                 TranscriptMatch.highlighted(state.text, query: state.search).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
+                if let record = state.current, !record.recordingEvents.isEmpty {
+                    TranscriptEventsStrip(state: state, events: record.recordingEvents.sorted { $0.timeMs < $1.timeMs }, record: record,
+                        onHighlight: { handleHighlightSelection($0) }, onPhoto: { viewingPhoto = $0 })
+                }
                 if let record = state.current, !record.transcriptParagraphs.isEmpty {
                     Text(L10n.text(record.canRestoreTranscript
                         ? "正文已改写，原分段已隐藏。可在更多菜单中对比并恢复上一版。"
@@ -239,7 +310,7 @@ struct TranscriptTimelineView: View {
             }
         } else if !showingLive { Text(L10n.text("录音或导入音频后，转录正文会显示在这里。")).font(AppTypography.body).foregroundStyle(.secondary).padding(.vertical, 18) }
     }
-    private func paragraphRow(_ paragraph: TranscriptParagraph, record: MeetingRecord) -> some View {
+    private func paragraphRow(_ paragraph: TranscriptParagraph, record: MeetingRecord, events: [MeetingRecordingEvent] = []) -> some View {
         HStack(alignment: .top, spacing: 12) {
             if paragraph.start != nil {
                 Button { state.playTranscriptParagraph(paragraph) } label: { Text(displayTime(paragraph)) }
@@ -252,19 +323,25 @@ struct TranscriptTimelineView: View {
                 if let id = paragraph.speakerIDs.first, paragraph.speakerIDs.count == 1 { speakerMenu(id, record: record) }
                 else { Text(record.displayParagraphSpeaker(paragraph)).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).padding(.top, 4) }
             }.frame(width: 104, alignment: .leading)
-            Group {
-                if state.canPlayTranscriptParagraph(paragraph) {
-                    Button { state.playTranscriptParagraph(paragraph) } label: { paragraphText(paragraph) }.buttonStyle(.plain)
-                        .help(L10n.text(paragraph.start == nil ? "部分字词时间待对齐；回放已对齐的语音范围" : "点击播放本段，播完自动暂停；文字校正请使用段落菜单"))
-                        .accessibilityLabel(L10n.text("播放本段：") + paragraph.text)
-                } else { paragraphText(paragraph).textSelection(.enabled) }
-            }
-                .contextMenu {
-                    Button(L10n.text("复制这段文字")) {
-                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(paragraph.text, forType: .string)
-                    }
-                    Button(L10n.text("编辑这段")) { editing = paragraph }.disabled(state.locked)
+            VStack(alignment: .leading, spacing: 8) {
+                Group {
+                    if state.canPlayTranscriptParagraph(paragraph) {
+                        Button { state.playTranscriptParagraph(paragraph) } label: { paragraphText(paragraph) }.buttonStyle(.plain)
+                            .help(L10n.text(paragraph.start == nil ? "部分字词时间待对齐；回放已对齐的语音范围" : "点击播放本段，播完自动暂停；文字校正请使用段落菜单"))
+                            .accessibilityLabel(L10n.text("播放本段：") + paragraph.text)
+                    } else { paragraphText(paragraph).textSelection(.enabled) }
                 }
+                    .contextMenu {
+                        Button(L10n.text("复制这段文字")) {
+                            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(paragraph.text, forType: .string)
+                        }
+                        Button(L10n.text("编辑这段")) { editing = paragraph }.disabled(state.locked)
+                    }
+                if !events.isEmpty {
+                    TranscriptEventsStrip(state: state, events: events, record: record,
+                        onHighlight: { handleHighlightSelection($0) }, onPhoto: { viewingPhoto = $0 })
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
                 Menu {
                     if showingLive || !state.displayedLiveText.isEmpty || !(state.current?.liveUtterances.isEmpty ?? true) {
                         Toggle(L10n.text("查看实时历史"), isOn: $history)
@@ -285,7 +362,7 @@ struct TranscriptTimelineView: View {
                     }
                 } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28) }.menuStyle(.borderlessButton).fixedSize().help(L10n.text("编辑文字或修改本段发言人"))
         }.padding(.vertical, 7)
-            .background(state.playingParagraphID == paragraph.id || state.playbackCursorID == paragraph.id || state.focusedMatch?.id == paragraph.id ? accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(state.playingParagraphID == paragraph.id || state.playbackCursorID == paragraph.id || state.focusedMatch?.id == paragraph.id || locatedFlash == paragraph.id ? accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 6))
     }
     private func paragraphText(_ paragraph: TranscriptParagraph) -> some View {
         TranscriptMatch.highlighted(paragraph.text, query: state.search,

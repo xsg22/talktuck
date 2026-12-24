@@ -118,6 +118,166 @@ import AVFoundation
         let reader = try CanonicalAudioReader(manifestURL: manifestOnMac)
         let window = try reader.read(startFrame: 0, count: 100)
         precondition(window.frameLength == 100)
+
+        // AI 总结（摘要文本 + 模型来源 + 信息图 + 脑图）随 LAN 同步一起送达，并在手机重新总结后更新；Mac 端只读采用。
+        // 上面的 audio 已被故意篡改，这里另写一份完好音频给总结同步用。
+        let summaryAudio = root.appendingPathComponent("summary.wav")
+        do { let writer = try AVAudioFile(forWriting: summaryAudio, settings: format.settings); try writer.write(from: samples) }
+        let summaryHash = try LANSyncIntegrity.digest(summaryAudio)
+        let summaryPart = LANSyncFile(components: ["audio.wav"], byteCount: summaryHash.byteCount, sha256: summaryHash.sha256)
+        let summaryID = UUID()
+        func summaryRecord(title: String, revised: Bool) -> LANSyncRecord {
+            var record = LANSyncRecord(schemaVersion: 1, id: summaryID, title: title, createdAt: date, durationMs: 100,
+                language: "zh", paragraphs: [LANSyncParagraph(id: paragraphID, text: "first", startMs: 0, endMs: 100, speaker: nil)],
+                summary: "plain summary", audio: [summaryPart], entryPoint: ["audio.wav"])
+            record.summaryInfo = LANSyncSummaryInfo(model: "deepseek-flash", source: "direct", format: "html")
+            record.visualSummary = VisualSummary(template: .brief, title: revised ? "Revised title" : "Summary title",
+                meta: "meta", coverLead: "lead", lead: "lead",
+                stats: [VisualStat(id: 0, value: "80%", label: "完成度", note: "下周测试")],
+                coverLines: ["line"],
+                sections: [VisualSection(id: 0, kind: .checks, title: "行动项",
+                    items: [VisualItem(id: 0, title: "行动", text: "执行", meta: nil, detail: nil)])],
+                mind: ImageMind(root: "主题", branches: [("分支", ["要点"])]),
+                source: "direct", transcriptHash: "hash", model: "deepseek-flash", createdAt: date)
+            record.mindMap = RecordingMindMap(source: "generated", snapshotID: UUID(), transcriptHash: "hash",
+                branches: [.init(topic: "分支", takeaway: "要点", facts: ["事实"])])
+            return record
+        }
+        let firstSummary = summaryRecord(title: "AI 总结同步", revised: false)
+        try firstSummary.validate()
+        try await importer.install(firstSummary, files: [summaryAudio])
+        var summaryLocal = try library.load(summaryID)
+        precondition(summaryLocal.visualSummary?.title == "Summary title")
+        precondition(summaryLocal.visualSummary?.sections.first?.items.first?.text == "执行")
+        precondition(summaryLocal.mindMap?.branches.first?.facts == ["事实"])
+        precondition(summaryLocal.summaryModel == "deepseek-flash" && summaryLocal.summarySource == "direct" && summaryLocal.summaryFormat == "html")
+        try await importer.install(summaryRecord(title: "AI 总结同步", revised: true), files: [])
+        summaryLocal = try library.load(summaryID)
+        precondition(summaryLocal.visualSummary?.title == "Revised title")
+        // 超过 2MB 的信息图/脑图必须被拒绝，且不覆盖本地记录。
+        var oversized = summaryRecord(title: "AI 总结同步", revised: false)
+        oversized.visualSummary?.title = String(repeating: "很长的标题", count: 200_000)
+        do { try await importer.install(oversized, files: []); fatalError("oversized visual summary accepted") } catch { }
+        let afterOversized = try library.load(summaryID)
+        precondition(afterOversized.visualSummary?.title == "Revised title")
+        // 旧客户端（不带 summaryInfo / visualSummary / mindMap）仍然可以通过校验并导入。
+        var legacy = value(title: "legacy summary", text: "plain")
+        legacy.summaryInfo = nil; legacy.visualSummary = nil; legacy.mindMap = nil
+        try legacy.validate()
+        // 重点标记与照片随 LAN 同步送达：照片按校验字节落到 Photos/，事件写入记录并随手机更新合并。
+        let mediaID = UUID()
+        let photoURL = root.appendingPathComponent("photo1.jpg")
+        let photoBytes = Data((0..<4096).map { UInt8(truncatingIfNeeded: $0 & 0xff) })
+        try photoBytes.write(to: photoURL)
+        let photoHash = try LANSyncIntegrity.digest(photoURL)
+        let photoPart = LANSyncFile(components: ["photo-" + UUID().uuidString.lowercased() + ".jpg"], byteCount: photoHash.byteCount, sha256: photoHash.sha256)
+        let highlightEvent = LANSyncEvent(id: UUID(), kind: "highlight", timeMs: 40)
+        let photoEvent = LANSyncEvent(id: UUID(), kind: "photo", timeMs: 80, photo: photoPart)
+        func mediaRecord(_ events: [LANSyncEvent]) -> LANSyncRecord {
+            var record = LANSyncRecord(schemaVersion: 1, id: mediaID, title: "Media", createdAt: date, durationMs: 100,
+                language: "zh", paragraphs: [LANSyncParagraph(text: "media text", startMs: 0, endMs: 100, speaker: nil)],
+                summary: "plain summary", audio: [summaryPart], entryPoint: ["audio.wav"])
+            record.events = events
+            return record
+        }
+        let withMedia = mediaRecord([highlightEvent, photoEvent])
+        try withMedia.validate()
+        try await importer.install(withMedia, files: [summaryAudio, photoURL])
+        var mediaLocal = try library.load(mediaID)
+        precondition(mediaLocal.recordingEvents.count == 2 && mediaLocal.recordingEvents.contains { $0.kind == .highlight && $0.timeMs == 40 })
+        guard let storedPhotoEvent = mediaLocal.recordingEvents.first(where: { $0.kind == .photo && $0.timeMs == 80 }),
+              let storedPhotoURL = try? library.recordingEventPhotoURL(storedPhotoEvent, meeting: mediaID) else { fatalError("photo event missing") }
+        let storedPhotoBytes = try Data(contentsOf: storedPhotoURL)
+        precondition(storedPhotoBytes == photoBytes)
+        precondition(mediaLocal.audioRemoved == false)
+        let mediaReusable = try await importer.canReuseAudio(withMedia)
+        precondition(mediaReusable)
+        // 手机只新增一个重点标记（无新文件）时，metadata-only 更新即可合并。
+        let extraHighlight = LANSyncEvent(id: UUID(), kind: "highlight", timeMs: 60)
+        let highlighted = mediaRecord([highlightEvent, photoEvent, extraHighlight])
+        let highlightReusable = try await importer.canReuseAudio(highlighted)
+        precondition(highlightReusable)
+        try await importer.install(highlighted, files: [])
+        mediaLocal = try library.load(mediaID)
+        precondition(mediaLocal.recordingEvents.filter { $0.kind == .highlight }.map(\.timeMs).sorted() == [40, 60])
+        // 手机又拍了一张照片：不能复用音频，必须连同新照片一起重发。
+        let photo2URL = root.appendingPathComponent("photo2.jpg")
+        let photo2Bytes = Data(photoBytes.reversed())
+        try photo2Bytes.write(to: photo2URL)
+        let photo2Hash = try LANSyncIntegrity.digest(photo2URL)
+        let photo2Part = LANSyncFile(components: ["photo-" + UUID().uuidString.lowercased() + ".jpg"], byteCount: photo2Hash.byteCount, sha256: photo2Hash.sha256)
+        let photo2Event = LANSyncEvent(id: UUID(), kind: "photo", timeMs: 90, photo: photo2Part)
+        let withSecondPhoto = mediaRecord([highlightEvent, photoEvent, extraHighlight, photo2Event])
+        let secondPhotoReusable = try await importer.canReuseAudio(withSecondPhoto)
+        precondition(secondPhotoReusable == false)
+        try await importer.install(withSecondPhoto, files: [summaryAudio, photoURL, photo2URL])
+        mediaLocal = try library.load(mediaID)
+        precondition(mediaLocal.recordingEvents.count == 4 && mediaLocal.audioFiles.count == 1)
+        guard let secondPhotoEvent = mediaLocal.recordingEvents.first(where: { $0.timeMs == 90 && $0.kind == .photo }),
+              let secondPhotoURL = try? library.recordingEventPhotoURL(secondPhotoEvent, meeting: mediaID) else { fatalError("second photo missing") }
+        let secondStoredPhotoBytes = try Data(contentsOf: secondPhotoURL)
+        precondition(secondStoredPhotoBytes == photo2Bytes)
+        let secondPhotoReusableNow = try await importer.canReuseAudio(withSecondPhoto)
+        precondition(secondPhotoReusableNow)
+
+        // 手机删掉原音后只剩文字、重点与照片：audioRemoved 记录首次同步不带音频，Mac 仍保留文字与标记。
+        let removedID = UUID()
+        let removedPhotoURL = root.appendingPathComponent("removed-photo.jpg")
+        try Data("removed-photo-bytes".utf8).write(to: removedPhotoURL)
+        let removedPhotoHash = try LANSyncIntegrity.digest(removedPhotoURL)
+        let removedPhotoPart = LANSyncFile(components: ["photo-removed.jpg"], byteCount: removedPhotoHash.byteCount, sha256: removedPhotoHash.sha256)
+        var removedRecord = LANSyncRecord(schemaVersion: 1, id: removedID, title: "音频已删除", createdAt: date, durationMs: 100,
+            language: "zh", paragraphs: [LANSyncParagraph(text: "去掉音频保留文字", startMs: 0, endMs: 100, speaker: nil)],
+            summary: "summary", audio: [], entryPoint: [])
+        removedRecord.audioRemoved = true
+        removedRecord.events = [LANSyncEvent(kind: "highlight", timeMs: 30), LANSyncEvent(kind: "photo", timeMs: 70, photo: removedPhotoPart)]
+        try removedRecord.validate()
+        try await importer.install(removedRecord, files: [removedPhotoURL])
+        var removedLocal = try library.load(removedID)
+        precondition(removedLocal.audioRemoved && removedLocal.audioFiles.isEmpty)
+        precondition(removedLocal.text == "去掉音频保留文字" && removedLocal.status == .completed)
+        precondition(removedLocal.recordingEvents.count == 2)
+        let removedReusable = try await importer.canReuseAudio(removedRecord)
+        precondition(removedReusable)
+        removedRecord.events = (removedRecord.events ?? []) + [LANSyncEvent(kind: "highlight", timeMs: 55)]
+        try await importer.install(removedRecord, files: [])
+        removedLocal = try library.load(removedID)
+        precondition(removedLocal.recordingEvents.count == 3)
+
+        // 从「有音频」变成「手机已删除音频」：Mac 保留自己的音频，不报冲突，并合并新重点。
+        let lateRemovedID = UUID()
+        func lateRecord(audio: [LANSyncFile], entry: [String], removed: Bool?, events: [LANSyncEvent]?) -> LANSyncRecord {
+            var record = LANSyncRecord(schemaVersion: 1, id: lateRemovedID, title: "后来删除", createdAt: date, durationMs: 100,
+                language: "zh", paragraphs: [LANSyncParagraph(text: "原音后来删除", startMs: 0, endMs: 100, speaker: nil)],
+                summary: nil, audio: audio, entryPoint: entry)
+            record.audioRemoved = removed
+            record.events = events
+            return record
+        }
+        let beforeRemove = lateRecord(audio: [summaryPart], entry: ["audio.wav"], removed: nil, events: nil)
+        try await importer.install(beforeRemove, files: [summaryAudio])
+        let afterRemoval = lateRecord(audio: [], entry: [], removed: true, events: [LANSyncEvent(kind: "highlight", timeMs: 20)])
+        try await importer.install(afterRemoval, files: [])
+        let kept = try library.load(lateRemovedID)
+        precondition(kept.audioFiles.count == 1 && !kept.audioRemoved)
+        precondition(kept.recordingEvents.count == 1 && kept.recordingEvents[0].timeMs == 20)
+        let keptReusable = try await importer.canReuseAudio(afterRemoval)
+        precondition(keptReusable)
+
+        // 合同校验：空音频但没有 audioRemoved、照片事件缺文件、超 16MB 照片和重复事件 id 都必须拒绝。
+        let invalidEmpty = lateRecord(audio: [], entry: [], removed: nil, events: nil)
+        do { try invalidEmpty.validate(); fatalError("empty audio without audioRemoved accepted") } catch { }
+        var missingPhoto = LANSyncRecord(schemaVersion: 1, id: UUID(), title: "x", createdAt: date, durationMs: 1, language: "zh", paragraphs: [], summary: nil, audio: [part], entryPoint: ["audio.wav"])
+        missingPhoto.events = [LANSyncEvent(kind: "photo", timeMs: 0)]
+        do { try missingPhoto.validate(); fatalError("photo event without file accepted") } catch { }
+        var hugePhoto = missingPhoto
+        hugePhoto.events = [LANSyncEvent(kind: "photo", timeMs: 0, photo: LANSyncFile(components: ["photo-huge.jpg"], byteCount: 16 * 1024 * 1024 + 1, sha256: photoHash.sha256))]
+        do { try hugePhoto.validate(); fatalError("oversized photo accepted") } catch { }
+        let duplicate = LANSyncEvent(kind: "highlight", timeMs: 10)
+        let duplicateEvents = lateRecord(audio: [summaryPart], entry: ["audio.wav"], removed: nil, events: [duplicate, duplicate])
+        do { try duplicateEvents.validate(); fatalError("duplicate event ids accepted") } catch { }
+        try beforeRemove.validate()
+
         print("LAN import checks passed")
     }
 }

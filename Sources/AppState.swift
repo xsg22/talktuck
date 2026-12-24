@@ -656,6 +656,13 @@ final class AppState: ObservableObject {
         } catch { self.error = "无法打开附件：\(error.localizedDescription)" }
     }
 
+    /// 录音时的照片文件地址（Photos/<eventID>.jpg）；文件不存在时返回 nil。
+    func recordingPhotoURL(for event: MeetingRecordingEvent) -> URL? {
+        guard let record = current, let library, let url = try? library.recordingEventPhotoURL(event, meeting: record.id),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
     @discardableResult func removeAttachment(_ id: UUID) -> Bool {
         guard !locked, let library, saveEdits(), var record = current else { return false }
         do { try library.removeAttachment(id, from: &record); publishStoredRecord(record); return true }

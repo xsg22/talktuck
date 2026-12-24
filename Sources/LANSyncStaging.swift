@@ -19,7 +19,7 @@ final class LANSyncStaging {
         let capacity = try FileManager.default.attributesOfFileSystem(forPath: root.path)[.systemFreeSize] as? NSNumber
         guard let free = capacity?.int64Value, free > 1_073_741_824 else { throw Failure.insufficientSpace }
         var total: Int64 = 0
-        for part in record.audio {
+        for part in record.transferFiles {
             let addition = total.addingReportingOverflow(part.byteCount)
             guard !addition.overflow else { throw Failure.insufficientSpace }
             total = addition.partialValue
@@ -41,15 +41,15 @@ final class LANSyncStaging {
     }
 
     func stagedURL(index: Int) throws -> URL {
-        guard record.audio.indices.contains(index) else { throw Failure.invalidState }
+        guard record.transferFiles.indices.contains(index) else { throw Failure.invalidState }
         return directory.appendingPathComponent(String(format: "%08d.part", index), isDirectory: false)
     }
 
     func append(index incoming: Int, offset incomingOffset: Int64, bytes: Data) throws {
-        guard index == incoming, incomingOffset == offset, record.audio.indices.contains(index),
+        guard index == incoming, incomingOffset == offset, record.transferFiles.indices.contains(index),
               !bytes.isEmpty, bytes.count <= Self.maximumChunkBytes,
-              offset <= record.audio[index].byteCount,
-              Int64(bytes.count) <= record.audio[index].byteCount - offset else { throw Failure.invalidChunk }
+              offset <= record.transferFiles[index].byteCount,
+              Int64(bytes.count) <= record.transferFiles[index].byteCount - offset else { throw Failure.invalidChunk }
         let url = try stagedURL(index: index)
         if handle == nil {
             guard offset == 0, !FileManager.default.fileExists(atPath: url.path),
@@ -59,19 +59,19 @@ final class LANSyncStaging {
         guard let handle else { throw Failure.invalidState }
         try handle.write(contentsOf: bytes)
         offset += Int64(bytes.count)
-        if offset == record.audio[index].byteCount {
+        if offset == record.transferFiles[index].byteCount {
             try handle.synchronize(); try handle.close(); self.handle = nil
-            try LANSyncIntegrity.verify(url, against: record.audio[index])
+            try LANSyncIntegrity.verify(url, against: record.transferFiles[index])
             index += 1; offset = 0
         }
     }
 
     /// The caller must reverify at the point of publishing into the library.
     func completedFiles() throws -> [URL] {
-        guard index == record.audio.count, handle == nil else { throw Failure.invalidState }
-        return try record.audio.indices.map { number in
+        guard index == record.transferFiles.count, handle == nil else { throw Failure.invalidState }
+        return try record.transferFiles.indices.map { number in
             let url = try stagedURL(index: number)
-            try LANSyncIntegrity.verify(url, against: record.audio[number])
+            try LANSyncIntegrity.verify(url, against: record.transferFiles[number])
             return url
         }
     }

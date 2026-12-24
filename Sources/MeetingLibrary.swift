@@ -48,6 +48,28 @@ struct MeetingAttachment: Codable, Equatable, Identifiable {
     var bytes: Int64
 }
 
+/// 录音时的用户标记：重点（时间点）或照片（时间点 + Photos/<id>.jpg）。
+struct MeetingRecordingEvent: Codable, Equatable, Identifiable {
+    enum Kind: String, Codable { case highlight, photo }
+    var id = UUID()
+    var kind: Kind
+    var timeMs: Int
+    /// 仅照片事件有值，等于 `id.uuidString + ".jpg"`，存放在会议目录的 Photos 子目录。
+    var filename: String? = nil
+
+    init(id: UUID = UUID(), kind: Kind, timeMs: Int, filename: String? = nil) {
+        self.id = id; self.kind = kind; self.timeMs = timeMs; self.filename = filename
+    }
+    private enum CodingKeys: String, CodingKey { case id, kind, timeMs, filename }
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        kind = try values.decode(Kind.self, forKey: .kind)
+        timeMs = try values.decodeIfPresent(Int.self, forKey: .timeMs) ?? 0
+        filename = try values.decodeIfPresent(String.self, forKey: .filename)
+    }
+}
+
 enum OrganizationError: LocalizedError {
     case invalidName
     var errorDescription: String? {
@@ -150,6 +172,16 @@ struct MeetingRecord: Codable, Identifiable, Equatable {
     var enhancedNotesCitations: [MeetingCitation] = []
     var summaryContextWasTruncated = false
     var enhancedNotesContextWasTruncated = false
+    /// 从 iPhone 同步过来的 AI 总结（与 iOS `Recording.visualSummary` / `mindMap` / `byokSummary` 同构）。
+    var visualSummary: VisualSummary? = nil
+    var mindMap: RecordingMindMap? = nil
+    var summaryModel: String? = nil
+    var summarySource: String? = nil
+    var summaryFormat: String? = nil
+    /// 从 iPhone 同步过来的重点标记与照片。
+    var recordingEvents: [MeetingRecordingEvent] = []
+    /// iPhone 端已删除本地音频，只保留文字；这类记录没有可播放音频。
+    var audioRemoved = false
 
     init(id: UUID = UUID(), title: String, created: Date = Date(), text: String = "",
          subtitles: String = "", language: String = "zh", seconds: Double = 0,
@@ -181,6 +213,7 @@ struct MeetingRecord: Codable, Identifiable, Equatable {
         case captureWarnings, id, title, created, text, subtitles, language, seconds, duration, notes, summary, isStarred, actionItems, attachments
         case legacyLiveText, liveUtterances, transcriptParagraphs, originalRecognitionCandidates, speakerNames, speakerAliases, speakerAnalysisStatus, speakerAnalysisMessage
         case importedCaptureSessions, transcriptionEngine, previewEngine, pendingAudioFiles, audioDurations, audioFiles, recordingSessionMode, continuousSegmentFiles, status, recoveryMessage, updated, previewText, enhancedNotes, assistantEntries, summaryCitations, enhancedNotesCitations, summaryContextWasTruncated, enhancedNotesContextWasTruncated
+        case visualSummary, mindMap, summaryModel, summarySource, summaryFormat, recordingEvents, audioRemoved
     }
 
     init(from decoder: Decoder) throws {
@@ -248,6 +281,17 @@ struct MeetingRecord: Codable, Identifiable, Equatable {
         enhancedNotesCitations = try values.decodeIfPresent([MeetingCitation].self, forKey: .enhancedNotesCitations) ?? []
         summaryContextWasTruncated = try values.decodeIfPresent(Bool.self, forKey: .summaryContextWasTruncated) ?? false
         enhancedNotesContextWasTruncated = try values.decodeIfPresent(Bool.self, forKey: .enhancedNotesContextWasTruncated) ?? false
+        visualSummary = try values.decodeIfPresent(VisualSummary.self, forKey: .visualSummary)
+        mindMap = try values.decodeIfPresent(RecordingMindMap.self, forKey: .mindMap)
+        summaryModel = try values.decodeIfPresent(String.self, forKey: .summaryModel)
+        summarySource = try values.decodeIfPresent(String.self, forKey: .summarySource)
+        summaryFormat = try values.decodeIfPresent(String.self, forKey: .summaryFormat)
+        recordingEvents = try values.decodeIfPresent([MeetingRecordingEvent].self, forKey: .recordingEvents) ?? []
+        audioRemoved = try values.decodeIfPresent(Bool.self, forKey: .audioRemoved) ?? false
+    }
+
+    var highlightedRecordingEvents: [MeetingRecordingEvent] {
+        recordingEvents.filter { $0.kind == .highlight }.sorted { $0.timeMs < $1.timeMs }
     }
 }
 
@@ -562,6 +606,17 @@ final class MeetingLibrary {
 
     func audioURLs(for record: MeetingRecord) throws -> [URL] {
         try record.audioFiles.map { try audioURL($0, meeting: record.id) }
+    }
+
+    func recordingEventPhotoURL(_ event: MeetingRecordingEvent, meeting id: UUID) throws -> URL {
+        guard event.kind == .photo, let filename = event.filename, filename == event.id.uuidString + ".jpg" else { throw MeetingLibraryError.unsafeAudioPath }
+        let folder = directory(for: id).appendingPathComponent("Photos", isDirectory: true)
+        let destination = folder.appendingPathComponent(filename)
+        for component in [directory(for: id), folder, destination] {
+            if (try? component.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { throw MeetingLibraryError.unsafeAudioPath }
+        }
+        return directory(for: id).resolvingSymlinksInPath().standardizedFileURL
+            .appendingPathComponent("Photos", isDirectory: true).appendingPathComponent(filename)
     }
 
     func attachmentURL(_ attachment: MeetingAttachment, meeting id: UUID) throws -> URL {
