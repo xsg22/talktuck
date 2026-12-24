@@ -1555,5 +1555,18 @@
   "今天到这里。": "That's all for today.",
   "明天继续。": "See you tomorrow.",
   "已收好": "TUCKED IN",
-  "{0} 的回顾已收好": "{0} review is tucked in"
+  "{0} 的回顾已收好": "{0} review is tucked in",
+  "本地": "On-device",
+  "云端": "Cloud",
+  "识别时优先套用个人热词": "Applied first during transcription",
+  "{0} 个热词": "{0} hotwords",
+  "{0} 条替换": "{0} replacements",
+  "{0} 等 {1} 台": "{0} and {1} devices",
+  "转写模型": "Transcription model",
+  "声纹配置": "Voiceprint settings",
+  "热词配置": "Hotwords",
+  "模型与配置": "Models & setup",
+  "本机状态": "On this Mac",
+  "选择要用的文本模型": "Choose which text model to use",
+  "识别不同说话人 · 仅本机": "Identify different speakers · on-device only"
 }

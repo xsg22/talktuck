@@ -331,7 +331,9 @@ struct MainView: View {
             openRecordings: { section = .recordings },
             startRecording: { section = .recordings; statusFilter = "全部"; showNewRecordingSetup() },
             importAudio: { state.chooseAudio() },
-            showModels: { utility = .speechModels },
+            showTextModels: { utility = .textModels },
+            showSpeechModels: { utility = .speechModels },
+            showHotwords: { settingsSection = "hotwords"; utility = .settings },
             showSyncSettings: { settingsSection = "lan"; utility = .settings },
             searchRecordings: { section = .recordings; DispatchQueue.main.async { searching = true } }
         )

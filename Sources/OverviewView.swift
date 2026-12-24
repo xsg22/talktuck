@@ -5,18 +5,22 @@ import SwiftUI
 struct OverviewView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
+    @ObservedObject private var cloudModels = CloudModelSettings.shared
+    @ObservedObject private var localModels = SharedModelStores.optionalModels
     let openRecord: (UUID) -> Void
     let openReview: (Date) -> Void
     let openRecordings: () -> Void
     let startRecording: () -> Void
     let importAudio: () -> Void
-    let showModels: () -> Void
+    let showTextModels: () -> Void
+    let showSpeechModels: () -> Void
+    let showHotwords: () -> Void
     let showSyncSettings: () -> Void
     let searchRecordings: () -> Void
 
     @State private var selectedDay = Calendar.current.startOfDay(for: Date())
-    @State private var showingUsage = true
     @State private var hoveredFootprint: UUID?
+    @State private var hoveredService: String?
     @State private var reviewHovered = false
 
     private let calendar = Calendar.current
@@ -52,7 +56,7 @@ struct OverviewView: View {
                 // 右列独立滚动：足迹再多时「使用概览」「模型与同步」也始终停在顶部可见。
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
-                        if showingUsage { usageCard }
+                        usageCard
                         serviceCard
                     }
                     .padding(.trailing, 34).padding(.bottom, 34)
@@ -77,7 +81,7 @@ struct OverviewView: View {
         else { selectedDay = today }
     }
 
-    // MARK: Date header（iPhone 首页：日期 + 星期 + 已录制；右侧使用概览柱状入口）
+    // MARK: Date header（iPhone 首页：日期 + 星期 + 已录制；右侧搜索 / 导入 / 开始新录音）
 
     private var dayHeader: some View {
         HStack(alignment: .center, spacing: 16) {
@@ -93,7 +97,6 @@ struct OverviewView: View {
             }
             Spacer(minLength: 12)
             HStack(spacing: 8) {
-                usageButton
                 Button { searchRecordings() } label: {
                     Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium)).frame(width: 34, height: 34)
                 }
@@ -145,19 +148,6 @@ struct OverviewView: View {
     private func shiftDay(_ delta: Int) {
         let next = calendar.date(byAdding: .day, value: delta, to: selectedDay) ?? selectedDay
         selectedDay = min(max(next, calendar.date(byAdding: .day, value: -3650, to: today) ?? next), today)
-    }
-
-    /// 日期右侧的柱状图入口（对应 iPhone 首页的「使用概览」按钮）。
-    private var usageButton: some View {
-        Button { withAnimation(.easeOut(duration: 0.18)) { showingUsage.toggle() } } label: {
-            UsageBarsIcon(color: showingUsage ? TalkTuckTheme.onPrimary : TalkTuckTheme.ink).frame(width: 16, height: 14)
-                .frame(width: 34, height: 34)
-                .background(showingUsage ? TalkTuckTheme.primaryFill : TalkTuckTheme.secondaryFill, in: Circle())
-                .overlay(Circle().stroke(showingUsage ? .clear : TalkTuckTheme.border, lineWidth: 1))
-                .contentShape(Circle())
-        }.buttonStyle(.plain)
-            .help(L10n.text("使用概览")).accessibilityLabel(L10n.text("使用概览"))
-            .accessibilityValue(L10n.text(showingUsage ? "已展开" : "已收起"))
     }
 
     private func monthDay(_ date: Date) -> String {
@@ -358,7 +348,7 @@ struct OverviewView: View {
         return firstLine.count > 80 ? String(firstLine.prefix(80)) + "…" : firstLine
     }
 
-    // MARK: 使用概览（7 天柱状，入口是日期旁的柱状图按钮）
+    // MARK: 使用概览（7 天柱状，右列常驻显示）
 
     private var lastSevenDays: [Date] {
         (0..<7).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
@@ -414,23 +404,78 @@ struct OverviewView: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
     }
 
-    // MARK: 模型与同步
+    // MARK: 模型与配置（右列信息面板：模型、声纹、热词、同步的当前状态，点击进入对应设置）
+
+    private enum ServiceTone { case ok, busy, off }
+
+    private var textModelSummary: (detail: String, status: String, tone: ServiceTone) {
+        if let provider = cloudModels.enabledTextProvider {
+            return (provider.displayName + " · " + cloudModels.model(for: provider), L10n.text("已启用"), .ok)
+        }
+        if let id = localModels.activeID, let spec = OptionalModelSpec.all.first(where: { $0.id == id }) {
+            let short = spec.name.components(separatedBy: " · ").first ?? spec.name
+            return (L10n.text("本地") + " · " + short, L10n.text("已启用"), .ok)
+        }
+        return (L10n.text("选择要用的文本模型"), L10n.text("未配置"), .off)
+    }
+
+    private var transcriptionSummary: (detail: String, status: String, tone: ServiceTone) {
+        if let provider = cloudModels.enabledSpeechProvider {
+            return (L10n.text("云端") + " · " + provider.title, L10n.text("已启用"), .ok)
+        }
+        let detail = L10n.text("本地") + " · Qwen3-ASR"
+        if state.speechModels.ready { return (detail, L10n.text("已就绪"), .ok) }
+        if state.speechModels.busy { return (detail, L10n.format("下载中 {0}%", String(Int(state.speechModels.progress * 100))), .busy) }
+        return (detail, L10n.text("未下载"), .off)
+    }
+
+    private var voiceprintSummary: (detail: String, status: String, tone: ServiceTone) {
+        (L10n.text("识别不同说话人 · 仅本机"),
+         state.speechModels.ready ? L10n.text("已就绪") : L10n.text("未下载"),
+         state.speechModels.ready ? .ok : .off)
+    }
+
+    private var hotwordSummary: (detail: String, status: String, tone: ServiceTone) {
+        let count = state.hotwords.words.count
+        let corrections = state.hotwords.corrections.count
+        guard count > 0 || corrections > 0 else {
+            return (L10n.text("识别时优先套用个人热词"), L10n.text("未配置"), .off)
+        }
+        var detail = L10n.format("{0} 个热词", String(count))
+        if corrections > 0 { detail += " · " + L10n.format("{0} 条替换", String(corrections)) }
+        return (detail, L10n.text("已启用"), .ok)
+    }
+
+    private var syncSummary: (detail: String, status: String, tone: ServiceTone) {
+        let names = state.lanSyncChannel.trustedDevices.values.sorted()
+        guard let first = names.first else {
+            return (L10n.text("配对后自动同步"), L10n.text("未配对"), .off)
+        }
+        let detail = names.count > 1 ? L10n.format("{0} 等 {1} 台", first, String(names.count)) : first
+        return (detail, L10n.text("已配对"), .ok)
+    }
 
     private var serviceCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(L10n.text("模型与同步")).font(AppTypography.heading).foregroundStyle(TalkTuckTheme.ink).padding(.bottom, 8)
-            Button { showModels() } label: {
-                serviceRow(symbol: "cpu", title: L10n.text("语音识别"), detail: "Qwen3-ASR",
-                           status: state.speechModels.ready ? L10n.text("已就绪") : state.speechModels.busy ? L10n.format("下载中 {0}%", String(Int(state.speechModels.progress * 100))) : L10n.text("未下载"),
-                           ok: state.speechModels.ready)
-            }.buttonStyle(.plain).disabled(state.locked)
-            Divider().overlay(TalkTuckTheme.border).padding(.vertical, 6)
-            Button { showSyncSettings() } label: {
-                serviceRow(symbol: "iphone", title: L10n.text("iPhone 同步"),
-                           detail: L10n.text(state.lanSyncChannel.trustedDevices.isEmpty ? "配对后自动同步" : "等待 iPhone 发送录音"),
-                           status: L10n.text(state.lanSyncChannel.trustedDevices.isEmpty ? "未配对" : "已配对"),
-                           ok: !state.lanSyncChannel.trustedDevices.isEmpty)
-            }.buttonStyle(.plain)
+        let rows: [(id: String, symbol: String, title: String, detail: String, status: String, tone: ServiceTone, action: () -> Void)] = [
+            ("text", "text.alignleft", L10n.text("文本模型"), textModelSummary.detail, textModelSummary.status, textModelSummary.tone, showTextModels),
+            ("speech", "waveform", L10n.text("转写模型"), transcriptionSummary.detail, transcriptionSummary.status, transcriptionSummary.tone, showSpeechModels),
+            ("voiceprint", "person.2", L10n.text("声纹配置"), voiceprintSummary.detail, voiceprintSummary.status, voiceprintSummary.tone, showSpeechModels),
+            ("hotwords", "text.book.closed", L10n.text("热词配置"), hotwordSummary.detail, hotwordSummary.status, hotwordSummary.tone, showHotwords),
+            ("sync", "iphone", L10n.text("iPhone 同步"), syncSummary.detail, syncSummary.status, syncSummary.tone, showSyncSettings),
+        ]
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(L10n.text("模型与配置")).font(AppTypography.heading).foregroundStyle(TalkTuckTheme.ink)
+                Spacer()
+                Text(L10n.text("本机状态")).font(.system(size: 11)).foregroundStyle(TalkTuckTheme.muted)
+            }.padding(.horizontal, 6).padding(.bottom, 8)
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                if index > 0 { Divider().overlay(TalkTuckTheme.border).padding(.vertical, 2) }
+                Button(action: row.action) {
+                    serviceRow(id: row.id, symbol: row.symbol, title: row.title, detail: row.detail, status: row.status, tone: row.tone)
+                }.buttonStyle(.plain)
+                .accessibilityLabel(row.title + ", " + row.detail + ", " + row.status)
+            }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -438,40 +483,32 @@ struct OverviewView: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
     }
 
-    private func serviceRow(symbol: String, title: String, detail: String, status: String, ok: Bool) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(ok ? TalkTuckTheme.highlightInk : TalkTuckTheme.muted)
-                .frame(width: 32, height: 32)
-                .background(ok ? TalkTuckTheme.highlight : TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(TalkTuckTheme.ink)
+    private func serviceRow(id: String, symbol: String, title: String, detail: String, status: String, tone: ServiceTone) -> some View {
+        let foreground: Color = tone == .ok ? TalkTuckTheme.highlightInk : (tone == .busy ? TalkTuckTheme.accent : TalkTuckTheme.warning)
+        let iconColor: Color = tone == .ok ? TalkTuckTheme.highlightInk : (tone == .busy ? TalkTuckTheme.accent : TalkTuckTheme.muted)
+        let hovered = hoveredService == id
+        return HStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(iconColor)
+                .frame(width: 30, height: 30)
+                .background(tone == .ok ? TalkTuckTheme.highlight : TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(TalkTuckTheme.ink)
                 Text(detail).font(.system(size: 11)).foregroundStyle(TalkTuckTheme.muted).lineLimit(1)
             }
             Spacer(minLength: 6)
-            Text(status).font(.system(size: 11, weight: .semibold)).foregroundStyle(ok ? TalkTuckTheme.highlightInk : TalkTuckTheme.warning)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background((ok ? TalkTuckTheme.highlightInk : TalkTuckTheme.warning).opacity(0.1), in: Capsule())
+            Text(status).font(.system(size: 11, weight: .semibold)).foregroundStyle(foreground)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(foreground.opacity(0.1), in: Capsule())
+                .fixedSize()
+            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted.opacity(0.7))
         }
         .padding(.horizontal, 6).padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-/// iPhone 首页日期右侧的柱状图入口（四根柱子）。
-struct UsageBarsIcon: View {
-    var color: Color = TalkTuckTheme.ink
-    var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width, height = geo.size.height
-            let bar = width * 0.17
-            let gap = (width - bar * 4) / 3
-            let heights: [CGFloat] = [0.5, 0.78, 0.62, 1.0]
-            HStack(alignment: .bottom, spacing: gap) {
-                ForEach(0..<4, id: \.self) { index in
-                    RoundedRectangle(cornerRadius: bar * 0.3).fill(color).frame(width: bar, height: height * heights[index])
-                }
-            }.frame(width: width, height: height, alignment: .bottom)
+        .background(hovered ? TalkTuckTheme.quiet : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onHover { inside in
+            if inside { hoveredService = id; NSCursor.pointingHand.push() }
+            else { if hoveredService == id { hoveredService = nil }; NSCursor.pop() }
         }
     }
 }
