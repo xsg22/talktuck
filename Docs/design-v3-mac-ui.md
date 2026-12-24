@@ -158,3 +158,10 @@
 - 文本模型 / 语音模型的「云端订阅」分节不再显示 TalkTuck 账号登录卡（手机号 + 验证码 + 隐私政策）与会员面板，直接以「订阅套餐专属 Key」列表开头；各订阅套餐仍按各家专属 Key 使用。
 - 删除 `Sources/TalkTuckAccountPanel.swift`（登录表单视图）与 `Sources/TalkTuckMembershipPanel.swift`（会员 / 点数购买视图），以及 `ModelSettingsView.swift` 里的 `TalkTuckCloudAccountSection` 容器。
 - 账号存储 `TalkTuckAccountStore`、恢复会话、录音库归属与热词同步等后台逻辑保持不变，方便后续需要时再接入界面。
+
+### 3.10 第十轮迭代（v3.8）：回顾卡完整画面、整卡可点与保留所选日期
+
+- **像素场景完整显示**：概览「今日/当日回顾」卡不再把 2:1 的像素画格压进固定 156pt 高度再按宽高比竖向裁切（此前宽卡片会把天空/地面裁掉一半，热气球、房屋等元素被切）；现在按 2:1 完整展示整幅场景，随左列宽度自适应（1440 窗约 752×376，窄窗约 500×250）。
+- **整卡点击**：有内容时把整张卡作为 `Button`（内容本身就是 label），不再用透明覆盖按钮；点标题、摘要、场景任意位置都能进入 `DailyReviewPage`，保留 hover 描边与手型光标。
+- **保留所选日期**：`OverviewView.selectedDay` 改为 `@Binding`，由 `MainView.overviewDay` 持有；从某一天的「每日回顾」返回概览仍停在那一天，不会跳回今天（首次进入或当天无记录时才自动选最近有记录的一天）。
+- `python3 Scripts/check-localization.py`：PASS（1278 canonical literals / 1570 English entries）。

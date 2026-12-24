@@ -5,6 +5,7 @@ import SwiftUI
 struct OverviewView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
+    @Binding var selectedDay: Date
     @ObservedObject private var cloudModels = CloudModelSettings.shared
     @ObservedObject private var localModels = SharedModelStores.optionalModels
     let openRecord: (UUID) -> Void
@@ -18,7 +19,6 @@ struct OverviewView: View {
     let showSyncSettings: () -> Void
     let searchRecordings: () -> Void
 
-    @State private var selectedDay = Calendar.current.startOfDay(for: Date())
     @State private var hoveredFootprint: UUID?
     @State private var hoveredService: String?
     @State private var reviewHovered = false
@@ -68,7 +68,7 @@ struct OverviewView: View {
         .frame(maxWidth: 1180, alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(TalkTuckTheme.window)
-        .onAppear { selectDefaultDay() }
+        .onAppear { if selectedDay == today || recordsByDay[selectedDay] == nil { selectDefaultDay() } }
         .onChange(of: state.history.count) { _, _ in
             if let newest = latestRecord, calendar.isDateInToday(newest.created) { selectedDay = today }
             else if selectedDay != today, recordsByDay[selectedDay] == nil { selectDefaultDay() }
@@ -190,8 +190,29 @@ struct OverviewView: View {
         return L10n.format("共 {0} 段录音 · 总时长 {1}", String(dayRecords.count), recordingDurationText(dayDuration))
     }
 
+    @ViewBuilder
     private var reviewCard: some View {
         let hasContent = !dayRecords.isEmpty
+        if hasContent {
+            Button { openReview(selectedDay) } label: {
+                reviewCardSurface(hasContent: true)
+            }
+            .buttonStyle(.plain)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .accessibilityLabel(L10n.text("打开每日回顾") + ", " + reviewHeadline)
+            .onHover { inside in
+                guard reviewHovered != inside else { return }
+                reviewHovered = inside
+                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+        } else {
+            reviewCardSurface(hasContent: false)
+                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+    }
+
+    private func reviewCardSurface(hasContent: Bool) -> some View {
+        let key = DailyReviewDigest.dayKey(for: selectedDay)
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
@@ -210,15 +231,13 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
             // 与每日回顾页同一张像素场景（iPhone 首页卡同一策略：不显影，只播放云、鸟、行人等动态）。
-            GeometryReader { geo in
-                let key = DailyReviewDigest.dayKey(for: selectedDay)
-                let hours = dayRecords.map { calendar.component(.hour, from: $0.created) }
-                DailySceneView(scene: LittleTDailyScene.resolved(nil, day: key, previous: [], recordingHours: hours),
-                               seed: key, detail: false, hasContent: hasContent,
-                               cropRatio: max(2, geo.size.width / max(1, geo.size.height)))
-                    .frame(width: geo.size.width, height: geo.size.height)
-            }
-            .frame(height: 156).frame(maxWidth: .infinity).clipped()
+            // 原始画格是 2:1，概览卡按 2:1 完整展示整幅场景，不再压成固定 156pt 高裁掉天空和地面。
+            DailySceneView(scene: LittleTDailyScene.resolved(nil, day: key, previous: [],
+                                                             recordingHours: dayRecords.map { calendar.component(.hour, from: $0.created) }),
+                           seed: key, detail: false, hasContent: hasContent, cropRatio: 2)
+                .aspectRatio(2, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipped()
                 .overlay(alignment: .topLeading) {
                     if !hasContent {
                         Text(L10n.text(selectedDayIsToday ? "正在等待今天的第一段声音" : "还没有内容"))
@@ -234,22 +253,6 @@ struct OverviewView: View {
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
             .stroke(TalkTuckTheme.ink.opacity(reviewHovered && hasContent ? 0.22 : 0), lineWidth: 1))
-        .overlay {
-            if hasContent {
-                Button { openReview(selectedDay) } label: {
-                    Color.clear
-                        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .accessibilityLabel(L10n.text("打开每日回顾") + ", " + reviewHeadline)
-                .onHover { inside in
-                    guard reviewHovered != inside else { return }
-                    reviewHovered = inside
-                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-                }
-            }
-        }
     }
 
     // MARK: 今天的足迹（iPhone 的足迹时间线）

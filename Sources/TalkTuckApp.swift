@@ -113,6 +113,7 @@ struct MainView: View {
     @State private var settingsSection = "recording"
     @State private var modelTab: ModelSettingsTab = .local
     @State private var reviewDay: Date?
+    @State private var overviewDay = Calendar.current.startOfDay(for: Date())
     @State private var statusFilter = "全部"
     @ObservedObject private var cloudModels = CloudModelSettings.shared
     @ObservedObject private var localModels = SharedModelStores.optionalModels
@@ -326,8 +327,9 @@ struct MainView: View {
 
     private var overviewPage: some View {
         OverviewView(state: state,
+            selectedDay: $overviewDay,
             openRecord: { id in openLibraryRecord(id) },
-            openReview: { day in reviewDay = calendarDay(day) },
+            openReview: { day in let normalized = calendarDay(day); overviewDay = normalized; reviewDay = normalized },
             openRecordings: { section = .recordings },
             startRecording: { section = .recordings; statusFilter = "全部"; showNewRecordingSetup() },
             importAudio: { state.chooseAudio() },
