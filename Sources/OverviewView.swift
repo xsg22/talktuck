@@ -521,30 +521,26 @@ struct OverviewView: View {
 }
 
 
-/// 概览回顾卡的全幅像素场景：宽度铺满卡片，高度上限 300pt；宽于 560pt 时按比例放宽取景比例而非留白。
+/// 概览回顾卡的全幅像素场景：宽度铺满卡片，高度上限 300pt；宽于 600pt 时按比例放宽取景比例而非留白。
+/// 宽度完全弹性（不固定 frame 宽度），避免窗口缩小时把左列撑宽导致整页被裁切。
 private struct ReviewSceneFill: View {
     let scene: LittleTDailyScene
     let seed: String
     let hasContent: Bool
     private let maxHeight: CGFloat = 300
-    @State private var width: CGFloat = 752
+    @State private var measuredWidth: CGFloat = 0
 
     var body: some View {
+        let width = measuredWidth > 0 ? measuredWidth : 640
         let ratio = max(2, width / maxHeight)
         let height = min(width / 2, maxHeight)
         DailySceneView(scene: scene, seed: seed, detail: false, hasContent: hasContent, cropRatio: ratio)
-            .aspectRatio(ratio, contentMode: .fill)
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .clipped()
             .background(GeometryReader { proxy in
-                Color.clear.preference(key: ReviewSceneWidthKey.self, value: proxy.size.width)
+                Color.clear.onAppear { measuredWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, width in measuredWidth = width }
             })
-            .onPreferenceChange(ReviewSceneWidthKey.self) { width = $0 }
     }
-}
-
-private struct ReviewSceneWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 752
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
