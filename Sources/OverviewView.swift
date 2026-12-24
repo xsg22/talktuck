@@ -231,17 +231,12 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
             // 与每日回顾页同一张像素场景（iPhone 首页卡同一策略：不显影，只播放云、鸟、行人等动态）。
-            // 原始画格是 2:1，概览卡按 2:1 完整展示整幅场景，不再压成固定 156pt 高裁掉天空和地面。
-            // 窗口拉大时限制场景最大宽度（520×260），居中留出卡片底色的边距，避免整卡被图像撑得过大。
-            DailySceneView(scene: LittleTDailyScene.resolved(nil, day: key, previous: [],
-                                                             recordingHours: dayRecords.map { calendar.component(.hour, from: $0.created) }),
-                           seed: key, detail: false, hasContent: hasContent, cropRatio: 2)
-                .aspectRatio(2, contentMode: .fit)
-                .frame(maxWidth: 520)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+            // 场景铺满卡片整宽、紧贴左右与底边（不再居中悬浮留边）；整体高度上限 300pt，
+            // 窗口/左列变宽时用按比例取景（cropRatio 随宽度增大，类似回顾页 2.4 的取景）控制高度，
+            // 窄窗下仍严格 2:1 完整展示整幅场景。
+            ReviewSceneFill(scene: LittleTDailyScene.resolved(nil, day: key, previous: [],
+                                                              recordingHours: dayRecords.map { calendar.component(.hour, from: $0.created) }),
+                            seed: key, hasContent: hasContent)
                 .overlay(alignment: .topLeading) {
                     if !hasContent {
                         Text(L10n.text(selectedDayIsToday ? "正在等待今天的第一段声音" : "还没有内容"))
@@ -523,4 +518,33 @@ struct OverviewView: View {
             else { if hoveredService == id { hoveredService = nil }; NSCursor.pop() }
         }
     }
+}
+
+
+/// 概览回顾卡的全幅像素场景：宽度铺满卡片，高度上限 300pt；宽于 560pt 时按比例放宽取景比例而非留白。
+private struct ReviewSceneFill: View {
+    let scene: LittleTDailyScene
+    let seed: String
+    let hasContent: Bool
+    private let maxHeight: CGFloat = 300
+    @State private var width: CGFloat = 752
+
+    var body: some View {
+        let ratio = max(2, width / maxHeight)
+        let height = min(width / 2, maxHeight)
+        DailySceneView(scene: scene, seed: seed, detail: false, hasContent: hasContent, cropRatio: ratio)
+            .aspectRatio(ratio, contentMode: .fill)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .clipped()
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: ReviewSceneWidthKey.self, value: proxy.size.width)
+            })
+            .onPreferenceChange(ReviewSceneWidthKey.self) { width = $0 }
+    }
+}
+
+private struct ReviewSceneWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 752
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
