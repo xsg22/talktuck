@@ -276,6 +276,11 @@ struct OverviewView: View {
 
     @ViewBuilder
     private var footprintSection: some View {
+        footprintContent
+            .frame(maxWidth: 440, alignment: .leading)
+    }
+
+    private var footprintContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(footprintTitle).font(.system(size: 20, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
