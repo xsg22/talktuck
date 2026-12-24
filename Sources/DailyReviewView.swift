@@ -7,7 +7,7 @@ import CoreText
 enum ReviewText {
     private static let blockBreak = try! NSRegularExpression(
         pattern: "(?i)</(p|h[1-6]|li|div|tr|blockquote|section|ul|ol)>|<br\\s*/?>")
-    private static let anyTag = try! NSRegularExpression(pattern: "<[^>]+>")
+    private static let anyTag = try! NSRegularExpression(pattern: "</?[a-zA-Z][^>]*>|<!--[\\s\\S]*?-->|<!DOCTYPE[^>]*>")
 
     private static func decodeEntities(_ text: String) -> String {
         var result = text
@@ -17,17 +17,38 @@ enum ReviewText {
             ("&ldquo;", "“"), ("&rdquo;", "”"), ("&lsquo;", "‘"), ("&rsquo;", "’"), ("&middot;", "·"),
         ]
         for (entity, value) in map { result = result.replacingOccurrences(of: entity, with: value) }
+        // 数字实体（&#8217; / &#x2019;）也一并解码。
+        if let numeric = try? NSRegularExpression(pattern: "&#([xX][0-9a-fA-F]+|[0-9]+);") {
+            let matches = numeric.matches(in: result, range: NSRange(result.startIndex..., in: result))
+            for match in matches.reversed() {
+                guard let full = Range(match.range, in: result), let codeRange = Range(match.range(at: 1), in: result) else { continue }
+                let raw = String(result[codeRange])
+                let scalarValue = raw.lowercased().hasPrefix("x") ? UInt32(raw.dropFirst(), radix: 16) : UInt32(raw)
+                if let scalarValue, let scalar = Unicode.Scalar(scalarValue) {
+                    result.replaceSubrange(full, with: String(Character(scalar)))
+                }
+            }
+        }
         return result
     }
 
+    private static func stripTags(_ source: String) -> String {
+        let full = NSRange(source.startIndex..., in: source)
+        let broken = blockBreak.stringByReplacingMatches(in: source, range: full, withTemplate: "\n")
+        let afterBreak = NSRange(broken.startIndex..., in: broken)
+        return anyTag.stringByReplacingMatches(in: broken, range: afterBreak, withTemplate: " ")
+    }
+
     /// 把一段（可能带 HTML 的）文字拆成干净的段落：块级标签与 `<br>` 视为换行，其余标签去掉，实体解码，空白折叠。
+    /// 摘要偶尔会被二次转义（`&lt;h2&gt;…`）：解码后若又出现标签，再清洗一轮，保证卡片和回顾页永远不露出原始标签。
     static func paragraphs(_ source: String) -> [String] {
         var text = source
-        let full = NSRange(text.startIndex..., in: text)
-        text = blockBreak.stringByReplacingMatches(in: text, range: full, withTemplate: "\n")
-        let afterBreak = NSRange(text.startIndex..., in: text)
-        text = anyTag.stringByReplacingMatches(in: text, range: afterBreak, withTemplate: " ")
-        text = decodeEntities(text)
+        for _ in 0..<3 {
+            let cleaned = stripTags(text)
+            let decoded = decodeEntities(cleaned)
+            if decoded == text { break }
+            text = decoded
+        }
         return text
             .components(separatedBy: .newlines)
             .map { $0.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)

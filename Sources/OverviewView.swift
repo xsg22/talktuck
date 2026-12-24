@@ -236,13 +236,18 @@ struct OverviewView: View {
             .stroke(TalkTuckTheme.ink.opacity(reviewHovered && hasContent ? 0.22 : 0), lineWidth: 1))
         .overlay {
             if hasContent {
-                Button { openReview(selectedDay) } label: { Color.clear }
-                    .buttonStyle(.plain).contentShape(RoundedRectangle(cornerRadius: 22))
-                    .accessibilityLabel(L10n.text("打开每日回顾") + ", " + reviewHeadline)
-                    .onHover { inside in
-                        reviewHovered = inside
-                        if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-                    }
+                Button { openReview(selectedDay) } label: {
+                    Color.clear
+                        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .accessibilityLabel(L10n.text("打开每日回顾") + ", " + reviewHeadline)
+                .onHover { inside in
+                    guard reviewHovered != inside else { return }
+                    reviewHovered = inside
+                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
             }
         }
     }

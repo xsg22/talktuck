@@ -145,3 +145,10 @@
 
 - `sidebarRail`：可滚动区只保留「资料库」（概览 / 录音 / 收藏 / 回收站）与「模型与连接」（文本模型 / 语音模型 / 第三方账号）；「意见反馈」「设置」移到 rail 底部固定区（分隔线之下），不在滚动区里。
 - 去掉 rail 底部的 `recordServiceCard`（原「本地录音 · 就绪 · 开始新录音 / 正在录音 / 返回正在录音」卡片）；开始新录音仍可从概览页右上角「开始新录音」以及录音库页的「开始新录音」进入；录音进行中主窗口仍显示悬浮录音条 `MiniRecordingView(inline: true)`。
+
+### 3.8 第八轮迭代（v3.6）：回顾标题 HTML 清洗加固与整卡点击
+
+- `ReviewText`（`Sources/DailyReviewView.swift`）：支持二次转义摘要（`&lt;h2&gt;…`，解码后再清洗标签）、十进制/十六进制数字实体（`&#8217;` / `&#x2019;`）；标签正则只匹配真正的标签（`</?tag …>`、注释、DOCTYPE），不会误删「a < b 且 b > c」这类正文里的比较符号。概览回顾卡标题、足迹摘要、每日回顾页总览与章节共用同一套清洗。
+- 概览「今日回顾」卡整卡点击：透明覆盖 `Button` 的 `Color.clear` 标签与按钮本身都加 `RoundedRectangle(cornerRadius: 22)` 的 `contentShape`，`onHover` 加状态去重避免 `NSCursor` push/pop 失衡；点卡片内容与场景区域都能进入 `DailyReviewPage`。
+- `Tests/UIPreview.swift`：演示录音「用户访谈复盘」摘要改为二次转义 HTML，`TALKTUCK_PREVIEW_REVIEW=1` 回归验证标题与正文不露标签。
+- `python3 Scripts/check-localization.py`：PASS（1327 canonical literals / 1570 English entries）。

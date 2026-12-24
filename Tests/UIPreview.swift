@@ -89,7 +89,8 @@ import CryptoKit
             _ = try? library.save(recovery)
             if ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_REVIEW"] == "1" {
                 var interview = MeetingRecord(title: "用户访谈复盘", created: Calendar.current.date(bySettingHour: 14, minute: 20, second: 0, of: Date()) ?? Date(), text: "我们访谈了三位重度录音用户，了解他们日常记录的习惯。", duration: 1645, status: .completed)
-                interview.summary = "<h2>离线体验是用户最在意的问题</h2><p>在三位受访用户里，两位提到在地铁和飞机上无法使用云端转写。团队计划下个版本优先支持本地模型离线转写。</p><p>另外，用户希望收藏的录音可以按项目分组，并且能快速找到某一天的所有记录。</p>"
+                // 预览回归：部分同步来的摘要会被二次转义（&lt;h2&gt;…），也必须按富文本渲染成干净标题。
+                interview.summary = "&lt;h2&gt;离线体验是用户最在意的问题&lt;/h2&gt;&lt;p&gt;在三位受访用户里，两位提到在地铁和飞机上无法使用云端转写。团队计划下个版本优先支持本地模型离线转写。&lt;/p&gt;&lt;p&gt;另外，用户希望收藏的录音可以按项目分组，并且能快速找到某一天的所有记录。&lt;/p&gt;"
                 interview.actionItems = [MeetingActionItem(title: "整理离线转写需求", assignee: "产品组", dueDate: Calendar.current.date(byAdding: .day, value: 5, to: Date()))]
                 _ = try? library.save(interview)
                 let memo = MeetingRecord(title: "语音备忘", created: Calendar.current.date(bySettingHour: 16, minute: 45, second: 0, of: Date()) ?? Date(), text: "记得把分享扩展的图标换成新的样式，顺便检查一下 iPad 上的布局，还有首页回顾卡片在窄窗口下的换行。", duration: 86, status: .completed)
