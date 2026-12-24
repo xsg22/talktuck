@@ -93,6 +93,8 @@ struct TalkTuckApp: App {
 
 struct MainView: View {
     enum LibrarySection: String { case overview, recordings, starred, trash }
+    /// 侧栏「模型与连接」下的页面：点击后直接显示在右侧面板内，不再弹窗。
+    enum UtilityPage: String { case models, accounts, feedback, settings }
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
     @Environment(\.openWindow) private var openWindow
@@ -106,23 +108,31 @@ struct MainView: View {
     @State private var batchIDs = Set<UUID>()
     @FocusState private var editingTitle: Bool
     @FocusState private var searching: Bool
-    @State private var showingFeedback = false
     @State private var section: LibrarySection = .overview
+    @State private var utility: UtilityPage?
+    @State private var settingsSection = "recording"
     @State private var statusFilter = "全部"
     @State private var windowWidth: CGFloat = 1440
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var dismissedUpdateTag: String?
-    init(state: AppState, initialFilter: String = "概览") {
+    init(state: AppState, initialFilter: String = "概览", initialUtility: String = "", initialSettingsSection: String = "recording") {
         self.state = state
         let initial: LibrarySection
         switch initialFilter {
         case "概览": initial = .overview
-        case "星标": initial = .starred
+        case "收藏", "星标": initial = .starred
         case "回收站": initial = .trash
         default: initial = .recordings
         }
         _section = State(initialValue: initial)
+        _utility = State(initialValue: UtilityPage(rawValue: initialUtility))
+        _settingsSection = State(initialValue: initialSettingsSection)
         if initialFilter == "已完成" || initialFilter == "待处理" { _statusFilter = State(initialValue: initialFilter) }
+    }
+    /// 侧栏的「模型与连接」入口：内嵌到右侧面板后，这些 state 标记不再弹 sheet。
+    private func routeStateSheets() {
+        if state.showModelDownload { state.showModelDownload = false; utility = .models }
+        if state.showSettings { state.showSettings = false; utility = .accounts }
     }
     private let accent = TalkTuckTheme.accent
     private var missingMicrophone: Bool { state.error?.contains("没有可用的麦克风输入设备") == true }
@@ -192,14 +202,11 @@ struct MainView: View {
             .sheet(isPresented: $managingCollections) { CollectionManager(state: state) }
             .onChange(of: state.history.map(\.id)) { _, _ in batchIDs.formIntersection(Set(state.history.map(\.id))) }
             .sheet(isPresented: $recovering) { CaptureRecoveryView(state: state) }
-            .sheet(isPresented: $state.showModelDownload) {
-                VStack(alignment: .leading, spacing: 20) {
-                    ASRModelSetupView(store: state.speechModels, close: { state.showModelDownload = false })
-                }.padding(28).frame(width: 720).controlSize(.large)
-            }
             .sheet(isPresented: $delivering) { RecordingDeliveryView(state: state) }
             .sheet(item: $state.deletionRequest) { record in ConfirmTrashView(state: state, record: record) }
-            .sheet(isPresented: $state.showSettings) { ConnectionsView(state: state) }
+            .onChange(of: state.showModelDownload) { _, show in if show { routeStateSheets() } }
+            .onChange(of: state.showSettings) { _, show in if show { routeStateSheets() } }
+            .onAppear { routeStateSheets() }
             .sheet(isPresented: Binding(get: { state.error != nil && !missingMicrophone }, set: { if !$0 && !missingMicrophone { state.error = nil } })) {
                 TalkTuckErrorView(message: state.error ?? "", close: { state.error = nil }, retry: state.errorRetry == nil ? nil : { state.retryLastError() }, openScreenCaptureSettings: state.showScreenCaptureSettings ? {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
@@ -220,7 +227,7 @@ struct MainView: View {
         .foregroundStyle(TalkTuckTheme.ink)
         .background(LinearGradient(colors: [TalkTuckTheme.sidebarTop, TalkTuckTheme.sidebarBottom], startPoint: .top, endPoint: .bottom))
         .overlay(alignment: .bottom) {
-            if state.recording && !state.miniMode && (state.showsInlineRecorder || emptyFilter || section == .trash || section == .overview) && !missingMicrophone, let controller = state.miniController {
+            if state.recording && !state.miniMode && (state.showsInlineRecorder || emptyFilter || utility != nil || section == .trash || section == .overview) && !missingMicrophone, let controller = state.miniController {
                 MiniRecordingView(state: state, controller: controller, inline: true).padding(.bottom, 28)
                     .onAppear { state.setInlineRecorderVisible(true) }
                     .onDisappear { state.setInlineRecorderVisible(false) }
@@ -234,7 +241,6 @@ struct MainView: View {
                 }
             }
         }
-        .sheet(isPresented: $showingFeedback) { FeedbackMailView() }
         .background(GeometryReader { geometry in
             Color.clear.onAppear { windowWidth = geometry.size.width }
                 .onChange(of: geometry.size.width) { _, width in windowWidth = width }
@@ -250,16 +256,49 @@ struct MainView: View {
     private var pageSurface: some View {
         ZStack {
             TalkTuckTheme.window
-            switch section {
-            case .overview:
-                overviewPage
-            case .recordings, .starred, .trash:
-                libraryPage
+            if let utility {
+                utilityPage(utility)
+            } else {
+                switch section {
+                case .overview:
+                    overviewPage
+                case .recordings, .starred, .trash:
+                    libraryPage
+                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
         .padding(.top, 10).padding(.bottom, 10).padding(.trailing, 10).padding(.leading, 4)
+        .tint(TalkTuckTheme.accent)
+    }
+
+    // MARK: 模型与连接（右侧面板内嵌页）
+
+    @ViewBuilder
+    private func utilityPage(_ page: UtilityPage) -> some View {
+        switch page {
+        case .models:
+            utilityScroll {
+                ASRModelSetupView(store: state.speechModels).frame(maxWidth: 760, alignment: .leading)
+            }
+        case .accounts:
+            utilityScroll { ConnectionsView(state: state, embedded: true).frame(maxWidth: 720, alignment: .leading) }
+        case .feedback:
+            utilityScroll { FeedbackMailView(embedded: true).frame(maxWidth: 640, alignment: .leading) }
+        case .settings:
+            RecordingAppConfigurationView(state: state, initialSection: settingsSection, embedded: true)
+        }
+    }
+
+    private func utilityScroll<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView {
+            content()
+                .padding(.horizontal, 34).padding(.top, 26).padding(.bottom, 34)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(TalkTuckTheme.window)
+        .focusEffectDisabled()
     }
 
     private var overviewPage: some View {
@@ -272,8 +311,8 @@ struct MainView: View {
             openRecordings: { section = .recordings },
             startRecording: { section = .recordings; statusFilter = "全部"; showNewRecordingSetup() },
             importAudio: { state.chooseAudio() },
-            showModels: { state.showModelDownload = true },
-            showSyncSettings: { openSettings() },
+            showModels: { utility = .models },
+            showSyncSettings: { settingsSection = "lan"; utility = .settings },
             searchRecordings: { section = .recordings; DispatchQueue.main.async { searching = true } }
         )
     }
@@ -290,18 +329,18 @@ struct MainView: View {
             }.padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 22)
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
-                    railSectionTitle("录音")
-                    railButton("概览", symbol: "square.grid.2x2", active: section == .overview) { section = .overview }
-                    railButton("全部录音", symbol: "waveform", active: section == .recordings, count: state.history.count) { section = .recordings }
-                    railButton("星标", symbol: "star", active: section == .starred, count: state.history.filter(\.isStarred).count) { section = .starred }
-                    railButton("回收站", symbol: "trash", active: section == .trash, count: state.trashedHistory.count) { section = .trash }
+                    railSectionTitle("资料库")
+                    railButton("概览", symbol: "square.grid.2x2", active: utility == nil && section == .overview) { utility = nil; section = .overview }
+                    railButton("录音", symbol: "waveform", active: utility == nil && section == .recordings, count: state.history.count) { utility = nil; section = .recordings }
+                    railButton("收藏", symbol: "star", active: utility == nil && section == .starred, count: state.history.filter(\.isStarred).count) { utility = nil; section = .starred }
+                    railButton("回收站", symbol: "trash", active: utility == nil && section == .trash, count: state.trashedHistory.count) { utility = nil; section = .trash }
                     Divider().overlay(TalkTuckTheme.border).padding(.vertical, 14).padding(.horizontal, 4)
                     railSectionTitle("模型与连接")
-                    railButton("语音模型", symbol: "cpu", active: false, dot: state.speechModels.ready ? nil : TalkTuckTheme.warning) { state.showModelDownload = true }
-                    railButton("第三方账号", symbol: "link", active: false) { state.showSettings = true }
-                    railButton("意见反馈", symbol: "headphones", active: false) { showingFeedback = true }
-                    SettingsLink { railLabel(L10n.text("设置"), symbol: "gearshape", active: false) }
-                        .buttonStyle(.plain).help(L10n.text("录音、第三方账号与 Agent"))
+                    railButton("语音模型", symbol: "cpu", active: utility == .models, dot: state.speechModels.ready ? nil : TalkTuckTheme.warning) { utility = .models }
+                    railButton("第三方账号", symbol: "link", active: utility == .accounts) { utility = .accounts }
+                    railButton("意见反馈", symbol: "headphones", active: utility == .feedback) { utility = .feedback }
+                    railButton("设置", symbol: "gearshape", active: utility == .settings) { utility = .settings }
+                        .help(L10n.text("录音、第三方账号与 Agent"))
                 }
             }
             Spacer(minLength: 8)
@@ -320,7 +359,7 @@ struct MainView: View {
 
     private func railButton(_ title: String, symbol: String, active: Bool, count: Int? = nil, dot: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) { railLabel(L10n.text(title), symbol: symbol, active: active, count: count, dot: dot) }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).focusEffectDisabled()
             .disabled(!state.canBrowseRecordings && title != "意见反馈")
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityLabel(L10n.text(title))
@@ -436,9 +475,9 @@ struct MainView: View {
 
     private var librarySectionTitle: String {
         switch section {
-        case .starred: return L10n.text("星标")
+        case .starred: return L10n.text("收藏")
         case .trash: return L10n.text("回收站")
-        default: return L10n.text("全部录音")
+        default: return L10n.text("录音")
         }
     }
 
@@ -451,7 +490,7 @@ struct MainView: View {
             Spacer(minLength: 6)
             Button(L10n.text(batchMode ? "完成" : "选择")) { batchMode.toggle(); batchIDs = [] }.buttonStyle(.plain).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).disabled(state.locked || section == .trash).accessibilityLabel(L10n.text(batchMode ? "完成批量整理" : "批量整理"))
             Menu {
-                Button(L10n.text("全部录音")) { statusFilter = "全部" }
+                Button(L10n.text("全部")) { statusFilter = "全部" }
                 Button(L10n.text("已完成")) { statusFilter = "已完成" }
                 Button(L10n.text("待处理")) { statusFilter = "待处理" }
             } label: { Image(systemName: "line.3.horizontal.decrease") }.menuStyle(.borderlessButton).fixedSize()
@@ -499,7 +538,7 @@ struct MainView: View {
                 if visibleHistory.isEmpty && !emptyFilter {
                     VStack(spacing: 8) {
                         Image(systemName: section == .starred ? "star" : "waveform").font(.system(size: 18)).foregroundStyle(TalkTuckTheme.muted)
-                        Text(L10n.text(section == .starred ? "暂无星标录音" : "还没有录音")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                        Text(L10n.text(section == .starred ? "暂无收藏录音" : "还没有录音")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                     }.frame(maxWidth: .infinity).padding(.top, 44)
                 }
                 ForEach(groupedHistory, id: \.day) { group in
@@ -539,10 +578,10 @@ struct MainView: View {
                 .background(TalkTuckTheme.highlight, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(TalkTuckTheme.highlightInk.opacity(0.14), lineWidth: 1))
                 .rotationEffect(.degrees(-7)).padding(.bottom, 6)
-            Text(L10n.text(section == .starred && state.groupFilter.isEmpty && state.search.isEmpty ? "暂无星标录音" : "没有找到相关录音")).font(AppTypography.displayTitle(24))
+            Text(L10n.text(section == .starred && state.groupFilter.isEmpty && state.search.isEmpty ? "暂无收藏录音" : "没有找到相关录音")).font(AppTypography.displayTitle(24))
             Text(L10n.text("调整搜索或分组筛选，也可以导入新的音频。"))
                 .font(AppTypography.body).foregroundStyle(.secondary)
-            Button(L10n.text(state.search.isEmpty ? "查看全部录音" : "清除搜索")) { state.search = ""; state.groupFilter = ""; section = .recordings; statusFilter = "全部" }.buttonStyle(TalkTuckPrimaryButtonStyle())
+            Button(L10n.text(state.search.isEmpty ? "查看录音" : "清除搜索")) { state.search = ""; state.groupFilter = ""; section = .recordings; statusFilter = "全部" }.buttonStyle(TalkTuckPrimaryButtonStyle())
         }.padding(.top, 90).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -661,7 +700,7 @@ struct MainView: View {
         ForEach(state.organization.groups.filter { group in state.history.filter { ids.contains($0.id) }.allSatisfy { $0.userId == group.userId } }) { group in Button(group.name) { _ = state.setGroup(group.id, recordIDs: ids) } }
     }
     @ViewBuilder private func recordingMenu(_ record: MeetingRecord) -> some View {
-        Button(L10n.text(record.isStarred ? "取消星标" : "添加星标")) { state.toggleStar(recordingID: record.id) }.disabled(state.locked)
+        Button(L10n.text(record.isStarred ? "取消收藏" : "收藏")) { state.toggleStar(recordingID: record.id) }.disabled(state.locked)
         Menu(L10n.text("移动到分组")) {
             Button { _ = state.setGroup(nil, recordIDs: [record.id]) } label: {
                 Label(L10n.text("未分组"), systemImage: record.groupID == nil ? "checkmark" : "folder")
@@ -741,8 +780,8 @@ struct MainView: View {
                         .buttonStyle(.plain).help(L10n.text("编辑录音标题")).accessibilityLabel(L10n.text("编辑录音标题"))
                     Button { state.toggleStar() } label: { Image(systemName: state.current?.isStarred == true ? "star.fill" : "star") }
                         .buttonStyle(.plain).foregroundStyle(state.current?.isStarred == true ? accent : .secondary)
-                        .disabled(state.locked).help(L10n.text(state.current?.isStarred == true ? "取消星标" : "添加星标"))
-                        .accessibilityLabel(L10n.text(state.current?.isStarred == true ? "取消星标" : "添加星标"))
+                        .disabled(state.locked).help(L10n.text(state.current?.isStarred == true ? "取消收藏" : "收藏"))
+                        .accessibilityLabel(L10n.text(state.current?.isStarred == true ? "取消收藏" : "收藏"))
                     Spacer(minLength: 0)
                 }
                 if let record = state.current {
@@ -965,14 +1004,23 @@ struct ConnectionsView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
     @Environment(\.dismiss) private var dismiss
+    /// 内嵌在主窗口右侧面板时：不加外框与固定尺寸，也不显示「完成」关闭按钮。
+    var embedded = false
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            TalkTuckPageHeader(title: L10n.text("第三方账号"), subtitle: L10n.text("连接钉钉、飞书或 Notion，按需发送选定的转录内容。")) { Button(L10n.text("完成")) { dismiss() }.keyboardShortcut(.cancelAction) }
+            TalkTuckPageHeader(title: L10n.text("第三方账号"), subtitle: L10n.text("连接钉钉、飞书或 Notion，按需发送选定的转录内容。")) {
+                if !embedded { Button(L10n.text("完成")) { dismiss() }.keyboardShortcut(.cancelAction) }
+            }
             TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { ($0.rawValue, $0) }, selection: $state.syncDestination)
             AccountConnectionPanel(state: state)
             TalkTuckInfo(text: L10n.text(state.syncDestination == .feishu && state.feishuAccount.hasPendingAuthorization ? "已有待处理授权时优先继续，不重复申请。重新申请前需确认旧申请已失效。" : "只在你点击同步后发送选定文字。原始音频保留在本机。"))
-            Spacer()
-        }.padding(28).frame(width: 720, height: state.syncDestination == .dingtalk ? 530 : 494).font(AppTypography.body).buttonStyle(TalkTuckSecondaryButtonStyle()).controlSize(.extraLarge)
+            if embedded { Spacer(minLength: 0) }
+        }
+        .padding(embedded ? 0 : 28)
+        .frame(width: embedded ? nil : 720, alignment: .leading)
+        .frame(height: embedded ? nil : (state.syncDestination == .dingtalk ? 530 : 494), alignment: .topLeading)
+        .font(AppTypography.body).buttonStyle(TalkTuckSecondaryButtonStyle()).controlSize(.extraLarge)
+        .tint(TalkTuckTheme.accent)
     }
 }
 

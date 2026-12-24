@@ -35,25 +35,33 @@ struct OverviewView: View {
     private var latestDayWithRecords: Date? { recordsByDay.keys.max() }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                dayHeader
-                HStack(alignment: .top, spacing: 20) {
+        VStack(alignment: .leading, spacing: 0) {
+            dayHeader
+                .padding(.horizontal, 34).padding(.top, 26).padding(.bottom, 18)
+            HStack(alignment: .top, spacing: 20) {
+                ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 22) {
                         reviewCard
                         footprintSection
                     }
+                    .padding(.horizontal, 34).padding(.bottom, 34)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // 右列独立滚动：足迹再多时「使用概览」「模型与同步」也始终停在顶部可见。
+                ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
                         if showingUsage { usageCard }
                         serviceCard
                     }
-                    .frame(width: 304)
+                    .padding(.trailing, 34).padding(.bottom, 34)
                 }
+                .frame(width: 338)
+                .frame(maxHeight: .infinity, alignment: .top)
             }
-            .padding(.horizontal, 34).padding(.top, 26).padding(.bottom, 34)
-            .frame(maxWidth: 1180, alignment: .leading).frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: 1180, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(TalkTuckTheme.window)
         .onAppear { selectDefaultDay() }
         .onChange(of: state.history.count) { _, _ in
@@ -256,7 +264,7 @@ struct OverviewView: View {
                 Spacer(minLength: 0)
                 Button { openRecordings() } label: {
                     HStack(spacing: 3) {
-                        Text(L10n.text("全部录音")).font(.system(size: 13, weight: .semibold))
+                        Text(L10n.text("录音")).font(.system(size: 13, weight: .semibold))
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                     }.foregroundStyle(TalkTuckTheme.ink).contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -493,7 +501,83 @@ struct PixelHorizon: View {
             func mid(_ c: Double) -> Double { ridge(c, base: 15.5, amp: 1.5, phase: 2.5 + drift * 1.3) }
             func near(_ c: Double) -> Double { ridge(c, base: 18.8, amp: 0.8, phase: 1.3 + drift * 0.8) }
 
-            if hasContent {
+            if hasContent, colorScheme == .dark {
+                // 夜景：深墨蓝天空、星点与弯月、山与草地整体压暗，草地上换成几粒萤火
+                let nightTop = Color(red: 0.105, green: 0.122, blue: 0.152)
+                let nightSky = Color(red: 0.070, green: 0.080, blue: 0.100)
+                for row in 0..<rows {
+                    for col in 0..<cols {
+                        if row < 4 { pixel(col, row, nightTop, 0.96) }
+                        else if row < 11 { pixel(col, row, nightSky, 0.62) }
+                    }
+                }
+                // 星星：稀疏的 16 颗单像素点，固定分布，随 tick 轻微闪烁
+                let starTotal = 16
+                for i in 0..<starTotal {
+                    let h = (i &* 2654435761) & 0x7fffffff
+                    let c = Int(Double(h % 1000) / 1000.0 * Double(cols))
+                    let r = (h / 1009) % 8
+                    guard r > 0, r < Int(far(Double(c)).rounded()) - 2 else { continue }
+                    let bright = Double((h / 37) % 10) / 10.0
+                    let tw = (i + tick) % 7 == 0 ? 0.24 : 0.38 + bright * 0.42
+                    pixel(c, r, ink, tw)
+                }
+                // 弯月：薄荷圆盘挖去左上偏移的圆，留一弯 2 格厚的月牙，外圈一圈很淡的月晕
+                let moonCol = Int(Double(cols) * 0.80)
+                let moonRow = 5
+                for row in 0..<min(rows, 13) {
+                    for col in 0..<cols {
+                        let dx = Double(col - moonCol), dy = Double(row - moonRow) * 1.06
+                        let dist = sqrt(dx * dx + dy * dy)
+                        if dist > 4.0 { continue }
+                        let cutX = Double(col) - (Double(moonCol) - 1.6), cutY = Double(row) - (Double(moonRow) - 0.95)
+                        let cut = sqrt(cutX * cutX + cutY * cutY * 1.05)
+                        if dist <= 2.45, cut > 2.1 { pixel(col, row, accent, 0.94) }
+                        else if dist <= 3.5 { pixel(col, row, accent, 0.11) }
+                    }
+                }
+                // 一层很淡的夜云
+                let cloud = ink
+                for (c0, r0, w) in [(Int(Double(cols) * 0.38), 3, 8)] {
+                    for i in 0..<w {
+                        pixel(c0 + i, r0, cloud, 0.06)
+                        if i > 1 && i < w - 2 { pixel(c0 + i, r0 + 1, cloud, 0.05) }
+                    }
+                }
+                // 远山、近山、草地（压暗）
+                for col in 0..<cols {
+                    let farRow = Int(far(Double(col)).rounded())
+                    let midRow = Int(mid(Double(col)).rounded())
+                    let nearRow = Int(near(Double(col)).rounded())
+                    for row in farRow..<rows {
+                        if row == farRow { pixel(col, row, accent, 0.26) }
+                        else if row < midRow { pixel(col, row, accent, 0.11) }
+                        else if row == midRow { pixel(col, row, green, 0.40) }
+                        else if row < nearRow { pixel(col, row, green, 0.24) }
+                        else {
+                            let stripe = (col / 3) % 2 == 0
+                            pixel(col, row, green, row == nearRow ? 0.42 : (stripe ? 0.34 : 0.26))
+                        }
+                    }
+                }
+                // 两棵剪影松树
+                for spot in [0.07, 0.93] {
+                    let c = Int(Double(cols) * spot)
+                    let base = Int(far(Double(c)).rounded()) + 1
+                    for i in 0..<9 {
+                        let half = i < 2 ? 0 : (i < 5 ? 1 : 2)
+                        for dc in -half...half { pixel(c + dc, base - 9 + i, nightSky, 0.92) }
+                    }
+                    pixel(c, base, nightSky, 0.92); pixel(c, base + 1, nightSky, 0.92)
+                }
+                // 草地上的三粒萤火：中心亮，四周一圈很淡的光
+                for (idx, spot) in [0.20, 0.44, 0.63].enumerated() {
+                    let c = Int(Double(cols) * spot) + ((tick + idx) % 3) - 1
+                    let r = Int(near(Double(c)).rounded()) + 3 + (idx % 2)
+                    pixel(c, r, accent, 0.95)
+                    for (dc, dr) in [(-1, 0), (1, 0), (0, -1), (0, 1)] { pixel(c + dc, r + dr, accent, 0.18) }
+                }
+            } else if hasContent {
                 // 天空：顶部两档极淡的色带
                 for row in 0..<rows {
                     let tone: Double = row < 3 ? 0.055 : row < 8 ? 0.028 : 0

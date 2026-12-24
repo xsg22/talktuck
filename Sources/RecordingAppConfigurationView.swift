@@ -10,11 +10,40 @@ struct RecordingAppConfigurationView: View {
     @State private var showingSpeechModels = false
     @State private var newHotword = ""
     @StateObject private var hotwordModel = HotwordModelStore()
-    init(state: AppState, initialSection: String = "recording") {
-        self.state = state; _section = State(initialValue: initialSection)
+    /// 内嵌在主窗口右侧面板时：顶部横向分节，不再带独立窗口的左侧栏和固定尺寸。
+    var embedded = false
+    init(state: AppState, initialSection: String = "recording", embedded: Bool = false) {
+        self.state = state; self.embedded = embedded; _section = State(initialValue: initialSection)
     }
     private let sections = [("recording", "录音与转录", "waveform"), ("models", "本地模型", "cpu"), ("hotwords", "个人热词", "text.book.closed"), ("lan", "iPhone 同步", "iphone"), ("accounts", "第三方账号", "link"), ("data", "Agent 与数据", "externaldrive"), ("about", "关于", "info.circle")]
+    @ViewBuilder private var sectionContent: some View {
+        switch section {
+        case "models" where embedded && showingSpeechModels:
+            // 内嵌模式下「查看语音模型」也留在右侧面板里，不另开弹窗。
+            ASRModelSetupView(store: state.speechModels, close: { showingSpeechModels = false })
+        case "models": models
+        case "hotwords": hotwordSettings
+        case "lan": MacLANSyncView(state: state)
+        case "accounts": accounts
+        case "data": data
+        case "about": about
+        default: recording
+        }
+    }
     var body: some View {
+        Group {
+            if embedded { embeddedBody } else { windowBody }
+        }
+        .font(AppTypography.body)
+        .buttonStyle(TalkTuckSecondaryButtonStyle()).tint(TalkTuckTheme.accent)
+        .sheet(isPresented: Binding(get: { !embedded && showingSpeechModels }, set: { showingSpeechModels = $0 })) {
+            VStack(alignment: .leading, spacing: 20) {
+                ASRModelSetupView(store: state.speechModels, close: { showingSpeechModels = false })
+            }.padding(28).frame(width: 720).buttonStyle(TalkTuckSecondaryButtonStyle())
+        }
+    }
+
+    private var windowBody: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L10n.text("设置")).font(.system(size: 20, weight: .semibold)).padding(.horizontal, 12).padding(.bottom, 18)
@@ -24,7 +53,7 @@ struct RecordingAppConfigurationView: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 11)
                             .foregroundStyle(section == item.0 ? TalkTuckTheme.accent : .primary)
                             .background(section == item.0 ? TalkTuckTheme.accent.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.plain).accessibilityAddTraits(section == item.0 ? .isSelected : [])
+                    }.buttonStyle(.plain).focusEffectDisabled().accessibilityAddTraits(section == item.0 ? .isSelected : [])
                         .accessibilityIdentifier("settings-section-" + item.0)
                 }
                 Spacer()
@@ -33,26 +62,43 @@ struct RecordingAppConfigurationView: View {
                 .background(TalkTuckTheme.sidebar)
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    switch section {
-                    case "models": models
-                    case "hotwords": hotwordSettings
-                    case "lan": MacLANSyncView(state: state)
-                    case "accounts": accounts
-                    case "data": data
-                    case "about": about
-                    default: recording
-                    }
-                }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 20) { sectionContent }
+                    .padding(28).frame(maxWidth: .infinity, alignment: .leading)
             }.background(TalkTuckTheme.surface)
-        }.frame(width: 920, height: 632).font(AppTypography.body)
+        }.frame(width: 920, height: 632)
             .background(SettingsWindowTitle(title: L10n.text("设置")).frame(width: 0, height: 0))
-            .buttonStyle(TalkTuckSecondaryButtonStyle()).tint(TalkTuckTheme.accent)
-            .sheet(isPresented: $showingSpeechModels) {
-                VStack(alignment: .leading, spacing: 20) {
-                    ASRModelSetupView(store: state.speechModels, close: { showingSpeechModels = false })
-                }.padding(28).frame(width: 720).buttonStyle(TalkTuckSecondaryButtonStyle())
+    }
+
+    private var embeddedBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 14) {
+                Text(L10n.text("设置")).font(.system(size: 22, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink).fixedSize()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(sections, id: \.0) { item in
+                            let selected = section == item.0
+                            Button { section = item.0; showingSpeechModels = false } label: {
+                                Text(L10n.text(item.1)).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? TalkTuckTheme.ink : TalkTuckTheme.muted)
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .background(selected ? TalkTuckTheme.selection : .clear, in: Capsule())
+                                    .contentShape(Capsule())
+                            }.buttonStyle(.plain).focusEffectDisabled().accessibilityAddTraits(selected ? .isSelected : [])
+                                .accessibilityIdentifier("settings-section-" + item.0)
+                        }
+                    }.padding(.vertical, 2)
+                }
+            }.padding(.horizontal, 34).padding(.top, 26).padding(.bottom, 14)
+            Divider().overlay(TalkTuckTheme.border)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) { sectionContent }
+                    .padding(.horizontal, 34).padding(.top, 22).padding(.bottom, 34)
+                    .frame(maxWidth: 860, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background(TalkTuckTheme.window)
+        }
+        .background(TalkTuckTheme.window)
     }
 
     private var recording: some View {

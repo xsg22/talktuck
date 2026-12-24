@@ -1442,5 +1442,11 @@
   "今天的足迹": "Today's footprints",
   "这一天没有录音": "No recordings on this day",
   "配对后自动同步": "Auto-syncs after pairing",
-  "近 7 天 · 还没有录音": "Last 7 days · no recordings yet"
+  "近 7 天 · 还没有录音": "Last 7 days · no recordings yet",
+  "资料库": "Library",
+  "收藏": "Favorites",
+  "取消收藏": "Remove from favorites",
+  "暂无收藏录音": "No favorites yet",
+  "查看录音": "Show recordings",
+  "描述遇到的问题，可附上截图和客户端日志，通过邮件发送。": "Describe the problem; attach screenshots and client logs if helpful, and send it by email."
 }
