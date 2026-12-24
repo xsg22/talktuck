@@ -365,13 +365,16 @@ struct MainView: View {
                     railButton("语音模型", symbol: "waveform", active: utility == .speechModels,
                                dot: (state.speechModels.ready || cloudModels.speechEnabled != nil) ? nil : TalkTuckTheme.warning) { utility = .speechModels }
                     railButton("第三方账号", symbol: "link", active: utility == .accounts) { utility = .accounts }
-                    railButton("意见反馈", symbol: "headphones", active: utility == .feedback) { utility = .feedback }
-                    railButton("设置", symbol: "gearshape", active: utility == .settings) { utility = .settings }
-                        .help(L10n.text("录音、第三方账号与 Agent"))
                 }
             }
             Spacer(minLength: 8)
-            recordServiceCard
+            // 底部固定入口：意见反馈与设置和上面的资料库 / 模型入口分开。
+            VStack(spacing: 3) {
+                Divider().overlay(TalkTuckTheme.border).padding(.horizontal, 4).padding(.bottom, 8)
+                railButton("意见反馈", symbol: "headphones", active: utility == .feedback) { utility = .feedback }
+                railButton("设置", symbol: "gearshape", active: utility == .settings) { utility = .settings }
+                    .help(L10n.text("录音、第三方账号与 Agent"))
+            }
         }
         .padding(.horizontal, 14).padding(.bottom, 14)
         .frame(width: 226)
@@ -406,46 +409,6 @@ struct MainView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(active ? TalkTuckTheme.selection : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 10))
-    }
-
-    private var recordServiceCard: some View {
-        let returning = state.recording && !state.isViewingRecording
-        let title = returning ? "返回正在录音" : state.recording ? "正在录音" : "开始新录音"
-        return Button {
-            if returning {
-                statusFilter = "全部"
-                state.returnToRecording()
-            } else if !state.recording {
-                section = .recordings; statusFilter = "全部"
-                showNewRecordingSetup()
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Circle().fill(state.recording ? TalkTuckTheme.recording : TalkTuckTheme.positive).frame(width: 7, height: 7)
-                    Text(L10n.text(state.recording ? "正在录音" : "本地录音")).font(.system(size: 12, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
-                    Spacer(minLength: 0)
-                    Text(state.recording ? clock(Double(state.elapsed)) : L10n.text("就绪")).font(.system(size: 11)).foregroundStyle(TalkTuckTheme.muted).monospacedDigit()
-                }
-                HStack(spacing: 10) {
-                    Image(systemName: returning ? "record.circle.fill" : "mic.fill")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(TalkTuckTheme.onPrimary)
-                        .frame(width: 30, height: 30).background(TalkTuckTheme.primaryFill, in: Circle())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text(title)).font(.system(size: 13, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
-                        Text(L10n.text("音频仅保存在这台 Mac")).font(.system(size: 11)).foregroundStyle(TalkTuckTheme.muted)
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            .padding(12)
-            .background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .disabled(state.recording ? !returning : (!state.canStartNewRecording || missingMicrophone))
-        .accessibilityLabel(L10n.text(title))
     }
 
     // MARK: Library page

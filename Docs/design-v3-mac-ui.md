@@ -23,17 +23,15 @@
 │ ─────────────                 ││                                                    │
 │ 模型与连接                    ││                                                    │
 │  文本模型 / 语音模型           ││                                                    │
-│  第三方账号 / 意见反馈 / 设置  ││                                                    │
-│  意见反馈 / 设置               ││                                                    │
-│ ┌ 本地录音 · 就绪 ─────────┐ ││                                                    │
-│ │ ◉ 开始新录音              │ ││                                                    │
-│ └──────────────────────────┘ ││                                                    │
+│  第三方账号                    ││                                                    │
+│ ─────────────                 ││                                                    │
+│ 意见反馈 / 设置（底部固定）     ││                                                    │
 └───────────────────────────────┘└────────────────────────────────────────────────────┘
 ```
 
 - WindowGroup 改为 `.windowStyle(.hiddenTitleBar)`；rail 顶部 24pt `TalkTuckWindowDragArea` 负责圆角窗口拖拽。
-- rail 底部「本地录音」服务卡对应 Auday 的 service status card：空闲时「开始新录音」；录音中其他页面查看时变「返回正在录音」；录音页内显示「正在录音」+ 计时（禁用）。
-- 原 `.toolbar` 里的「意见反馈」按钮移到 rail 的「模型与连接」分组；该分组下所有菜单都在右侧面板内嵌显示，不再弹窗（见 3.3 / 3.4）。
+- rail 底部固定「意见反馈 / 设置」两项（v3.5 起从「模型与连接」分组移到底部，上方用分隔线隔开）；v3.5 同时去掉了 rail 底部的「本地录音」服务卡（开始新录音入口保留在概览页右上角与录音库）。
+- 原 `.toolbar` 里的「意见反馈」按钮移到 rail；「模型与连接」分组下所有菜单都在右侧面板内嵌显示，不再弹窗（见 3.3 / 3.4）。
 
 ## 3. 概览页（OverviewView.swift）—— TalkTuck iOS 首页的桌面版
 
@@ -62,8 +60,8 @@
 | 文本模型 | 右侧内嵌，标题下三段胶囊 **本地模型 / 云端 API / 云端订阅**：本地为 Gemma 3 4B·12B 下载/启用/移除；云端 API 为 11 家按量计费服务商 Key 行（可展开选模型、存钥匙串、设当前文本模型）；云端订阅为 TalkTuck 账号/会员 + 8 个订阅套餐 Key 行 | `menus/text-model-local-light.png`、`text-model-api-light.png`、`text-model-api-expanded-light.png`、`text-model-subscription-light.png`、`text-model-local-dark.png` |
 | 语音模型 | 右侧内嵌，同样三段胶囊：本地为 4 个语音组件（Paraformer / Qwen3-ASR / Silero VAD / Sortformer）；云端 API 为 百炼 API、Deepgram；云端订阅为 TalkTuck 账号/会员 + 百炼 Token Plan、小米 MiMo Token Plan、MiniMax M Plan | `menus/speech-model-local-light.png`、`speech-model-api-light.png`、`speech-model-subscription-light.png` |
 | 第三方账号 | 右侧内嵌「第三方账号」：钉钉 / 飞书 / Notion 分段，连接与同步提醒开关 | `menus/accounts-light.png` |
-| 意见反馈 | 右侧内嵌「意见反馈」：问题描述 + 截图 + 日志开关，打开邮件 | `menus/feedback-light.png`、`feedback-dark.png` |
-| 设置 | 右侧内嵌设置：顶部横向分节胶囊（录音与转录 / 个人热词 / iPhone 同步 / Agent 与数据 / 关于），与侧栏重复的「本地模型」「第三方账号」已移除 | `menus/settings-light.png`、`settings-data-light.png`、`settings-dark.png` |
+| 意见反馈（侧栏底部） | 右侧内嵌「意见反馈」：问题描述 + 截图 + 日志开关，打开邮件 | `menus/feedback-light.png`、`feedback-dark.png` |
+| 设置（侧栏底部） | 右侧内嵌设置：顶部横向分节胶囊（录音与转录 / 个人热词 / iPhone 同步 / Agent 与数据 / 关于），与侧栏重复的「本地模型」「第三方账号」已移除 | `menus/settings-light.png`、`settings-data-light.png`、`settings-dark.png` |
 
 ### 3.2 轻量优化（上一轮）
 
@@ -142,3 +140,8 @@
 - 去掉日期头右侧的柱状图圆形按钮（与 `UsageBarsIcon`），`OverviewView` 不再有 `showingUsage` 状态，右列「使用概览」常驻。
 - 「模型与同步」卡片改为「模型与配置」信息面板（`OverviewView.serviceCard / serviceRow`），数据来源：`CloudModelSettings.shared`、`SharedModelStores.optionalModels`、`state.speechModels`、`state.hotwords`（words/corrections）、`state.lanSyncChannel.trustedDevices`；`OverviewView` 回调由 `showModels / showSyncSettings` 变为 `showTextModels / showSpeechModels / showHotwords / showSyncSettings`，主窗口对应 `utility = .textModels / .speechModels` 与 `settingsSection = "hotwords" / "lan"`。
 - 本地化新增 13 条英文；`python3 Scripts/check-localization.py` PASS（1330 literals / 1570 English entries）。
+
+### 3.7 第七轮迭代（v3.5）：侧栏底部收纳意见反馈 / 设置，去掉「本地录音」服务卡
+
+- `sidebarRail`：可滚动区只保留「资料库」（概览 / 录音 / 收藏 / 回收站）与「模型与连接」（文本模型 / 语音模型 / 第三方账号）；「意见反馈」「设置」移到 rail 底部固定区（分隔线之下），不在滚动区里。
+- 去掉 rail 底部的 `recordServiceCard`（原「本地录音 · 就绪 · 开始新录音 / 正在录音 / 返回正在录音」卡片）；开始新录音仍可从概览页右上角「开始新录音」以及录音库页的「开始新录音」进入；录音进行中主窗口仍显示悬浮录音条 `MiniRecordingView(inline: true)`。
