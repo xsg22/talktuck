@@ -22,7 +22,6 @@ struct OverviewView: View {
     @State private var hoveredFootprint: UUID?
     @State private var hoveredService: String?
     @State private var reviewHovered = false
-    @State private var reviewColumnWidth: CGFloat = 440
 
     private let calendar = Calendar.current
 
@@ -195,7 +194,6 @@ struct OverviewView: View {
     /// 场景高度固定 240pt，宽度随左列宽度横向拉伸（放大窗口时图片横向变宽、不再停在固定宽），
     /// 整卡高度恒定约 350pt，不裁切画面，右缘与足迹对齐。
     private let reviewSceneHeight: CGFloat = 240
-    private var reviewSceneStretch: CGFloat { max(0.6, reviewColumnWidth / (reviewSceneHeight * 2)) }
 
     @ViewBuilder
     private var reviewCard: some View {
@@ -219,11 +217,6 @@ struct OverviewView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(GeometryReader { proxy in
-            Color.clear
-                .onAppear { reviewColumnWidth = proxy.size.width }
-                .onChange(of: proxy.size.width) { _, width in reviewColumnWidth = width }
-        })
     }
 
     private func reviewCardSurface(hasContent: Bool) -> some View {
@@ -247,25 +240,29 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
             // 与每日回顾页同一张像素场景（不显影，只播放云、鸟、行人等动态）。
-            // 保持 2:1 完整画面不裁切，高度固定 240pt，宽度随左列横向拉伸铺满卡片。
-            DailySceneView(scene: LittleTDailyScene.resolved(nil, day: key, previous: [],
-                                                             recordingHours: dayRecords.map { calendar.component(.hour, from: $0.created) }),
-                           seed: key, detail: false, hasContent: hasContent, cropRatio: 2)
-                .aspectRatio(2, contentMode: .fit)
-                .frame(width: baseWidth, height: reviewSceneHeight)
-                .scaleEffect(x: reviewSceneStretch, y: 1, anchor: .leading)
-                .frame(width: baseWidth * reviewSceneStretch, height: reviewSceneHeight, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .clipped()
-                .overlay(alignment: .topLeading) {
-                    if !hasContent {
-                        Text(L10n.text(selectedDayIsToday ? "正在等待今天的第一段声音" : "还没有内容"))
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(TalkTuckTheme.ink.opacity(0.6))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(TalkTuckTheme.surface.opacity(0.75), in: Capsule()).padding(14)
+            // 保持 2:1 完整画面不裁切，高度固定 240pt；宽度由 GeometryReader 实测并横向拉伸铺满卡片。
+            // 不写死场景宽度（否则会把左列最小宽度撑大，窗口放大后无法再缩小）。
+            GeometryReader { proxy in
+                let stretch = max(0.5, proxy.size.width / baseWidth)
+                DailySceneView(scene: LittleTDailyScene.resolved(nil, day: key, previous: [],
+                                                                 recordingHours: dayRecords.map { calendar.component(.hour, from: $0.created) }),
+                               seed: key, detail: false, hasContent: hasContent, cropRatio: 2)
+                    .aspectRatio(2, contentMode: .fit)
+                    .frame(width: baseWidth, height: reviewSceneHeight)
+                    .scaleEffect(x: stretch, y: 1, anchor: .leading)
+                    .frame(width: proxy.size.width, height: reviewSceneHeight, alignment: .leading)
+                    .clipped()
+                    .overlay(alignment: .topLeading) {
+                        if !hasContent {
+                            Text(L10n.text(selectedDayIsToday ? "正在等待今天的第一段声音" : "还没有内容"))
+                                .font(.system(size: 11, weight: .medium)).foregroundStyle(TalkTuckTheme.ink.opacity(0.6))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(TalkTuckTheme.surface.opacity(0.75), in: Capsule()).padding(14)
+                        }
                     }
-                }
-                .accessibilityHidden(true)
+                    .accessibilityHidden(true)
+            }
+            .frame(height: reviewSceneHeight)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
