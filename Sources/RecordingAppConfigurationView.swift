@@ -7,7 +7,6 @@ struct RecordingAppConfigurationView: View {
     @ObservedObject var state: AppState
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var section = "recording"
-    @State private var showingSpeechModels = false
     @State private var newHotword = ""
     @StateObject private var hotwordModel = HotwordModelStore()
     /// 内嵌在主窗口右侧面板时：顶部横向分节，不再带独立窗口的左侧栏和固定尺寸。
@@ -15,16 +14,12 @@ struct RecordingAppConfigurationView: View {
     init(state: AppState, initialSection: String = "recording", embedded: Bool = false) {
         self.state = state; self.embedded = embedded; _section = State(initialValue: initialSection)
     }
-    private let sections = [("recording", "录音与转录", "waveform"), ("models", "本地模型", "cpu"), ("hotwords", "个人热词", "text.book.closed"), ("lan", "iPhone 同步", "iphone"), ("accounts", "第三方账号", "link"), ("data", "Agent 与数据", "externaldrive"), ("about", "关于", "info.circle")]
+    /// 「本地模型」「第三方账号」已分别收进侧栏的「语音模型」「第三方账号」页，这里不再重复。
+    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.book.closed"), ("lan", "iPhone 同步", "iphone"), ("data", "Agent 与数据", "externaldrive"), ("about", "关于", "info.circle")]
     @ViewBuilder private var sectionContent: some View {
         switch section {
-        case "models" where embedded && showingSpeechModels:
-            // 内嵌模式下「查看语音模型」也留在右侧面板里，不另开弹窗。
-            ASRModelSetupView(store: state.speechModels, close: { showingSpeechModels = false })
-        case "models": models
         case "hotwords": hotwordSettings
         case "lan": MacLANSyncView(state: state)
-        case "accounts": accounts
         case "data": data
         case "about": about
         default: recording
@@ -36,11 +31,6 @@ struct RecordingAppConfigurationView: View {
         }
         .font(AppTypography.body)
         .buttonStyle(TalkTuckSecondaryButtonStyle()).tint(TalkTuckTheme.accent)
-        .sheet(isPresented: Binding(get: { !embedded && showingSpeechModels }, set: { showingSpeechModels = $0 })) {
-            VStack(alignment: .leading, spacing: 20) {
-                ASRModelSetupView(store: state.speechModels, close: { showingSpeechModels = false })
-            }.padding(28).frame(width: 720).buttonStyle(TalkTuckSecondaryButtonStyle())
-        }
     }
 
     private var windowBody: some View {
@@ -77,7 +67,7 @@ struct RecordingAppConfigurationView: View {
                     HStack(spacing: 4) {
                         ForEach(sections, id: \.0) { item in
                             let selected = section == item.0
-                            Button { section = item.0; showingSpeechModels = false } label: {
+                            Button { section = item.0 } label: {
                                 Text(L10n.text(item.1)).font(.system(size: 13, weight: selected ? .semibold : .regular))
                                     .foregroundStyle(selected ? TalkTuckTheme.ink : TalkTuckTheme.muted)
                                     .padding(.horizontal, 12).padding(.vertical, 7)
@@ -93,7 +83,6 @@ struct RecordingAppConfigurationView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) { sectionContent }
                     .padding(.horizontal, 34).padding(.top, 22).padding(.bottom, 34)
-                    .frame(maxWidth: 860, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(TalkTuckTheme.window)
@@ -135,22 +124,6 @@ struct RecordingAppConfigurationView: View {
             }.disabled(state.recording || state.preparing)
             TalkTuckInfo(text: L10n.text("录音过程中设置会锁定，修改只影响下一次录音。隐藏窗口或切换 mini 不会停止采集。"))
             TalkTuckInfo(text: L10n.text("普通话和英语实时字幕使用中英双语模型，粤语实时字幕可能有数秒延迟；最终转录遵循所选语言。"))
-        }
-    }
-
-    private var models: some View {
-        Group {
-            TalkTuckPageHeader(title: L10n.text("本地模型"), subtitle: L10n.text("管理实时转写和最终转录所需的语音模型。")) { EmptyView() }
-            TalkTuckCard(spacing: 20) {
-                Text(L10n.text("语音识别")).font(AppTypography.heading)
-                HStack {
-                    Text(L10n.text("实时转写与最终转录")).font(AppTypography.body)
-                    Spacer()
-                    Label(L10n.text(state.speechModels.ready ? "已就绪" : state.speechModels.busy ? "下载中" : "尚未下载"), systemImage: state.speechModels.ready ? "checkmark.circle.fill" : "arrow.down.circle")
-                        .font(AppTypography.secondary).foregroundStyle(state.speechModels.ready ? Color.green : .secondary)
-                }
-                Button(L10n.text("查看语音模型")) { showingSpeechModels = true }
-            }
         }
     }
 
@@ -238,15 +211,6 @@ struct RecordingAppConfigurationView: View {
         }
     }
 
-
-    private var accounts: some View {
-        Group {
-            TalkTuckPageHeader(title: L10n.text("第三方账号"), subtitle: L10n.text("连接钉钉、飞书或 Notion，按需发送选定的转录内容。")) { EmptyView() }
-            TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { (L10n.text($0.rawValue), $0) }, selection: $state.syncDestination)
-            AccountConnectionPanel(state: state)
-            TalkTuckInfo(text: L10n.text("只在你点击同步后发送选定文字。原始音频保留在本机。"))
-        }
-    }
 
     private var data: some View {
         Group {

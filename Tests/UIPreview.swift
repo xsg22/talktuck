@@ -13,6 +13,7 @@ import CryptoKit
     private let envSettingsSection = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_SETTINGS_SECTION"] ?? "recording"
     /// 预览「有数据的概览」：TALKTUCK_PREVIEW_WARM_OVERVIEW=1 时 01 页用已种入演示录音的状态。
     private let envWarmOverview = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_WARM_OVERVIEW"] == "1"
+    private let envModelTab = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_MODEL_TAB"] ?? "local"
     private var mainState: AppState { page == 1 && !envWarmOverview ? coldState : state }
     private var mainFilter: String { envSection ?? (page == 1 ? "概览" : page == 3 ? "收藏" : page == 5 ? "回收站" : "全部") }
     private var envAppearance: ColorScheme? {
@@ -158,7 +159,7 @@ import CryptoKit
     }
     var body: some Scene {
         WindowGroup("TalkTuck · Agent 接入验收") {
-            MainView(state: mainState, initialFilter: mainFilter, initialUtility: envUtility, initialSettingsSection: envSettingsSection)
+            MainView(state: mainState, initialFilter: mainFilter, initialUtility: envUtility, initialSettingsSection: envSettingsSection, initialModelTab: envModelTab)
                 .id(page).background(RecordingWindowObserver(state: mainState).frame(width: 0, height: 0)).frame(minWidth: 1040, minHeight: 760).font(AppTypography.body).controlSize(.extraLarge)
                 .preferredColorScheme(envAppearance ?? (page == 40 ? .dark : .light))
                 .sheet(isPresented: Binding(get: { presented != 0 }, set: { if !$0 { presented = 0 } })) { previewSheet.id(presented) }

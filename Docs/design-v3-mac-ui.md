@@ -22,7 +22,8 @@
 │  概览 / 录音 / 收藏 / 回收站  ││                                                    │
 │ ─────────────                 ││                                                    │
 │ 模型与连接                    ││                                                    │
-│  语音模型 / 第三方账号         ││                                                    │
+│  文本模型 / 语音模型           ││                                                    │
+│  第三方账号 / 意见反馈 / 设置  ││                                                    │
 │  意见反馈 / 设置               ││                                                    │
 │ ┌ 本地录音 · 就绪 ─────────┐ ││                                                    │
 │ │ ◉ 开始新录音              │ ││                                                    │
@@ -32,7 +33,7 @@
 
 - WindowGroup 改为 `.windowStyle(.hiddenTitleBar)`；rail 顶部 24pt `TalkTuckWindowDragArea` 负责圆角窗口拖拽。
 - rail 底部「本地录音」服务卡对应 Auday 的 service status card：空闲时「开始新录音」；录音中其他页面查看时变「返回正在录音」；录音页内显示「正在录音」+ 计时（禁用）。
-- 原 `.toolbar` 里的「意见反馈」按钮移到 rail 的「模型与连接」分组；该分组下 4 个菜单都在右侧面板内嵌显示，不再弹窗（见 3.3）。
+- 原 `.toolbar` 里的「意见反馈」按钮移到 rail 的「模型与连接」分组；该分组下所有菜单都在右侧面板内嵌显示，不再弹窗（见 3.3 / 3.4）。
 
 ## 3. 概览页（OverviewView.swift）—— TalkTuck iOS 首页的桌面版
 
@@ -53,10 +54,11 @@
 | 录音 | 录音库页：左列按天分组列表 + 右侧阅读区 | `library-light/dark.png` |
 | 收藏 | 同录音库页，列表过滤为收藏 | `menus/favorites-light.png` |
 | 回收站 | 全宽回收站：恢复录音 / 永久删除 | `menus/trash-light.png` |
-| 语音模型 | 右侧内嵌「下载语音模型」：四个本地组件清单 + 下载进度 / 失败重试；不放弹窗 | `menus/model-light.png`、`model-dark.png` |
+| 文本模型 | 右侧内嵌，标题下三段胶囊 **本地模型 / 云端 API / 云端订阅**：本地为 Gemma 3 4B·12B 下载/启用/移除；云端 API 为 11 家按量计费服务商 Key 行（可展开选模型、存钥匙串、设当前文本模型）；云端订阅为 TalkTuck 账号/会员 + 8 个订阅套餐 Key 行 | `menus/text-model-local-light.png`、`text-model-api-light.png`、`text-model-api-expanded-light.png`、`text-model-subscription-light.png`、`text-model-local-dark.png` |
+| 语音模型 | 右侧内嵌，同样三段胶囊：本地为 4 个语音组件（Paraformer / Qwen3-ASR / Silero VAD / Sortformer）；云端 API 为 百炼 API、Deepgram；云端订阅为 TalkTuck 账号/会员 + 百炼 Token Plan、小米 MiMo Token Plan、MiniMax M Plan | `menus/speech-model-local-light.png`、`speech-model-api-light.png`、`speech-model-subscription-light.png` |
 | 第三方账号 | 右侧内嵌「第三方账号」：钉钉 / 飞书 / Notion 分段，连接与同步提醒开关 | `menus/accounts-light.png` |
 | 意见反馈 | 右侧内嵌「意见反馈」：问题描述 + 截图 + 日志开关，打开邮件 | `menus/feedback-light.png`、`feedback-dark.png` |
-| 设置 | 右侧内嵌设置：顶部横向分节胶囊（录音与转录 / 本地模型 / 个人热词 / iPhone 同步 / 第三方账号 / Agent 与数据 / 关于），内容与独立设置窗同源 | `menus/settings-light.png`、`settings-models-light.png`、`settings-data-light.png`、`settings-dark.png` |
+| 设置 | 右侧内嵌设置：顶部横向分节胶囊（录音与转录 / 个人热词 / iPhone 同步 / Agent 与数据 / 关于），与侧栏重复的「本地模型」「第三方账号」已移除 | `menus/settings-light.png`、`settings-data-light.png`、`settings-dark.png` |
 
 ### 3.2 轻量优化（上一轮）
 
@@ -64,7 +66,7 @@
 - 今天的足迹行 hover 出浅灰圆角底 + 手型光标，可点感更明确。
 - 今日回顾卡 hover 出细描边 + 手型光标，提示整卡可点。
 
-### 3.3 本轮迭代：改名、内嵌页与夜景
+### 3.3 第三轮迭代：改名、内嵌页与夜景
 
 - **改名**：侧栏分组「录音」→「资料库」，条目「全部录音」→「录音」，「星标」→「收藏」；概览脚印右侧「全部录音 ›」→「录音 ›」；详情页星标按钮文案改为「收藏 / 取消收藏」；空态「暂无收藏录音」。英文对应 Library / Recordings·Recording / Favorites / Remove from favorites / No favorites yet / Show recordings。
 - **模型与连接 4 个菜单内嵌**：`MainView` 增加 `UtilityPage`（models / accounts / feedback / settings），点击 rail 项在右侧圆角面板里直接渲染，移除原来的 3 个 `.sheet`（模型下载、账号、意见反馈）；rail 选中态与键盘焦点环统一走主题色 `.tint(TalkTuckTheme.accent)` 并关闭系统默认蓝色焦点环（`.focusEffectDisabled()`）。
@@ -105,3 +107,16 @@
 - 构建：`zsh Scripts/preview-ui.zsh --build-only`；启动：`open -n --env TALKTUCK_PREVIEW_PAGE=2 --env TALKTUCK_PREVIEW_APPEARANCE=dark .build/TalkTuckAgentPreview.app`。
 - 已验证页面：1 概览·首次使用、2 概览/录音库详情、3 星标、5 回收站、6/7 录音中、9 无麦克风、11 分析中、39 窄窗 1040；明/暗各一套。本次入库截图：`overview-light.png`、`overview-dark.png`、`overview-first-run-light.png`、`library-light.png`、`library-dark.png`、`recording-dark.png`。
 - `python3 Scripts/check-localization.py`：PASS（1217 literals / 1450 English entries；本轮新增 资料库 / 收藏 / 取消收藏 / 暂无收藏录音 / 查看录音 / 反馈副标题 6 条）。
+
+### 3.4 第四轮迭代：自适应宽度、模型页对齐 iPhone、设置去重
+
+- **自适应宽度**：文本模型 / 语音模型 / 第三方账号 / 意见反馈 / 设置五个内嵌页都去掉了固定 `maxWidth`（原 760 / 720 / 640 / 860），标题、胶囊分节、卡片和分隔线一律按右侧面板宽度铺满，只保留 34pt 左右边距；窗口拉宽或进入全屏时内容跟着拉伸。
+- **侧栏「模型与连接」**：入口变为 文本模型 / 语音模型 / 第三方账号 / 意见反馈 / 设置；文本模型与语音模型各带状态点（本机模型已就绪或已启用云端模型时不显示点）。
+- **文本模型页**（`Sources/ModelSettingsView.swift` + `Sources/CloudModelCatalog.swift`）：
+  - 本地模型：接入 `OptionalModelStore` 的真实下载（Gemma 3 4B / 12B，Hugging Face → ModelScope 回退、逐文件校验、进度与取消、启用/停用/移除、打开模型目录、Gemma 许可勾选）。
+  - 云端 API：移植 iPhone 端 BYOK 清单的 11 家按量计费服务商（DeepSeek、阿里云百炼、智谱 GLM、MiniMax、Kimi、豆包、小米 MiMo、OpenAI、Anthropic、Meta、Gemini），每行可展开：模型下拉、API Key 输入（存到这台的登录钥匙串，身份与 iPhone `BYOKKey` 一致）、Key 前缀校验提示、设为当前文本模型 / 停用、前往服务商获取 Key。
+  - 云端订阅：TalkTuck 账号/会员卡片（未登录先手机号登录，登录后显示会员状态、AI 点数、点数明细、月度/年度会员与点数包购买、恢复购买）+ 8 个订阅套餐专属 Key（百炼 Coding Plan / Token Plan、智谱 Coding Plan、MiniMax M Plan、Kimi Code、火山方舟 Coding Plan、小米 MiMo Token Plan、OpenCode Go）。
+- **语音模型页**：同样三段胶囊。本地模型保留原 4 个组件的下载面板；云端 API 为百炼 API、Deepgram；云端订阅为 TalkTuck 账号/会员 + 百炼 Token Plan、小米 MiMo Token Plan、MiniMax M Plan（Key 存在 `com.xsg.talktuck.cloud-asr.<provider>`，与 iPhone `CloudASRCredentials` 同一身份，并按 iPhone 的前缀规则校验）。
+- **云端订阅基础设施**：从 `codex/talktuck-membership-mac-20261116` 引入 `TalkTuckCloudClient`、`TalkTuckMembershipTransport`、`TalkTuckPurchaseClient`（StoreKit 2），并按 v3 主题重写 `TalkTuckMembershipPanel`。
+- **设置去重**：内嵌设置只保留 录音与转录 / 个人热词 / iPhone 同步 / Agent 与数据 / 关于；「本地模型」由语音模型页的本地分节替代，「第三方账号」由侧栏同页替代。独立设置窗口（⌘,）同步使用这 5 个分节。
+- **预览环境变量**：新增 `TALKTUCK_PREVIEW_UTILITY=textModels|speechModels|accounts|feedback|settings`、`TALKTUCK_PREVIEW_MODEL_TAB=local|api|subscription`、`TALKTUCK_PREVIEW_EXPAND_PROVIDER=<provider id>`；预览进程里钥匙串读写自动切到内存存储，不会触发系统授权弹窗。

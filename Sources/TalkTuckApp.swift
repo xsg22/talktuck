@@ -94,7 +94,7 @@ struct TalkTuckApp: App {
 struct MainView: View {
     enum LibrarySection: String { case overview, recordings, starred, trash }
     /// 侧栏「模型与连接」下的页面：点击后直接显示在右侧面板内，不再弹窗。
-    enum UtilityPage: String { case models, accounts, feedback, settings }
+    enum UtilityPage: String { case textModels, speechModels, accounts, feedback, settings }
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
     @Environment(\.openWindow) private var openWindow
@@ -111,11 +111,14 @@ struct MainView: View {
     @State private var section: LibrarySection = .overview
     @State private var utility: UtilityPage?
     @State private var settingsSection = "recording"
+    @State private var modelTab: ModelSettingsTab = .local
     @State private var statusFilter = "全部"
+    @ObservedObject private var cloudModels = CloudModelSettings.shared
+    @ObservedObject private var localModels = SharedModelStores.optionalModels
     @State private var windowWidth: CGFloat = 1440
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var dismissedUpdateTag: String?
-    init(state: AppState, initialFilter: String = "概览", initialUtility: String = "", initialSettingsSection: String = "recording") {
+    init(state: AppState, initialFilter: String = "概览", initialUtility: String = "", initialSettingsSection: String = "recording", initialModelTab: String = "local") {
         self.state = state
         let initial: LibrarySection
         switch initialFilter {
@@ -127,12 +130,13 @@ struct MainView: View {
         _section = State(initialValue: initial)
         _utility = State(initialValue: UtilityPage(rawValue: initialUtility))
         _settingsSection = State(initialValue: initialSettingsSection)
+        _modelTab = State(initialValue: ModelSettingsTab(rawValue: initialModelTab) ?? .local)
         if initialFilter == "已完成" || initialFilter == "待处理" { _statusFilter = State(initialValue: initialFilter) }
     }
     /// 侧栏的「模型与连接」入口：内嵌到右侧面板后，这些 state 标记不再弹 sheet。
     private func routeStateSheets() {
-        if state.showModelDownload { state.showModelDownload = false; utility = .models }
-        if state.showSettings { state.showSettings = false; utility = .accounts }
+        if state.showModelDownload { state.showModelDownload = false; utility = .speechModels }
+        if state.showSettings { state.showSettings = false; utility = .settings }
     }
     private let accent = TalkTuckTheme.accent
     private var missingMicrophone: Bool { state.error?.contains("没有可用的麦克风输入设备") == true }
@@ -278,14 +282,14 @@ struct MainView: View {
     @ViewBuilder
     private func utilityPage(_ page: UtilityPage) -> some View {
         switch page {
-        case .models:
-            utilityScroll {
-                ASRModelSetupView(store: state.speechModels).frame(maxWidth: 760, alignment: .leading)
-            }
+        case .textModels:
+            TextModelSettingsView(state: state, initialTab: modelTab)
+        case .speechModels:
+            SpeechModelSettingsView(state: state, initialTab: modelTab)
         case .accounts:
-            utilityScroll { ConnectionsView(state: state, embedded: true).frame(maxWidth: 720, alignment: .leading) }
+            utilityScroll { ConnectionsView(state: state, embedded: true) }
         case .feedback:
-            utilityScroll { FeedbackMailView(embedded: true).frame(maxWidth: 640, alignment: .leading) }
+            utilityScroll { FeedbackMailView(embedded: true) }
         case .settings:
             RecordingAppConfigurationView(state: state, initialSection: settingsSection, embedded: true)
         }
@@ -311,7 +315,7 @@ struct MainView: View {
             openRecordings: { section = .recordings },
             startRecording: { section = .recordings; statusFilter = "全部"; showNewRecordingSetup() },
             importAudio: { state.chooseAudio() },
-            showModels: { utility = .models },
+            showModels: { utility = .speechModels },
             showSyncSettings: { settingsSection = "lan"; utility = .settings },
             searchRecordings: { section = .recordings; DispatchQueue.main.async { searching = true } }
         )
@@ -336,7 +340,10 @@ struct MainView: View {
                     railButton("回收站", symbol: "trash", active: utility == nil && section == .trash, count: state.trashedHistory.count) { utility = nil; section = .trash }
                     Divider().overlay(TalkTuckTheme.border).padding(.vertical, 14).padding(.horizontal, 4)
                     railSectionTitle("模型与连接")
-                    railButton("语音模型", symbol: "cpu", active: utility == .models, dot: state.speechModels.ready ? nil : TalkTuckTheme.warning) { utility = .models }
+                    railButton("文本模型", symbol: "text.alignleft", active: utility == .textModels,
+                               dot: (localModels.activeID != nil || cloudModels.textEnabled != nil) ? nil : TalkTuckTheme.warning) { utility = .textModels }
+                    railButton("语音模型", symbol: "waveform", active: utility == .speechModels,
+                               dot: (state.speechModels.ready || cloudModels.speechEnabled != nil) ? nil : TalkTuckTheme.warning) { utility = .speechModels }
                     railButton("第三方账号", symbol: "link", active: utility == .accounts) { utility = .accounts }
                     railButton("意见反馈", symbol: "headphones", active: utility == .feedback) { utility = .feedback }
                     railButton("设置", symbol: "gearshape", active: utility == .settings) { utility = .settings }
