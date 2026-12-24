@@ -45,6 +45,25 @@
    - **模型与同步**：语音识别（Qwen3-ASR：已就绪 / 下载中 N% / 未下载 → 语音模型设置）；iPhone 同步（已配对 / 未配对 → 同步设置）。
 5. **默认日期**：今天有录音选今天；今天没有则选最近有录音的一天；点「今天」回今天。
 
+### 3.1 侧栏每个菜单进去是什么
+
+| 菜单 | 打开的内容 | 截图 |
+| --- | --- | --- |
+| 概览 | 本页（日期头 + 今日回顾 + 今天的足迹 + 右列） | `overview-light/dark.png` |
+| 全部录音 | 录音库页：左列按天分组列表 + 右侧阅读区 | `library-light/dark.png` |
+| 星标 | 同录音库页，列表过滤为星标 | `menus/starred-light.png` |
+| 回收站 | 全宽回收站：恢复录音 / 永久删除 | `menus/trash-light.png` |
+| 语音模型 | 「下载语音模型」弹窗：四个本地组件清单 + 下载进度 / 失败重试 | `menus/model-light.png`、`model-progress-light.png`、`model-dark.png` |
+| 第三方账号 | 「第三方账号」弹窗：钉钉 / 飞书 / Notion 分段，连接与同步提醒开关 | `menus/accounts-light.png`、`accounts-connected-light.png` |
+| 意见反馈 | 「意见反馈」弹窗：问题描述 + 截图 + 日志开关，打开邮件 | `menus/feedback-light.png` |
+| 设置 | 设置窗口：录音与转录 / 本地模型 / 个人热词 / iPhone 同步 / 第三方账号 / Agent 与数据 / 关于 | `menus/settings-light.png`、`settings-data-light.png`、`settings-dark.png` |
+
+### 3.2 本轮轻量优化
+
+- 使用概览的 7 根柱子可点击：点某天直接切换左侧日期；hover 显示「M月d日 · 共 N 段 · 时长」；选中日加深。
+- 今天的足迹行 hover 出浅灰圆角底 + 手型光标，可点感更明确。
+- 今日回顾卡 hover 出细描边 + 手型光标，提示整卡可点。
+
 ## 4. 录音库页
 
 - 左列 292pt（窄窗 254）：`全部录音 N` + 「选择」批量 + 状态筛选菜单（全部/已完成/待处理）；胶囊搜索框；分组筛选（控制尺寸收为 regular）+ 管理分组；「返回正在录音」胶囊（录音中查看其它内容时）；按天分组的 clip-link 列表（`RecordingLibraryRow` 重写：圆角图标块 + 标题 + 时间/时长 + 分组胶囊 + 匹配高亮 + 星标；选中=白卡描边；hover 浅底）。

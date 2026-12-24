@@ -229,6 +229,7 @@ import CryptoKit
                 Button("完成") { presented = 0 }
             }.padding(28).frame(width: 520)
         case 36: QuitConfirmationView(activity: .recording, cancel: { presented = 0 }, confirm: { presented = 0 })
+        case 46: FeedbackMailView()
         default: EmptyView()
         }
     }
@@ -287,6 +288,7 @@ import CryptoKit
             state.recording = true; state.elapsed = 122
             Task { @MainActor in _ = state.prepareToQuit() }
         case 37...38: presented = number
+        case 46: presented = number
         case 41: state.chooseAudio()
         case 42: state.export(kind: "Markdown")
         case 44:

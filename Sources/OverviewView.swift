@@ -15,6 +15,8 @@ struct OverviewView: View {
 
     @State private var selectedDay = Calendar.current.startOfDay(for: Date())
     @State private var showingUsage = true
+    @State private var hoveredFootprint: UUID?
+    @State private var reviewHovered = false
 
     private let calendar = Calendar.current
 
@@ -224,11 +226,17 @@ struct OverviewView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .stroke(TalkTuckTheme.ink.opacity(reviewHovered && hasContent ? 0.22 : 0), lineWidth: 1))
         .overlay {
             if hasContent, let target = latestInDay {
                 Button { openRecord(target.id) } label: { Color.clear }
                     .buttonStyle(.plain).contentShape(RoundedRectangle(cornerRadius: 22))
                     .accessibilityLabel(L10n.text("查看回顾") + ", " + reviewHeadline)
+                    .onHover { inside in
+                        reviewHovered = inside
+                        if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                    }
             }
         }
     }
@@ -299,9 +307,17 @@ struct OverviewView: View {
                             if record.isStarred { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(TalkTuckTheme.highlightInk) }
                         }.padding(.top, 2)
                     }
-                    .padding(.bottom, index < items.count - 1 ? 14 : 2)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(hoveredFootprint == record.id ? TalkTuckTheme.quiet : .clear,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, -10)
+                    .padding(.bottom, index < items.count - 1 ? 8 : 0)
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }.buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { hoveredFootprint = record.id; NSCursor.pointingHand.push() }
+                    else { if hoveredFootprint == record.id { hoveredFootprint = nil }; NSCursor.pop() }
+                }
                 .accessibilityLabel(record.title + ", " + recordingDurationText(record.duration))
             }
         }
@@ -350,15 +366,26 @@ struct OverviewView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 ForEach(days, id: \.self) { day in
                     let total = totalDuration(on: day)
+                    let count = totalCount(on: day)
                     let isToday = calendar.isDate(day, inSameDayAs: today)
-                    VStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(total > 0 ? (isToday ? TalkTuckTheme.primaryFill : TalkTuckTheme.accent.opacity(0.55)) : TalkTuckTheme.barIdle)
-                            .frame(width: 12, height: max(4, CGFloat(total / peak) * 62))
-                            .frame(height: 62, alignment: .bottom)
-                        Text(weekdayShort(day)).font(.system(size: 10, weight: isToday ? .semibold : .regular))
-                            .foregroundStyle(isToday ? TalkTuckTheme.ink : TalkTuckTheme.muted)
-                    }.frame(maxWidth: .infinity)
+                    let isSelected = calendar.isDate(day, inSameDayAs: selectedDay)
+                    let emphasized = isToday || isSelected
+                    let barColor: Color = total > 0 ? (isToday ? TalkTuckTheme.primaryFill : TalkTuckTheme.accent.opacity(isSelected ? 0.9 : 0.55)) : TalkTuckTheme.barIdle
+                    let barHeight = max(4, CGFloat(total / peak) * 62)
+                    let labelWeight: Font.Weight = emphasized ? .semibold : .regular
+                    let labelColor = emphasized ? TalkTuckTheme.ink : TalkTuckTheme.muted
+                    Button { selectedDay = day } label: {
+                        VStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(barColor)
+                                .frame(width: 12, height: barHeight)
+                                .frame(height: 62, alignment: .bottom)
+                            Text(weekdayShort(day)).font(.system(size: 10, weight: labelWeight))
+                                .foregroundStyle(labelColor)
+                        }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    .help(monthDay(day) + " · " + L10n.format("共 {0} 段", String(count)) + " · " + recordingDurationText(total))
+                    .accessibilityLabel(monthDay(day) + ", " + L10n.format("共 {0} 段", String(count)))
                 }
             }
             Text(weekCount == 0 ? L10n.text("近 7 天 · 还没有录音") : L10n.format("近 7 天 · {0} 段录音 · {1}", String(weekCount), recordingDurationText(weekTotal)))
