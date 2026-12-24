@@ -22,6 +22,7 @@ struct OverviewView: View {
     @State private var hoveredFootprint: UUID?
     @State private var hoveredService: String?
     @State private var reviewHovered = false
+    @State private var reviewColumnWidth: CGFloat = 440
 
     private let calendar = Calendar.current
 
@@ -190,68 +191,82 @@ struct OverviewView: View {
         return L10n.format("共 {0} 段录音 · 总时长 {1}", String(dayRecords.count), recordingDurationText(dayDuration))
     }
 
+    /// 回顾卡整体像一张等比缩放的海报：以 520pt 宽为基准设计（标题 26pt、内边距 20pt），
+    /// 卡片实际宽度 = min(左列宽度, 440pt)，标题、间距、圆角与 2:1 场景全部按同一比例缩放，
+    /// 任何窗口宽度下图片占卡片的比例恒定（约 70%），整卡高度封顶约 315pt，不裁切画面。
+    private var reviewCardScale: CGFloat { min(reviewColumnWidth, 440) / 520 }
+
     @ViewBuilder
     private var reviewCard: some View {
         let hasContent = !dayRecords.isEmpty
-        if hasContent {
-            Button { openReview(selectedDay) } label: {
-                reviewCardSurface(hasContent: true)
+        let s = reviewCardScale
+        Group {
+            if hasContent {
+                Button { openReview(selectedDay) } label: {
+                    reviewCardSurface(hasContent: true, scale: s)
+                }
+                .buttonStyle(.plain)
+                .contentShape(RoundedRectangle(cornerRadius: 22 * s, style: .continuous))
+                .accessibilityLabel(L10n.text("打开每日回顾") + ", " + reviewHeadline)
+                .onHover { inside in
+                    guard reviewHovered != inside else { return }
+                    reviewHovered = inside
+                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
+            } else {
+                reviewCardSurface(hasContent: false, scale: s)
+                    .contentShape(RoundedRectangle(cornerRadius: 22 * s, style: .continuous))
             }
-            .buttonStyle(.plain)
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .accessibilityLabel(L10n.text("打开每日回顾") + ", " + reviewHeadline)
-            .onHover { inside in
-                guard reviewHovered != inside else { return }
-                reviewHovered = inside
-                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
-        } else {
-            reviewCardSurface(hasContent: false)
-                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GeometryReader { proxy in
+            Color.clear
+                .onAppear { reviewColumnWidth = proxy.size.width }
+                .onChange(of: proxy.size.width) { _, width in reviewColumnWidth = width }
+        })
     }
 
-    private func reviewCardSurface(hasContent: Bool) -> some View {
+    private func reviewCardSurface(hasContent: Bool, scale s: CGFloat) -> some View {
         let key = DailyReviewDigest.dayKey(for: selectedDay)
+        let cardWidth = 520 * s
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8 * s) {
                 HStack(alignment: .firstTextBaseline) {
                     Label(L10n.text(selectedDayIsToday ? "今日回顾" : "当日回顾"), systemImage: "sparkles")
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+                        .font(.system(size: 13 * s, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
                     Spacer(minLength: 4)
-                    if hasContent { Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink) }
+                    if hasContent { Image(systemName: "arrow.up.right").font(.system(size: 12 * s, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink) }
                 }
-                Text(reviewHeadline).font(.system(size: 26, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+                Text(reviewHeadline).font(.system(size: 26 * s, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
                     .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
-                Text(reviewFooter).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted)
+                Text(reviewFooter).font(.system(size: 13 * s)).foregroundStyle(TalkTuckTheme.muted)
                 if !hasContent && selectedDayIsToday {
                     Button { startRecording() } label: { Label(L10n.text("开始录音"), systemImage: "mic") }
-                        .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(!state.canStartNewRecording).padding(.top, 4)
+                        .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(!state.canStartNewRecording).padding(.top, 4 * s)
                 }
             }
-            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
+            .padding(.horizontal, 20 * s).padding(.top, 16 * s).padding(.bottom, 14 * s)
             // 与每日回顾页同一张像素场景（iPhone 首页卡同一策略：不显影，只播放云、鸟、行人等动态）。
-            // 场景保持 2:1 原始比例、铺满卡片整宽并紧贴左右与底边；整张回顾卡限宽 600pt，
-            // 图片与卡片背景同比例放大缩小、不裁切画面，卡片整体高度自然封顶（约 420pt）。
+            // 场景保持 2:1 原始比例、铺满卡片整宽并紧贴左右与底边，与标题区按同一比例缩放。
             DailySceneView(scene: LittleTDailyScene.resolved(nil, day: key, previous: [],
                                                              recordingHours: dayRecords.map { calendar.component(.hour, from: $0.created) }),
                            seed: key, detail: false, hasContent: hasContent, cropRatio: 2)
                 .aspectRatio(2, contentMode: .fit)
-                .frame(maxWidth: .infinity)
+                .frame(width: cardWidth)
                 .overlay(alignment: .topLeading) {
                     if !hasContent {
                         Text(L10n.text(selectedDayIsToday ? "正在等待今天的第一段声音" : "还没有内容"))
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(TalkTuckTheme.ink.opacity(0.6))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(TalkTuckTheme.surface.opacity(0.75), in: Capsule()).padding(14)
+                            .font(.system(size: 11 * s, weight: .medium)).foregroundStyle(TalkTuckTheme.ink.opacity(0.6))
+                            .padding(.horizontal, 10 * s).padding(.vertical, 5 * s)
+                            .background(TalkTuckTheme.surface.opacity(0.75), in: Capsule()).padding(14 * s)
                     }
                 }
                 .accessibilityHidden(true)
         }
-        .frame(maxWidth: 600, alignment: .leading)
-        .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+        .frame(width: cardWidth, alignment: .leading)
+        .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 22 * s, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 22 * s, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22 * s, style: .continuous)
             .stroke(TalkTuckTheme.ink.opacity(reviewHovered && hasContent ? 0.22 : 0), lineWidth: 1))
     }
 
