@@ -38,8 +38,8 @@
 ## 3. 概览页（OverviewView.swift）—— TalkTuck iOS 首页的桌面版
 
 1. **日期头**：衬线大号日期（Iowan Old Style 42pt，`M月d日`）+ 星期 + `‹ ›` 步进 + 「今天」胶囊（回到今天）；第二行是已录制统计（「今日已录制 20 分钟」/「当日已录制 …」/「今天还没有录音」）。右侧：柱状图圆按钮（`UsageBarsIcon`，对应 iPhone 首页日期右侧的使用概览入口，展开/收起右列「使用概览」卡）、搜索（⌘F，切到录音库并聚焦搜索框）、导入音频、开始新录音（胶囊主按钮）。
-2. **今日回顾卡**（`quiet` 底、22pt 圆角）：`sparkles` +「今日回顾」/「当日回顾」+ 右上 `arrow.up.right`；大号提炼标题（当天最新摘要的首句；无摘要时「今天记录了 N 段声音」；空态「今天的足迹还没开始」/「这一天没有痕迹」）；「共 N 段录音 · 总时长 …」；整卡点击打开当天最新一段；空态给「开始录音」主按钮。
-   - 卡底 `PixelHorizon`（156pt，26 行 × 6pt 网格、列数随宽度延展）：色带天空、太阳与两圈光晕、两朵云、两只小鸟、远山 / 近山 / 条纹草地、三棵松树、三朵五瓣小花（`quiet` 花瓣 + `accent` 花心）；空态退成灰度铅笔稿并叠「正在等待今天的第一段声音」胶囊。种子按日期变化，不同日子是不同的山脊线与太阳位置。
+2. **今日回顾卡**（`quiet` 底、22pt 圆角）：`sparkles` +「今日回顾」/「当日回顾」+ 右上 `arrow.up.right`；大号提炼标题（当天最新摘要的第一段纯文本，HTML 摘要先转纯文本；无摘要时「今天记录了 N 段声音」；空态「今天的足迹还没开始」/「这一天没有痕迹」）；「共 N 段录音 · 总时长 …」；整卡点击进入**每日回顾页**（第 3.5 节）；空态给「开始录音」主按钮。
+   - 卡底是与 iPhone 同款的像素场景 `DailySceneView`（156pt 高、按卡片宽度裁切、2:1 画格不拉伸像素），场景由当天录音小时段按 iPhone `LittleTDailyScene.resolved` 确定性推导；与 iPhone 首页卡同一策略：不显影，只播放云、鸟、行人、水面等动态（减少动态 / 低电量 / 窗口不在前台时停帧）。空态叠「正在等待今天的第一段声音」胶囊。v3.3 起原来的自绘 `PixelHorizon` 已删除。
 3. **今天的足迹**（当日为「当日足迹」）：标题 + 「共 N 段」+ 右侧「录音 ›」；时间线（9pt 墨点 + 竖直 connector + `HH:mm`、标题、摘要首句 / 正文首行≤80 字、时长、星标），点击打开该录音。当天没有记录时显示「开始录音，记录今天值得留住的时刻。」，并附「最近的足迹」（最近 5 条，带日期）。
 4. **右列（304pt）**：
    - **使用概览**（近 7 天）：7 根圆头柱（今天用 `primaryFill`，其余有记录用 `accent` 55%，无记录用 `barIdle`），下方星期首字与汇总「近 7 天 · N 段录音 · 总时长」，空态「近 7 天 · 还没有录音」。
@@ -106,7 +106,7 @@
 - 预览隔离：演示录音的日期相对「今天」生成（今天 10:00），这样概览页的今日回顾、今天的足迹与近 7 天柱状图在任意一天验收都有内容；预览的 `LANSyncChannel` 使用内存态 `LANSyncTrustStore`（并种入一台已配对 iPhone），不访问登录钥匙串。
 - 构建：`zsh Scripts/preview-ui.zsh --build-only`；启动：`open -n --env TALKTUCK_PREVIEW_PAGE=2 --env TALKTUCK_PREVIEW_APPEARANCE=dark .build/TalkTuckAgentPreview.app`。
 - 已验证页面：1 概览·首次使用、2 概览/录音库详情、3 星标、5 回收站、6/7 录音中、9 无麦克风、11 分析中、39 窄窗 1040；明/暗各一套。本次入库截图：`overview-light.png`、`overview-dark.png`、`overview-first-run-light.png`、`library-light.png`、`library-dark.png`、`recording-dark.png`。
-- `python3 Scripts/check-localization.py`：PASS（1217 literals / 1450 English entries；本轮新增 资料库 / 收藏 / 取消收藏 / 暂无收藏录音 / 查看录音 / 反馈副标题 6 条）。
+- `python3 Scripts/check-localization.py`：PASS（v3.3 起 1322 literals / 1557 English entries）。
 
 ### 3.4 第四轮迭代：自适应宽度、模型页对齐 iPhone、设置去重
 
@@ -120,3 +120,14 @@
 - **云端订阅基础设施**：从 `codex/talktuck-membership-mac-20261116` 引入 `TalkTuckCloudClient`、`TalkTuckMembershipTransport`、`TalkTuckPurchaseClient`（StoreKit 2），并按 v3 主题重写 `TalkTuckMembershipPanel`。
 - **设置去重**：内嵌设置只保留 录音与转录 / 个人热词 / iPhone 同步 / Agent 与数据 / 关于；「本地模型」由语音模型页的本地分节替代，「第三方账号」由侧栏同页替代。独立设置窗口（⌘,）同步使用这 5 个分节。
 - **预览环境变量**：新增 `TALKTUCK_PREVIEW_UTILITY=textModels|speechModels|accounts|feedback|settings`、`TALKTUCK_PREVIEW_MODEL_TAB=local|api|subscription`、`TALKTUCK_PREVIEW_EXPAND_PROVIDER=<provider id>`；预览进程里钥匙串读写自动切到内存存储，不会触发系统授权弹窗。
+
+### 3.5 第五轮迭代（v3.3）：每日回顾页与 iPhone 同款像素场景
+
+- **入口**：概览页「今日回顾 / 当日回顾」卡整卡点击 → `MainView.reviewDay` → 右侧面板铺满 `DailyReviewPage`（`Sources/DailyReviewView.swift`）；顶栏左侧「‹ 概览」胶囊返回（Esc 也可返回），中间「每日回顾」。侧栏切到其它资料库入口或从回顾页点来源跳转会清掉 `reviewDay`。
+- **场景**：`Sources/DailySceneRenderer.swift` 从 iPhone `SceneRenderer / DailyLandscapes / SceneMotion / LittleTDailyScene` 原样移植（224×112 画格、9 级灰、抖动曝光、24 种场景、昼/暮/夜三色调、晴/雨）；`Sources/DailySceneView.swift` 是 `PixelSceneView` 的 macOS 版：详情页进入按 120ms 一步 0→8 级曝光显影（每天一次，`DailyReviewRitual` 存 `talktuck.daily.review.ritual.develop`，最多 90 天），显影完成后 125ms 一帧持续播放动态；`accessibilityReduceMotion`、低电量模式（`NSProcessInfoPowerStateDidChange`）、窗口 `scenePhase != .active`、滚出视野时停帧；去掉 iPhone 的 VoiceOver 判定、`onGeometryChange` 与触感反馈。
+- **内容结构（与 iPhone `LittleTDailyReportView` 对齐，数据由当日 `MeetingRecord` 推导）**：像素场景（16pt 圆角，2.4 裁切）→ 衬线大号日期 + 星期 → epigraph「录制 X 分钟 · N 条录音 · N 项重点」（tracking 0.6）→ 总览标题（最新摘要的首段纯文本）+ 左侧 1pt 竖线导语（该摘要其余段落）→「待办」（当日录音里未完成的 `actionItems`：标题、负责人 · 截止日期、右侧「波形 + 时间」来源按钮）→ 提示（有未走完处理流程的录音时）→ 分章节要点：「重要事项」（带摘要的其余录音，标题 = 首段首句，正文 = 其余段落，不显示章节头）与「其他值得记住」（只有逐字稿的录音，标题 = 录音标题，正文 = 节选 96 字）；每项底部「波形 时间 查看录音 ›」来源按钮 → 跳转到录音库并选中该录音；暂无内容时「这次回顾暂无重点内容。」。
+- **页脚「合上今天」**：分隔线 + 衬线「今天到这里。」+「明天继续。」+ 76pt 印章（日期 `MM.dd` +「已收好」、双线描边、旋转 -6°）；滚到视口内（`dailyReviewScroll` 坐标系，`minY < 视口高 - 120`）时首次落下：spring(0.36, 0.58) 从 1.42 倍 / -16° / 透明 → 1 / -6° / 0.92，每天一次（`talktuck.daily.review.ritual.seal`），减少动态时用 easeOut 0.2；盖印时给触控板 `.generic` 触感反馈；已看过的日子直接显示已盖印状态。
+- **窗口 / 全屏适配**：回顾页铺满右侧面板，阅读列 `maxWidth 920` 居中、左右 34pt 边距；窄窗 1040 时场景随宽度等比缩放、日期标题用 `ViewThatFits` 换行；宽屏 / 全屏时阅读列居中不拉伸，顶栏始终吸顶。
+- **数据整理**：`ReviewText`（`Sources/DailyReviewView.swift`）统一把库里保存的 HTML 摘要转成段落（`</p> / </h2> / </li> / <br>` 视为换行，去标签、解实体）并按 `。！？!?` 断句；概览卡标题与足迹摘要也改用同一套纯文本，修掉了用户真实数据里概览直接显示 `<h2>…` 标签的问题。
+- **预览**：新增 `TALKTUCK_PREVIEW_REVIEW=1`（01 页直接打开今日回顾，并给演示数据补两条当天录音：带 HTML 摘要的「用户访谈复盘」与无摘要的「语音备忘」，共 3 条录音 / 4 项待办）、`TALKTUCK_PREVIEW_SIZE=WxH`（验收窄窗 / 宽屏）。演示录音「产品周会」的摘要改为 HTML 富文本，用来验证纯文本提取。
+- **本地化**：新增 17 条英文（每日回顾、返回概览、待办、重要事项、其他值得记住、合上今天、今天到这里。、明天继续。、已收好等）。

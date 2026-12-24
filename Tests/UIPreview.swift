@@ -14,6 +14,14 @@ import CryptoKit
     /// 预览「有数据的概览」：TALKTUCK_PREVIEW_WARM_OVERVIEW=1 时 01 页用已种入演示录音的状态。
     private let envWarmOverview = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_WARM_OVERVIEW"] == "1"
     private let envModelTab = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_MODEL_TAB"] ?? "local"
+    /// 预览每日回顾页：TALKTUCK_PREVIEW_REVIEW=1。
+    private let envReview = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_REVIEW"] == "1"
+    /// 指定预览窗口尺寸（验收窄窗/宽屏自适应）：TALKTUCK_PREVIEW_SIZE=1040x760。
+    private let envSize: CGSize = {
+        let parts = (ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_SIZE"] ?? "").lowercased().split(separator: "x")
+        guard parts.count == 2, let w = Double(parts[0]), let h = Double(parts[1]) else { return CGSize(width: 1440, height: 900) }
+        return CGSize(width: w, height: h)
+    }()
     private var mainState: AppState { page == 1 && !envWarmOverview ? coldState : state }
     private var mainFilter: String { envSection ?? (page == 1 ? "概览" : page == 3 ? "收藏" : page == 5 ? "回收站" : "全部") }
     private var envAppearance: ColorScheme? {
@@ -42,7 +50,7 @@ import CryptoKit
                 "好的。接下来看看用户反馈的情况，重点关注离线使用和文件管理的体验。"
             ]
             var record = MeetingRecord(id: demoID, title: "产品周会", text: paragraphs.joined(separator: "\n"), duration: 1234, status: .completed)
-            record.summary = "本次产品周会同步了设计、开发和用户反馈的进展。团队确认新版首页方案，本周完成交付；下个迭代将重点优化离线使用和文件管理体验。\n\n## 关键要点\n- 新版首页方案已通过评审\n- 用户体系重构完成80%\n- 优先解决离线体验与文件管理问题"
+            record.summary = "<h2>产品周会：确认设计交付与离线体验</h2><p>本次产品周会同步了设计、开发和用户反馈的进展。</p><p>团队确认新版首页方案，本周完成交付；下个迭代将重点优化离线使用和文件管理体验。</p><ul><li>新版首页方案已通过评审</li><li>用户体系重构完成 80%</li></ul>"
             record.created = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: Date()) ?? Date()
             record.isStarred = true
             record.notes = "重点确认：\n• 本周设计交付时间\n• 离线体验验证范围"
@@ -79,6 +87,14 @@ import CryptoKit
             _ = try? library.save(discardedCourse); try? library.trash(discardedCourse.id)
             let recovery = MeetingRecord(id: recoveryID, title: "待恢复录音", created: record.created.addingTimeInterval(-864000), text: "中断前已保存的文字", status: .interrupted)
             _ = try? library.save(recovery)
+            if ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_REVIEW"] == "1" {
+                var interview = MeetingRecord(title: "用户访谈复盘", created: Calendar.current.date(bySettingHour: 14, minute: 20, second: 0, of: Date()) ?? Date(), text: "我们访谈了三位重度录音用户，了解他们日常记录的习惯。", duration: 1645, status: .completed)
+                interview.summary = "<h2>离线体验是用户最在意的问题</h2><p>在三位受访用户里，两位提到在地铁和飞机上无法使用云端转写。团队计划下个版本优先支持本地模型离线转写。</p><p>另外，用户希望收藏的录音可以按项目分组，并且能快速找到某一天的所有记录。</p>"
+                interview.actionItems = [MeetingActionItem(title: "整理离线转写需求", assignee: "产品组", dueDate: Calendar.current.date(byAdding: .day, value: 5, to: Date()))]
+                _ = try? library.save(interview)
+                let memo = MeetingRecord(title: "语音备忘", created: Calendar.current.date(bySettingHour: 16, minute: 45, second: 0, of: Date()) ?? Date(), text: "记得把分享扩展的图标换成新的样式，顺便检查一下 iPad 上的布局，还有首页回顾卡片在窄窗口下的换行。", duration: 86, status: .completed)
+                _ = try? library.save(memo)
+            }
             let capture = library.directory(for: recoveryID).appendingPathComponent("Capture/" + UUID().uuidString)
             try? FileManager.default.createDirectory(at: capture, withIntermediateDirectories: true)
             let mic = capture.appendingPathComponent("microphone.caf")
@@ -159,7 +175,7 @@ import CryptoKit
     }
     var body: some Scene {
         WindowGroup("TalkTuck · Agent 接入验收") {
-            MainView(state: mainState, initialFilter: mainFilter, initialUtility: envUtility, initialSettingsSection: envSettingsSection, initialModelTab: envModelTab)
+            MainView(state: mainState, initialFilter: mainFilter, initialUtility: envUtility, initialSettingsSection: envSettingsSection, initialModelTab: envModelTab, initialReview: envReview)
                 .id(page).background(RecordingWindowObserver(state: mainState).frame(width: 0, height: 0)).frame(minWidth: 1040, minHeight: 760).font(AppTypography.body).controlSize(.extraLarge)
                 .preferredColorScheme(envAppearance ?? (page == 40 ? .dark : .light))
                 .sheet(isPresented: Binding(get: { presented != 0 }, set: { if !$0 { presented = 0 } })) { previewSheet.id(presented) }
@@ -167,7 +183,7 @@ import CryptoKit
                     guard let number = envPage, number != page else { return }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { show(number) }
                 }
-        }.defaultSize(width: 1440, height: 900).windowStyle(.hiddenTitleBar).commands {
+        }.defaultSize(width: envSize.width, height: envSize.height).windowStyle(.hiddenTitleBar).commands {
             CommandMenu("逐页验收") {
                 Button("检查窗口布局…") { inspectLayout() }
                 Divider()

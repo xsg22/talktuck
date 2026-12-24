@@ -112,14 +112,16 @@ struct MainView: View {
     @State private var utility: UtilityPage?
     @State private var settingsSection = "recording"
     @State private var modelTab: ModelSettingsTab = .local
+    @State private var reviewDay: Date?
     @State private var statusFilter = "全部"
     @ObservedObject private var cloudModels = CloudModelSettings.shared
     @ObservedObject private var localModels = SharedModelStores.optionalModels
     @State private var windowWidth: CGFloat = 1440
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var dismissedUpdateTag: String?
-    init(state: AppState, initialFilter: String = "概览", initialUtility: String = "", initialSettingsSection: String = "recording", initialModelTab: String = "local") {
+    init(state: AppState, initialFilter: String = "概览", initialUtility: String = "", initialSettingsSection: String = "recording", initialModelTab: String = "local", initialReview: Bool = false) {
         self.state = state
+        _reviewDay = State(initialValue: initialReview ? Calendar.current.startOfDay(for: Date()) : nil)
         let initial: LibrarySection
         switch initialFilter {
         case "概览": initial = .overview
@@ -265,7 +267,7 @@ struct MainView: View {
             } else {
                 switch section {
                 case .overview:
-                    overviewPage
+                    if let day = reviewDay { reviewPage(day) } else { overviewPage }
                 case .recordings, .starred, .trash:
                     libraryPage
                 }
@@ -305,13 +307,27 @@ struct MainView: View {
         .focusEffectDisabled()
     }
 
+    private func openLibraryRecord(_ id: UUID) {
+        reviewDay = nil
+        state.search = ""; state.groupFilter = ""
+        section = .recordings; statusFilter = "全部"
+        state.select(id)
+    }
+
+    /// 每日回顾：与 iPhone 端同一套内容结构与像素场景显影；铺满右侧面板，窄窗/全屏都按阅读列居中。
+    private func reviewPage(_ day: Date) -> some View {
+        let calendar = Calendar.current
+        let records = state.history.filter { calendar.isDate($0.created, inSameDayAs: day) }
+        return DailyReviewPage(
+            digest: DailyReviewDigest(day: day, records: records),
+            back: { reviewDay = nil },
+            openRecord: { id in openLibraryRecord(id) })
+    }
+
     private var overviewPage: some View {
         OverviewView(state: state,
-            openRecord: { id in
-                state.search = ""; state.groupFilter = ""
-                section = .recordings; statusFilter = "全部"
-                state.select(id)
-            },
+            openRecord: { id in openLibraryRecord(id) },
+            openReview: { day in reviewDay = calendarDay(day) },
             openRecordings: { section = .recordings },
             startRecording: { section = .recordings; statusFilter = "全部"; showNewRecordingSetup() },
             importAudio: { state.chooseAudio() },
@@ -320,6 +336,8 @@ struct MainView: View {
             searchRecordings: { section = .recordings; DispatchQueue.main.async { searching = true } }
         )
     }
+
+    private func calendarDay(_ day: Date) -> Date { Calendar.current.startOfDay(for: day) }
 
     // MARK: Rail
 
@@ -334,10 +352,10 @@ struct MainView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
                     railSectionTitle("资料库")
-                    railButton("概览", symbol: "square.grid.2x2", active: utility == nil && section == .overview) { utility = nil; section = .overview }
-                    railButton("录音", symbol: "waveform", active: utility == nil && section == .recordings, count: state.history.count) { utility = nil; section = .recordings }
-                    railButton("收藏", symbol: "star", active: utility == nil && section == .starred, count: state.history.filter(\.isStarred).count) { utility = nil; section = .starred }
-                    railButton("回收站", symbol: "trash", active: utility == nil && section == .trash, count: state.trashedHistory.count) { utility = nil; section = .trash }
+                    railButton("概览", symbol: "square.grid.2x2", active: utility == nil && section == .overview) { utility = nil; reviewDay = nil; section = .overview }
+                    railButton("录音", symbol: "waveform", active: utility == nil && section == .recordings, count: state.history.count) { utility = nil; reviewDay = nil; section = .recordings }
+                    railButton("收藏", symbol: "star", active: utility == nil && section == .starred, count: state.history.filter(\.isStarred).count) { utility = nil; reviewDay = nil; section = .starred }
+                    railButton("回收站", symbol: "trash", active: utility == nil && section == .trash, count: state.trashedHistory.count) { utility = nil; reviewDay = nil; section = .trash }
                     Divider().overlay(TalkTuckTheme.border).padding(.vertical, 14).padding(.horizontal, 4)
                     railSectionTitle("模型与连接")
                     railButton("文本模型", symbol: "text.alignleft", active: utility == .textModels,

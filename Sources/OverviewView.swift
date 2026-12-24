@@ -6,6 +6,7 @@ struct OverviewView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
     let openRecord: (UUID) -> Void
+    let openReview: (Date) -> Void
     let openRecordings: () -> Void
     let startRecording: () -> Void
     let importAudio: () -> Void
@@ -187,9 +188,8 @@ struct OverviewView: View {
             return L10n.text(selectedDayIsToday ? "今天的足迹还没开始" : "这一天没有痕迹")
         }
         if let summary = dayRecords.reversed().compactMap({ $0.summary }).first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-            let trimmed = summary.trimmingCharacters(in: .whitespacesAndNewlines)
-            let first = trimmed.split(whereSeparator: { "。！？\n".contains($0) }).first.map(String.init) ?? trimmed
-            return first
+            // 摘要以富文本 HTML 保存，卡片上只显示纯文本的第一段。
+            if let lead = ReviewText.lead(summary) { return lead }
         }
         return L10n.format("今天记录了 {0} 段声音", String(dayRecords.count))
     }
@@ -219,8 +219,16 @@ struct OverviewView: View {
                 }
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
-            PixelHorizon(hasContent: hasContent, seed: selectedDay.timeIntervalSince1970)
-                .frame(height: 156).frame(maxWidth: .infinity).clipped()
+            // 与每日回顾页同一张像素场景（iPhone 首页卡同一策略：不显影，只播放云、鸟、行人等动态）。
+            GeometryReader { geo in
+                let key = DailyReviewDigest.dayKey(for: selectedDay)
+                let hours = dayRecords.map { calendar.component(.hour, from: $0.created) }
+                DailySceneView(scene: LittleTDailyScene.resolved(nil, day: key, previous: [], recordingHours: hours),
+                               seed: key, detail: false, hasContent: hasContent,
+                               cropRatio: max(2, geo.size.width / max(1, geo.size.height)))
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .frame(height: 156).frame(maxWidth: .infinity).clipped()
                 .overlay(alignment: .topLeading) {
                     if !hasContent {
                         Text(L10n.text(selectedDayIsToday ? "正在等待今天的第一段声音" : "还没有内容"))
@@ -237,10 +245,10 @@ struct OverviewView: View {
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
             .stroke(TalkTuckTheme.ink.opacity(reviewHovered && hasContent ? 0.22 : 0), lineWidth: 1))
         .overlay {
-            if hasContent, let target = latestInDay {
-                Button { openRecord(target.id) } label: { Color.clear }
+            if hasContent {
+                Button { openReview(selectedDay) } label: { Color.clear }
                     .buttonStyle(.plain).contentShape(RoundedRectangle(cornerRadius: 22))
-                    .accessibilityLabel(L10n.text("查看回顾") + ", " + reviewHeadline)
+                    .accessibilityLabel(L10n.text("打开每日回顾") + ", " + reviewHeadline)
                     .onHover { inside in
                         reviewHovered = inside
                         if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
@@ -340,8 +348,9 @@ struct OverviewView: View {
 
     private func excerpt(_ record: MeetingRecord) -> String? {
         if let summary = record.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-            let first = summary.split(whereSeparator: { "。！？\n".contains($0) }).first.map(String.init) ?? summary
-            return first.count > 80 ? String(first.prefix(80)) + "…" : first
+            let plain = ReviewText.plain(summary)
+            guard !plain.isEmpty else { return nil }
+            return plain.count > 80 ? String(plain.prefix(80)) + "…" : plain
         }
         let text = record.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -463,198 +472,6 @@ struct UsageBarsIcon: View {
                     RoundedRectangle(cornerRadius: bar * 0.3).fill(color).frame(width: bar, height: height * heights[index])
                 }
             }.frame(width: width, height: height, alignment: .bottom)
-        }
-    }
-}
-
-/// 回顾卡底部的像素风景：色带天空、太阳与云、远山与松树、草地、五瓣小花；无内容时退成灰度铅笔稿。
-struct PixelHorizon: View {
-    @Environment(\.colorScheme) private var colorScheme
-    var hasContent = true
-    var seed: TimeInterval = 0
-    private let rows = 26
-    private let cell: CGFloat = 6
-
-    var body: some View {
-        Canvas { context, size in
-            let cols = max(8, Int(ceil(size.width / cell)))
-            let tick = Int(abs(seed) / 86400)
-            let green = TalkTuckTheme.highlightInk
-            let accent = TalkTuckTheme.accent
-            let ink = TalkTuckTheme.ink
-            let muted = TalkTuckTheme.muted
-            let border = TalkTuckTheme.border
-            let quiet = TalkTuckTheme.quiet
-
-            func pixel(_ col: Int, _ row: Int, _ color: Color, _ alpha: Double = 1) {
-                guard col >= 0, col < cols, row >= 0, row < rows, alpha > 0 else { return }
-                let rect = CGRect(x: CGFloat(col) * cell, y: CGFloat(row) * cell, width: cell, height: cell)
-                context.fill(Path(rect), with: .color(color.opacity(min(alpha, 1))))
-            }
-            func ridge(_ col: Double, base: Double, amp: Double, phase: Double) -> Double {
-                let x = col * 0.055
-                return base + amp * sin(x + phase) + amp * 0.42 * sin(x * 2.6 + phase * 1.7) + amp * 0.18 * sin(x * 6.3 + phase * 0.5)
-            }
-
-            let drift = Double(tick % 5) * 0.4
-            func far(_ c: Double) -> Double { ridge(c, base: 12.2, amp: 2.1, phase: 0.7 + drift) }
-            func mid(_ c: Double) -> Double { ridge(c, base: 15.5, amp: 1.5, phase: 2.5 + drift * 1.3) }
-            func near(_ c: Double) -> Double { ridge(c, base: 18.8, amp: 0.8, phase: 1.3 + drift * 0.8) }
-
-            if hasContent, colorScheme == .dark {
-                // 夜景：深墨蓝天空、星点与弯月、山与草地整体压暗，草地上换成几粒萤火
-                let nightTop = Color(red: 0.105, green: 0.122, blue: 0.152)
-                let nightSky = Color(red: 0.070, green: 0.080, blue: 0.100)
-                for row in 0..<rows {
-                    for col in 0..<cols {
-                        if row < 4 { pixel(col, row, nightTop, 0.96) }
-                        else if row < 11 { pixel(col, row, nightSky, 0.62) }
-                    }
-                }
-                // 星星：稀疏的 16 颗单像素点，固定分布，随 tick 轻微闪烁
-                let starTotal = 16
-                for i in 0..<starTotal {
-                    let h = (i &* 2654435761) & 0x7fffffff
-                    let c = Int(Double(h % 1000) / 1000.0 * Double(cols))
-                    let r = (h / 1009) % 8
-                    guard r > 0, r < Int(far(Double(c)).rounded()) - 2 else { continue }
-                    let bright = Double((h / 37) % 10) / 10.0
-                    let tw = (i + tick) % 7 == 0 ? 0.24 : 0.38 + bright * 0.42
-                    pixel(c, r, ink, tw)
-                }
-                // 弯月：薄荷圆盘挖去左上偏移的圆，留一弯 2 格厚的月牙，外圈一圈很淡的月晕
-                let moonCol = Int(Double(cols) * 0.80)
-                let moonRow = 5
-                for row in 0..<min(rows, 13) {
-                    for col in 0..<cols {
-                        let dx = Double(col - moonCol), dy = Double(row - moonRow) * 1.06
-                        let dist = sqrt(dx * dx + dy * dy)
-                        if dist > 4.0 { continue }
-                        let cutX = Double(col) - (Double(moonCol) - 1.6), cutY = Double(row) - (Double(moonRow) - 0.95)
-                        let cut = sqrt(cutX * cutX + cutY * cutY * 1.05)
-                        if dist <= 2.45, cut > 2.1 { pixel(col, row, accent, 0.94) }
-                        else if dist <= 3.5 { pixel(col, row, accent, 0.11) }
-                    }
-                }
-                // 一层很淡的夜云
-                let cloud = ink
-                for (c0, r0, w) in [(Int(Double(cols) * 0.38), 3, 8)] {
-                    for i in 0..<w {
-                        pixel(c0 + i, r0, cloud, 0.06)
-                        if i > 1 && i < w - 2 { pixel(c0 + i, r0 + 1, cloud, 0.05) }
-                    }
-                }
-                // 远山、近山、草地（压暗）
-                for col in 0..<cols {
-                    let farRow = Int(far(Double(col)).rounded())
-                    let midRow = Int(mid(Double(col)).rounded())
-                    let nearRow = Int(near(Double(col)).rounded())
-                    for row in farRow..<rows {
-                        if row == farRow { pixel(col, row, accent, 0.26) }
-                        else if row < midRow { pixel(col, row, accent, 0.11) }
-                        else if row == midRow { pixel(col, row, green, 0.40) }
-                        else if row < nearRow { pixel(col, row, green, 0.24) }
-                        else {
-                            let stripe = (col / 3) % 2 == 0
-                            pixel(col, row, green, row == nearRow ? 0.42 : (stripe ? 0.34 : 0.26))
-                        }
-                    }
-                }
-                // 两棵剪影松树
-                for spot in [0.07, 0.93] {
-                    let c = Int(Double(cols) * spot)
-                    let base = Int(far(Double(c)).rounded()) + 1
-                    for i in 0..<9 {
-                        let half = i < 2 ? 0 : (i < 5 ? 1 : 2)
-                        for dc in -half...half { pixel(c + dc, base - 9 + i, nightSky, 0.92) }
-                    }
-                    pixel(c, base, nightSky, 0.92); pixel(c, base + 1, nightSky, 0.92)
-                }
-                // 草地上的三粒萤火：中心亮，四周一圈很淡的光
-                for (idx, spot) in [0.20, 0.44, 0.63].enumerated() {
-                    let c = Int(Double(cols) * spot) + ((tick + idx) % 3) - 1
-                    let r = Int(near(Double(c)).rounded()) + 3 + (idx % 2)
-                    pixel(c, r, accent, 0.95)
-                    for (dc, dr) in [(-1, 0), (1, 0), (0, -1), (0, 1)] { pixel(c + dc, r + dr, accent, 0.18) }
-                }
-            } else if hasContent {
-                // 天空：顶部两档极淡的色带
-                for row in 0..<rows {
-                    let tone: Double = row < 3 ? 0.055 : row < 8 ? 0.028 : 0
-                    if tone > 0 { for col in 0..<cols { pixel(col, row, accent, tone) } }
-                }
-                // 太阳与两圈光晕
-                let sunCol = Int(Double(cols) * 0.78) + Int(tick % 3)
-                let sunRow = 5
-                for row in 0..<min(rows, 13) {
-                    for col in 0..<cols {
-                        let dx = Double(col - sunCol), dy = Double(row - sunRow) * 1.08
-                        let dist = sqrt(dx * dx + dy * dy)
-                        if dist <= 2.15 { pixel(col, row, green, 0.92) }
-                        else if dist <= 3.5 { pixel(col, row, green, 0.32) }
-                        else if dist <= 5.0, (col + row) % 2 == 0 { pixel(col, row, green, 0.14) }
-                    }
-                }
-                // 两朵扁平的云：亮色纸白，暗色淡白
-                let cloud = colorScheme == .dark ? ink : TalkTuckTheme.surface
-                for (c0, r0, w) in [(Int(Double(cols) * 0.14), 4, 9), (Int(Double(cols) * 0.44), 2, 6)] {
-                    for i in 0..<w {
-                        pixel(c0 + i, r0, cloud, colorScheme == .dark ? 0.08 : 0.92)
-                        if i > 0 && i < w - 2 { pixel(c0 + i, r0 + 1, cloud, colorScheme == .dark ? 0.08 : 0.92) }
-                        if i > 2 && i < w - 4 { pixel(c0 + i, r0 - 1, cloud, colorScheme == .dark ? 0.08 : 0.92) }
-                    }
-                }
-                // 两只很小的鸟
-                for (c, r) in [(Int(Double(cols) * 0.35), 5), (Int(Double(cols) * 0.39), 4)] {
-                    pixel(c - 1, r, ink, 0.36); pixel(c, r + 1, ink, 0.36); pixel(c + 1, r, ink, 0.36)
-                }
-                // 远山、近山、草地
-                for col in 0..<cols {
-                    let farRow = Int(far(Double(col)).rounded())
-                    let midRow = Int(mid(Double(col)).rounded())
-                    let nearRow = Int(near(Double(col)).rounded())
-                    for row in farRow..<rows {
-                        if row == farRow { pixel(col, row, accent, 0.30) }
-                        else if row < midRow { pixel(col, row, accent, 0.15) }
-                        else if row == midRow { pixel(col, row, green, 0.52) }
-                        else if row < nearRow { pixel(col, row, green, 0.34) }
-                        else {
-                            let stripe = (col / 3) % 2 == 0
-                            pixel(col, row, green, row == nearRow ? 0.74 : (stripe ? 0.66 : 0.56))
-                        }
-                    }
-                }
-                // 远山上的三棵松树
-                for spot in [0.07, 0.27, 0.93] {
-                    let c = Int(Double(cols) * spot)
-                    let base = Int(far(Double(c)).rounded()) + 1
-                    for i in 0..<9 {
-                        let half = i < 2 ? 0 : (i < 5 ? 1 : 2)
-                        for dc in -half...half { pixel(c + dc, base - 9 + i, green, 0.78) }
-                    }
-                    pixel(c, base, ink, 0.55); pixel(c, base + 1, ink, 0.55)
-                }
-                // 草地上的三朵五瓣小花
-                for spot in [0.20, 0.42, 0.60] {
-                    let c = Int(Double(cols) * spot) + (tick % 3) - 1
-                    let head = Int(near(Double(c)).rounded()) + 3
-                    for r in (head + 1)...min(rows - 1, head + 4) { pixel(c, r, green, 0.95) }
-                    pixel(c, head - 1, quiet, 0.96); pixel(c, head + 1, quiet, 0.96)
-                    pixel(c - 1, head, quiet, 0.96); pixel(c + 1, head, quiet, 0.96)
-                    pixel(c, head, accent, 1)
-                }
-            } else {
-                // 空态：灰度铅笔稿的地平线
-                for col in 0..<cols {
-                    let farRow = Int(ridge(Double(col), base: 15.6, amp: 1.4, phase: 0.7).rounded())
-                    let nearRow = Int(ridge(Double(col), base: 19.4, amp: 0.8, phase: 1.9).rounded())
-                    for row in farRow..<rows {
-                        if row == farRow { pixel(col, row, muted, 0.42) }
-                        else if row < nearRow { pixel(col, row, border, 0.32) }
-                        else { pixel(col, row, border, 0.58) }
-                    }
-                }
-            }
         }
     }
 }

@@ -1538,5 +1538,22 @@
   "已配置": "Configured",
   "模型": "Model",
   "移除 Key": "Remove key",
-  "当前已启用": "Currently enabled"
+  "当前已启用": "Currently enabled",
+  "打开每日回顾": "Open daily review",
+  "重要事项": "Highlights",
+  "其他值得记住": "Worth remembering",
+  "{0} 前": "By {0}",
+  "部分录音仍在同步、转写或等待恢复，完成后继续整理。": "Some recordings are still syncing, transcribing, or awaiting recovery. The review will update once they finish.",
+  "录制 {0}": "Recorded {0}",
+  "{0} 项重点": "{0} highlights",
+  "返回概览": "Back to Overview",
+  "每日回顾": "Daily Review",
+  "待办": "To-dos",
+  "这次回顾暂无重点内容。": "No highlights in this review yet.",
+  "有录音的当天，这里会出现当天的回顾。": "Days with recordings will show their review here.",
+  "合上今天": "CLOSE TODAY",
+  "今天到这里。": "That's all for today.",
+  "明天继续。": "See you tomorrow.",
+  "已收好": "TUCKED IN",
+  "{0} 的回顾已收好": "{0} review is tucked in"
 }
