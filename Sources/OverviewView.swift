@@ -232,12 +232,16 @@ struct OverviewView: View {
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
             // 与每日回顾页同一张像素场景（iPhone 首页卡同一策略：不显影，只播放云、鸟、行人等动态）。
             // 原始画格是 2:1，概览卡按 2:1 完整展示整幅场景，不再压成固定 156pt 高裁掉天空和地面。
+            // 窗口拉大时限制场景最大宽度（520×260），居中留出卡片底色的边距，避免整卡被图像撑得过大。
             DailySceneView(scene: LittleTDailyScene.resolved(nil, day: key, previous: [],
                                                              recordingHours: dayRecords.map { calendar.component(.hour, from: $0.created) }),
                            seed: key, detail: false, hasContent: hasContent, cropRatio: 2)
                 .aspectRatio(2, contentMode: .fit)
+                .frame(maxWidth: 520)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .frame(maxWidth: .infinity)
-                .clipped()
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
                 .overlay(alignment: .topLeading) {
                     if !hasContent {
                         Text(L10n.text(selectedDayIsToday ? "正在等待今天的第一段声音" : "还没有内容"))
