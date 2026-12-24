@@ -173,18 +173,19 @@ struct OverviewView: View {
 
     // MARK: 今日回顾（iPhone 的回顾卡：标题 + 一句回顾 + 像素场景图）
 
+    private var reviewDigest: DailyReviewDigest {
+        DailyReviewDigest(day: selectedDay, records: dayRecords, synced: state.syncediPhoneReview(for: selectedDay))
+    }
     private var reviewHeadline: String {
-        if dayRecords.isEmpty {
+        let digest = reviewDigest
+        guard digest.hasContent, !digest.headline.isEmpty else {
             return L10n.text(selectedDayIsToday ? "今天的足迹还没开始" : "这一天没有痕迹")
         }
-        if let summary = dayRecords.reversed().compactMap({ $0.summary }).first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-            // 摘要以富文本 HTML 保存，卡片上只显示纯文本的第一段。
-            if let lead = ReviewText.lead(summary) { return lead }
-        }
-        return L10n.format("今天记录了 {0} 段声音", String(dayRecords.count))
+        return digest.headline
     }
     private var reviewFooter: String {
         if dayRecords.isEmpty {
+            if reviewDigest.hasContent { return L10n.text("来自 iPhone") }
             return L10n.text(selectedDayIsToday ? "开始录音后，这里会整理出今天的回顾。" : "换个日期，或者回到今天。")
         }
         return L10n.format("共 {0} 段录音 · 总时长 {1}", String(dayRecords.count), recordingDurationText(dayDuration))
@@ -196,7 +197,7 @@ struct OverviewView: View {
 
     @ViewBuilder
     private var reviewCard: some View {
-        let hasContent = !dayRecords.isEmpty
+        let hasContent = reviewDigest.hasContent
         Group {
             if hasContent {
                 Button { openReview(selectedDay) } label: {
@@ -220,6 +221,7 @@ struct OverviewView: View {
 
     private func reviewCardSurface(hasContent: Bool) -> some View {
         let key = DailyReviewDigest.dayKey(for: selectedDay)
+        let digest = reviewDigest
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
@@ -240,8 +242,7 @@ struct OverviewView: View {
             // 与每日回顾页同一张像素场景（不显影，只播放云、鸟、行人等动态）。
             // 标准尺寸 480×240：窗口小于标准宽度时整张场景等比缩小（2:1，不变形）；
             // 窗口大于标准宽度时高度保持 240pt、宽度随卡片横向拉伸铺满。
-            ReviewSceneBanner(scene: LittleTDailyScene.resolved(nil, day: key, previous: [],
-                                                               recordingHours: dayRecords.map { calendar.component(.hour, from: $0.created) }),
+            ReviewSceneBanner(scene: digest.scene,
                               seed: key, hasContent: hasContent)
                 .overlay(alignment: .topLeading) {
                     if !hasContent {

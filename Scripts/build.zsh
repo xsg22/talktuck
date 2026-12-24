@@ -31,6 +31,7 @@ compile_swift -O -swift-version 5 -target arm64-apple-macosx14.0 \
     Sources/AgentSchema.swift Sources/TalkTuckControl.swift Sources/AgentSetup.swift Native/AgentCLI/main.swift -o "$app/Contents/MacOS/talktuck"
 ditto Resources/AgentSkill "$app/Contents/Resources/AgentSkill"
 ditto Resources/Localization "$app/Contents/Resources/Localization"
+ditto Resources/ProviderLogos "$app/Contents/Resources/ProviderLogos"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp Resources/AppIcon.png "$app/Contents/Resources/AppIcon.png"
 mkdir -p "$app/Contents/Resources/Engine/ASR"

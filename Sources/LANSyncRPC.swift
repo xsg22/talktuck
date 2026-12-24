@@ -15,14 +15,17 @@ private struct LANSyncEnvelope: Codable {
     private let stagingRoot: URL?
     private let publish: ((LANSyncRecord, [URL]) async throws -> Void)?
     private let canReuse: ((LANSyncRecord) async throws -> Bool)?
+    private let publishDailyReviews: (([LANSyncDailyReview]) async throws -> Void)?
     private var receiver: LANSyncReceiver?
     private var receiving = false
     private var pending: (UUID, CheckedContinuation<Bool, Error>)?
     private var timer: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
 
-    init(channel: LANSyncChannel, stagingRoot: URL? = nil, canReuse: ((LANSyncRecord) async throws -> Bool)? = nil, publish: ((LANSyncRecord, [URL]) async throws -> Void)? = nil) {
+    init(channel: LANSyncChannel, stagingRoot: URL? = nil, canReuse: ((LANSyncRecord) async throws -> Bool)? = nil, publish: ((LANSyncRecord, [URL]) async throws -> Void)? = nil,
+         publishDailyReviews: (([LANSyncDailyReview]) async throws -> Void)? = nil) {
         self.channel = channel; self.stagingRoot = stagingRoot; self.publish = publish; self.canReuse = canReuse
+        self.publishDailyReviews = publishDailyReviews
         channel.receive = { [weak self] data in self?.handle(data) }
     }
 
@@ -63,7 +66,37 @@ private struct LANSyncEnvelope: Codable {
             if accepted { pending.1.resume(returning: envelope.reuseAudio == true) } else { pending.1.resume(throwing: Failure.rejected) }
             return
         }
-        guard let command = envelope.request, envelope.accepted == nil, let stagingRoot, let publish, !receiving else {
+        guard let command = envelope.request, envelope.accepted == nil, !receiving else {
+            channel.stop(); cancel(); return
+        }
+        if command.kind == .dailyReview {
+            // Daily reviews do not pass through the recording staging area; one
+            // validated batch is published atomically by the caller.
+            guard let publishDailyReviews else { channel.stop(); cancel(); return }
+            receiving = true
+            receiveTask = Task { [weak self] in
+                var accepted = false
+                do {
+                    guard command.index == 0, command.offset == 0, command.final,
+                          !command.bytes.isEmpty, command.bytes.count <= 128 * 1024 else { throw LANSyncFailure.invalidManifest }
+                    let batch = try JSONDecoder().decode(LANSyncDailyReviewBatch.self, from: command.bytes)
+                    try batch.validate()
+                    try Task.checkCancellation()
+                    try await publishDailyReviews(batch.reviews)
+                    accepted = true
+                } catch { accepted = false }
+                guard let self else { return }
+                guard !Task.isCancelled else { self.receiving = false; return }
+                self.receiveTask = nil
+                self.receiving = false
+                do {
+                    let reply = try JSONEncoder().encode(LANSyncEnvelope(id: envelope.id, request: nil, accepted: accepted, reuseAudio: nil))
+                    try self.channel.send(reply)
+                } catch { self.channel.stop(); self.cancel() }
+            }
+            return
+        }
+        guard let stagingRoot, let publish else {
             channel.stop(); cancel(); return
         }
         if receiver == nil { receiver = LANSyncReceiver(root: stagingRoot, canReuse: canReuse, publish: publish) }

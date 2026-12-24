@@ -7,6 +7,7 @@ cp Resources/ASRModels.json .build/TalkTuckAgentPreview.app/Contents/Resources/
 cp Docs/design-v2/manifest.json .build/TalkTuckAgentPreview.app/Contents/Resources/UIPages.json
 ditto Resources/AgentSkill .build/TalkTuckAgentPreview.app/Contents/Resources/AgentSkill
 ditto Resources/Localization .build/TalkTuckAgentPreview.app/Contents/Resources/Localization
+ditto Resources/ProviderLogos .build/TalkTuckAgentPreview.app/Contents/Resources/ProviderLogos
 xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 Sources/AgentSchema.swift Sources/TalkTuckControl.swift Sources/AgentSetup.swift Native/AgentCLI/main.swift -o .build/TalkTuckAgentPreview.app/Contents/MacOS/talktuck
 python3 - <<'PY'
 from pathlib import Path

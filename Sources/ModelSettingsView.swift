@@ -27,6 +27,8 @@ struct ModelSettingsPage<Content: View>: View {
     let subtitle: String
     let tabs: [ModelSettingsTab]
     @Binding var tab: ModelSettingsTab
+    /// 当前有模型处于启用状态的分节；对应分节标题旁显示「已启用」标记，便于进入页面就看出哪个模型在用。
+    var activeTabs: Set<ModelSettingsTab> = []
     @ViewBuilder let content: () -> Content
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -37,10 +39,19 @@ struct ModelSettingsPage<Content: View>: View {
             HStack(spacing: 4) {
                 ForEach(tabs, id: \.self) { item in
                     let selected = tab == item
+                    let hasActive = activeTabs.contains(item)
                     Button { tab = item } label: {
                         HStack(spacing: 6) {
                             Image(systemName: item.symbol).font(.system(size: 11, weight: .semibold))
                             Text(item.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                            if hasActive {
+                                Text(L10n.text("已启用"))
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(TalkTuckTheme.accent)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(TalkTuckTheme.accent.opacity(0.1), in: Capsule())
+                                    .accessibilityIdentifier("model-tab-active-" + item.rawValue)
+                            }
                         }
                         .foregroundStyle(selected ? TalkTuckTheme.ink : TalkTuckTheme.muted)
                         .padding(.horizontal, 13).padding(.vertical, 7)
@@ -48,6 +59,7 @@ struct ModelSettingsPage<Content: View>: View {
                         .contentShape(Capsule())
                     }.buttonStyle(.plain).focusEffectDisabled()
                         .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityLabel(hasActive ? L10n.format("{0}，{1}", item.title, L10n.text("已启用")) : item.title)
                         .accessibilityIdentifier("model-tab-" + item.rawValue)
                 }
                 Spacer(minLength: 0)
@@ -65,34 +77,87 @@ struct ModelSettingsPage<Content: View>: View {
 
 // MARK: - 文本模型
 
+/// 与 iPhone 一致的小节标题（API 接入 / 订阅接入 / 按量付费 API / 订阅套餐）。
+private func modelSectionTitle(_ text: String) -> some View {
+    Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted)
+        .padding(.horizontal, 4).padding(.top, 4)
+}
+
+private func modelFooter(_ text: String) -> some View {
+    Text(text).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 4).padding(.top, 2)
+}
+
 struct TextModelSettingsView: View {
     @ObservedObject var state: AppState
+    @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject private var cloud = CloudModelSettings.shared
     @ObservedObject private var localModels = SharedModelStores.optionalModels
     @State private var tab: ModelSettingsTab
+    @State private var detailProvider: CloudTextProvider?
+    @State private var customDetail: CustomDetailRoute?
     @State private var didRefresh = false
+
+    private enum CustomDetailRoute: Equatable {
+        case list
+        case editor(UUID?)
+    }
 
     init(state: AppState, initialTab: ModelSettingsTab = .local) {
         self.state = state
         _tab = State(initialValue: initialTab)
     }
 
+    private var languageCode: String { appLanguage.effective == .english ? "en" : "zh" }
+
+    /// 与「同时只能有一个文本模型启用」一致：本地优先，其次云端 API（含自定义提供商）或云端订阅。
+    private var activeTabs: Set<ModelSettingsTab> {
+        if localModels.activeID != nil { return [.local] }
+        if cloud.enabledCustomTextProvider != nil { return [.api] }
+        if let provider = cloud.enabledTextProvider { return [provider.isSubscription ? .subscription : .api] }
+        return []
+    }
+
     var body: some View {
-        ModelSettingsPage(title: L10n.text("文本模型"), subtitle: L10n.text("整理、总结与问答使用的文本模型：可以装在本机，也可以使用云端 API 或订阅套餐。"),
-                          tabs: ModelSettingsTab.allCases, tab: $tab) {
-            switch tab {
-            case .local:
-                LocalTextModelSection(store: localModels, cloud: cloud)
-            case .api:
-                TalkTuckInfo(text: L10n.text("Key 保存在这台 Mac 的登录钥匙串，只在调用对应服务商时使用。"))
-                ForEach(CloudTextProvider.apiProviders) { provider in
-                    CloudKeyRow(settings: cloud, spec: textSpec(provider))
+        Group {
+            if let provider = detailProvider {
+                CloudProviderDetailView(settings: cloud, localModels: localModels, provider: provider,
+                                        backTitle: tab.title, onBack: { detailProvider = nil })
+            } else if let customDetail {
+                switch customDetail {
+                case .list:
+                    CloudCustomProviderListView(settings: cloud, backTitle: tab.title,
+                                                onBack: { self.customDetail = nil },
+                                                onEdit: { self.customDetail = .editor($0) })
+                case .editor(let id):
+                    CloudCustomProviderEditorView(settings: cloud, existingID: id, backTitle: L10n.text("自定义提供商"),
+                                                  onBack: { self.customDetail = .list },
+                                                  onDeleted: { self.customDetail = .list })
+                        .id(id?.uuidString ?? "new-custom-provider")
                 }
-            case .subscription:
-                Text(L10n.text("订阅套餐专属 Key")).font(AppTypography.heading).foregroundStyle(TalkTuckTheme.ink).padding(.top, 6)
-                TalkTuckInfo(text: L10n.text("订阅套餐需要专属 Key；套餐支持的模型和使用范围以服务商为准。其他聊天会员不一定包含应用调用额度。"))
-                ForEach(CloudTextProvider.subscriptionProviders) { provider in
-                    CloudKeyRow(settings: cloud, spec: textSpec(provider))
+            } else {
+                ModelSettingsPage(title: L10n.text("文本模型"), subtitle: L10n.text("整理、总结与问答使用的文本模型：可以装在本机，也可以使用云端 API 或订阅套餐。"),
+                                  tabs: ModelSettingsTab.allCases, tab: $tab, activeTabs: activeTabs) {
+                    switch tab {
+                    case .local:
+                        LocalTextModelSection(store: localModels, cloud: cloud)
+                    case .api:
+                        modelSectionTitle(L10n.text("API 接入"))
+                        ForEach(CloudTextProvider.orderedAPIProviders(language: languageCode)) { provider in
+                            CloudProviderListRow(settings: cloud, localModels: localModels, provider: provider,
+                                                 onOpen: { detailProvider = provider })
+                        }
+                        CloudCustomProviderEntryRow(settings: cloud) { customDetail = .list }
+                        modelFooter(L10n.text("选择一个已配置的提供商，用于总结、问答和自动标题。百炼使用中国北京地域；各服务商按其账户计费并处理发送的文字。"))
+                    case .subscription:
+                        modelSectionTitle(L10n.text("订阅接入"))
+                        ForEach(CloudTextProvider.orderedSubscriptionProviders(language: languageCode)) { provider in
+                            CloudProviderListRow(settings: cloud, localModels: localModels, provider: provider,
+                                                 onOpen: { detailProvider = provider })
+                        }
+                        modelFooter(L10n.text("订阅套餐需要专属 Key；套餐支持的模型和使用范围以服务商为准。其他聊天会员不一定包含应用调用额度。"))
+                    }
                 }
             }
         }
@@ -100,20 +165,18 @@ struct TextModelSettingsView: View {
             guard !didRefresh else { return }
             didRefresh = true
             await localModels.refreshInstalled()
-            if localModels.activeID != nil { cloud.setTextEnabled(nil) }
         }
-    }
-
-    private func textSpec(_ provider: CloudTextProvider) -> CloudKeySpec {
-        CloudKeySpec(id: "text-" + provider.rawValue, title: provider.displayName, detail: provider.detail, symbol: provider.isSubscription ? "creditcard" : "key",
-                     kind: .text(provider.keyID), keyURL: provider.keyURL, accepts: provider.accepts, hint: provider.credentialHint,
-                     models: provider.models, model: cloud.model(for: provider), setModel: { cloud.setModel($0, for: provider) },
-                     isActive: cloud.textEnabled == provider.rawValue, enableTitle: L10n.text("设为当前文本模型"),
-                     onEnable: {
-                         localModels.disable()
-                         cloud.setTextEnabled(provider)
-                     },
-                     onDisable: { cloud.setTextEnabled(nil) })
+        .onAppear {
+            guard detailProvider == nil, customDetail == nil,
+                  let expand = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_EXPAND_PROVIDER"], !expand.isEmpty else { return }
+            let raw = expand.hasPrefix("text-") ? String(expand.dropFirst("text-".count)) : expand
+            switch raw {
+            case "custom": customDetail = .list
+            case "custom-new": customDetail = .editor(nil)
+            case "custom-edit": customDetail = .editor(cloud.customProviders.first?.id)
+            default: detailProvider = CloudTextProvider(rawValue: raw)
+            }
+        }
     }
 }
 
@@ -210,177 +273,72 @@ struct LocalTextModelSection: View {
 struct SpeechModelSettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject private var cloud = CloudModelSettings.shared
+    @ObservedObject private var appLanguage = AppLanguage.shared
     @State private var tab: ModelSettingsTab
+    @State private var detailProvider: CloudSpeechProvider?
 
     init(state: AppState, initialTab: ModelSettingsTab = .local) {
         self.state = state
         _tab = State(initialValue: initialTab)
     }
 
-    var body: some View {
-        ModelSettingsPage(title: L10n.text("语音模型"), subtitle: L10n.text("实时转写与最终转录使用的语音识别模型：可下载到本机，也可以使用云端 API 或订阅套餐。"),
-                          tabs: ModelSettingsTab.allCases, tab: $tab) {
-            switch tab {
-            case .local:
-                ASRModelSetupView(store: state.speechModels)
-            case .api:
-                TalkTuckInfo(text: L10n.text("Key 保存在这台 Mac 的登录钥匙串，只在调用对应服务商时使用。"))
-                ForEach(CloudSpeechProvider.apiProviders) { provider in
-                    CloudKeyRow(settings: cloud, spec: speechSpec(provider))
-                }
-            case .subscription:
-                Text(L10n.text("订阅套餐专属 Key")).font(AppTypography.heading).foregroundStyle(TalkTuckTheme.ink).padding(.top, 6)
-                TalkTuckInfo(text: L10n.text("订阅套餐需要专属 Key；套餐支持的模型和使用范围以服务商为准。"))
-                ForEach(CloudSpeechProvider.subscriptionProviders) { provider in
-                    CloudKeyRow(settings: cloud, spec: speechSpec(provider))
-                }
-            }
+    /// 与「同时只能有一个语音模型启用」一致：云端只认唯一启用的服务商；未启用云端且本地已就绪时是本地。
+    private var activeTabs: Set<ModelSettingsTab> {
+        if let provider = cloud.enabledSpeechProvider {
+            return [CloudSpeechProvider.subscriptionProviders.contains(provider) ? .subscription : .api]
         }
+        return state.speechModels.ready ? [.local] : []
     }
-
-    private func speechSpec(_ provider: CloudSpeechProvider) -> CloudKeySpec {
-        CloudKeySpec(id: "speech-" + provider.rawValue, title: provider.title, detail: provider.detail, symbol: provider.isSubscription ? "creditcard" : "key",
-                     kind: .speech(provider.rawValue), keyURL: provider.keyURL, accepts: provider.accepts, hint: provider.credentialHint,
-                     models: [], model: nil, setModel: nil,
-                     isActive: cloud.speechEnabled == provider.rawValue, enableTitle: L10n.text("设为当前语音模型"),
-                     onEnable: { cloud.setSpeechEnabled(provider) },
-                     onDisable: { cloud.setSpeechEnabled(nil) })
-    }
-}
-
-// MARK: - 云端服务商 Key 行
-
-struct CloudKeySpec: Identifiable {
-    let id: String
-    let title: String
-    let detail: String
-    let symbol: String
-    let kind: CloudKeyStore.Kind
-    let keyURL: URL
-    let accepts: (String) -> Bool
-    let hint: String?
-    let models: [String]
-    let model: String?
-    let setModel: ((String) -> Void)?
-    let isActive: Bool
-    let enableTitle: String
-    let onEnable: () -> Void
-    let onDisable: () -> Void
-}
-
-struct CloudKeyRow: View {
-    @ObservedObject private var appLanguage = AppLanguage.shared
-    @ObservedObject var settings: CloudModelSettings
-    let spec: CloudKeySpec
-    @State private var expanded = false
-    @State private var draft = ""
-    @State private var notice: String?
-    @State private var noticeIsError = false
-    @State private var modelChoice = ""
-
-    private var stored: String? { settings.storedKey(spec.kind) }
-    private var hasKey: Bool { if let stored { return spec.accepts(stored) }; return false }
-    private var wrongFormat: Bool { stored != nil && !hasKey }
-    private var currentModel: String { modelChoice.isEmpty ? (spec.model ?? spec.models.first ?? "") : modelChoice }
 
     var body: some View {
-        TalkTuckCard(spacing: 0) {
-            HStack(spacing: 14) {
-                Image(systemName: spec.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(TalkTuckTheme.accent)
-                    .frame(width: 36, height: 36).background(TalkTuckTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(spec.title).font(AppTypography.body.weight(.medium)).foregroundStyle(TalkTuckTheme.ink)
-                    Text(spec.detail).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
+        Group {
+            if let provider = detailProvider {
+                CloudSpeechProviderDetailView(settings: cloud, provider: provider, backTitle: tab.title, onBack: { detailProvider = nil })
+            } else {
+                ModelSettingsPage(title: L10n.text("语音模型"), subtitle: L10n.text("实时转写与最终转录使用的语音识别模型：可下载到本机，也可以使用云端 API 或订阅套餐。"),
+                                  tabs: ModelSettingsTab.allCases, tab: $tab, activeTabs: activeTabs) {
+                    switch tab {
+                    case .local:
+                        ASRModelSetupView(store: state.speechModels)
+                    case .api:
+                        sectionTitle(L10n.text("按量付费 API"))
+                        ForEach(CloudSpeechProvider.apiProviders) { provider in
+                            CloudSpeechListRow(settings: cloud, provider: provider, onOpen: { detailProvider = provider })
+                        }
+                        footerStack([
+                            L10n.text("按实际用量计费。"),
+                            L10n.text("语音模型负责把录音转成文字。本地转写默认在本机完成；这里配置的云端服务只在你开始云端转写后接收音频。"),
+                            L10n.text("凭据仅保存在本机。")
+                        ])
+                    case .subscription:
+                        sectionTitle(L10n.text("订阅套餐"))
+                        ForEach(CloudSpeechProvider.subscriptionProviders) { provider in
+                            CloudSpeechListRow(settings: cloud, provider: provider, onOpen: { detailProvider = provider })
+                        }
+                        footerStack([L10n.text("使用套餐专属订阅 Key，按套餐额度扣减。")])
+                    }
                 }
-                Spacer(minLength: 12)
-                statusBadge
-                Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted)
             }
-            .contentShape(Rectangle())
-            .onTapGesture { expanded.toggle() }
-            .onAppear { if ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_EXPAND_PROVIDER"] == spec.id { expanded = true } }
-            if expanded {
-                Divider().overlay(TalkTuckTheme.border).padding(.vertical, 14)
-                editor
-            }
+        }
+        .onAppear {
+            guard detailProvider == nil,
+                  let expand = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_EXPAND_PROVIDER"], !expand.isEmpty else { return }
+            detailProvider = CloudSpeechProvider(rawValue: expand)
         }
     }
 
-    @ViewBuilder private var statusBadge: some View {
-        if spec.isActive {
-            Text(L10n.text("已启用")).font(.system(size: 11, weight: .semibold)).foregroundStyle(TalkTuckTheme.accent)
-                .padding(.horizontal, 8).padding(.vertical, 4).background(TalkTuckTheme.accent.opacity(0.1), in: Capsule())
-        } else if hasKey {
-            Text(L10n.text("已配置")).font(.system(size: 11, weight: .semibold)).foregroundStyle(TalkTuckTheme.positive)
-                .padding(.horizontal, 8).padding(.vertical, 4).background(TalkTuckTheme.positive.opacity(0.1), in: Capsule())
-        } else if wrongFormat {
-            Text(L10n.text("Key 格式不符")).font(.system(size: 11, weight: .semibold)).foregroundStyle(TalkTuckTheme.warning)
-                .padding(.horizontal, 8).padding(.vertical, 4).background(TalkTuckTheme.warning.opacity(0.1), in: Capsule())
-        } else {
-            Text(L10n.text("未配置")).font(.system(size: 11, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted)
-                .padding(.horizontal, 8).padding(.vertical, 4).background(TalkTuckTheme.quiet, in: Capsule())
-        }
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted)
+            .padding(.horizontal, 4).padding(.top, 4)
     }
 
-    private var editor: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !spec.models.isEmpty, let setModel = spec.setModel {
-                HStack(spacing: 12) {
-                    Text(L10n.text("模型")).font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.ink).frame(width: 72, alignment: .leading)
-                    TalkTuckChoicePicker(title: "模型", items: spec.models.map { ($0, $0) },
-                                         selection: Binding(get: { currentModel }, set: { modelChoice = $0; setModel($0) }))
-                        .frame(maxWidth: 420)
-                }
-            }
-            HStack(spacing: 10) {
-                SecureField(hasKey ? L10n.text("已保存 Key，输入新的可替换") : L10n.text("粘贴 API Key"), text: $draft)
-                    .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.ink)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
-                    .frame(maxWidth: 420)
-                    .onSubmit { save() }
-                    .accessibilityLabel(L10n.text("API Key"))
-                Button(L10n.text("保存 Key")) { save() }
-                    .buttonStyle(TalkTuckPrimaryButtonStyle())
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if stored != nil {
-                    Button(L10n.text("移除 Key")) { settings.removeKey(spec.kind); draft = ""; notice = nil }
-                }
-            }
-            if let hint = spec.hint {
-                Text(L10n.text(hint)).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
-            }
-            if let notice {
-                Text(L10n.text(notice)).font(.system(size: 12)).foregroundStyle(noticeIsError ? TalkTuckTheme.warning : TalkTuckTheme.positive)
+    private func footerStack(_ lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(lines, id: \.self) { line in
+                Text(line).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 12) {
-                if spec.isActive {
-                    Label(L10n.text("当前已启用"), systemImage: "checkmark.circle.fill").font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.accent)
-                    Button(L10n.text("停用")) { spec.onDisable() }
-                } else if hasKey {
-                    Button(spec.enableTitle) { spec.onEnable() }.buttonStyle(TalkTuckPrimaryButtonStyle())
-                }
-                Spacer(minLength: 8)
-                Button { NSWorkspace.shared.open(spec.keyURL) } label: {
-                    Text(L10n.text("前往服务商获取 Key ↗")).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.accent).underline()
-                }.buttonStyle(.plain)
-            }
-            .padding(.top, 2)
         }
-    }
-
-    private func save() {
-        let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return }
-        guard spec.accepts(value) else {
-            notice = spec.hint ?? L10n.text("Key 格式不符，请检查后重试。"); noticeIsError = true; return
-        }
-        if settings.saveKey(spec.kind, value) {
-            draft = ""; notice = L10n.text("Key 已保存到这台 Mac 的钥匙串。"); noticeIsError = false
-        } else {
-            notice = L10n.text("Key 保存失败，请重试。"); noticeIsError = true
-        }
+        .padding(.horizontal, 4).padding(.top, 2)
     }
 }

@@ -320,7 +320,7 @@ struct MainView: View {
         let calendar = Calendar.current
         let records = state.history.filter { calendar.isDate($0.created, inSameDayAs: day) }
         return DailyReviewPage(
-            digest: DailyReviewDigest(day: day, records: records),
+            digest: DailyReviewDigest(day: day, records: records, synced: state.syncediPhoneReview(for: day)),
             back: { reviewDay = nil },
             openRecord: { id in openLibraryRecord(id) })
     }
@@ -363,9 +363,9 @@ struct MainView: View {
                     Divider().overlay(TalkTuckTheme.border).padding(.vertical, 14).padding(.horizontal, 4)
                     railSectionTitle("模型与连接")
                     railButton("文本模型", symbol: "text.alignleft", active: utility == .textModels,
-                               dot: (localModels.activeID != nil || cloudModels.textEnabled != nil) ? nil : TalkTuckTheme.warning) { utility = .textModels }
+                               dot: (localModels.activeID != nil || cloudModels.enabledTextProvider != nil || cloudModels.enabledCustomTextProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .textModels }
                     railButton("语音模型", symbol: "waveform", active: utility == .speechModels,
-                               dot: (state.speechModels.ready || cloudModels.speechEnabled != nil) ? nil : TalkTuckTheme.warning) { utility = .speechModels }
+                               dot: (state.speechModels.ready || cloudModels.enabledSpeechProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .speechModels }
                     railButton("第三方账号", symbol: "link", active: utility == .accounts) { utility = .accounts }
                 }
             }

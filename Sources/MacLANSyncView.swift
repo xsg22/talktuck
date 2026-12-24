@@ -8,7 +8,7 @@ struct MacLANSyncView: View {
         VStack(alignment: .leading, spacing: 16) {
             TalkTuckPageHeader(title: L10n.text("从 iPhone 同步"), subtitle: L10n.text("在 iPhone 的设置中打开“同步到 Mac”。")) { EmptyView() }
             TalkTuckCard {
-                Text(L10n.text("录音、转录和摘要将复制到此 Mac；Mac 上的修改会保留。"))
+                Text(L10n.text("录音、转录、摘要和每日回顾将复制到此 Mac；Mac 上的修改会保留。"))
                 Text(L10n.text(channel.status)).foregroundStyle(.secondary)
                 if channel.ready { Text(L10n.text(state.lanSyncMessage)).foregroundStyle(.secondary) }
                 if let code = channel.code, !channel.ready {

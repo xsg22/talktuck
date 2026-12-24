@@ -4,6 +4,7 @@ cd "${0:A:h:h}"
 app="$PWD/.build/LocalizationTests.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 ditto Resources/Localization "$app/Contents/Resources/Localization"
+ditto Resources/ProviderLogos "$app/Contents/Resources/ProviderLogos"
 python3 - <<'PY'
 from pathlib import Path
 import plistlib

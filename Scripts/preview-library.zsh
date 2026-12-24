@@ -21,6 +21,7 @@ xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 \
 cp Resources/ASRModels.json "$app/Contents/Resources/"
 ditto Resources/AgentSkill "$app/Contents/Resources/AgentSkill"
 ditto Resources/Localization "$app/Contents/Resources/Localization"
+ditto Resources/ProviderLogos "$app/Contents/Resources/ProviderLogos"
 if [[ -L "$app/Contents/Resources/Engine" ]]; then unlink "$app/Contents/Resources/Engine"; fi
 if [[ ! -d "$app/Contents/Resources/Engine" ]]; then
     cp -cR /Applications/TalkTuck.app/Contents/Resources/Engine "$app/Contents/Resources/Engine"

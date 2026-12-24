@@ -107,7 +107,8 @@ struct DailyReviewDeadline: Identifiable {
     let id: String
     let title: String
     let meta: String
-    let recordID: UUID
+    /// 指向本机一条可打开的录音；同步来的回顾里某条待办没有对应录音时为 nil。
+    let recordID: UUID?
     let timeText: String
     let dateText: String
 }
@@ -116,7 +117,7 @@ struct DailyReviewItem: Identifiable {
     let id: String
     let title: String
     let text: String
-    let recordID: UUID
+    let recordID: UUID?
     let timeText: String
     let dateText: String
 }
@@ -128,8 +129,12 @@ struct DailyReviewChapter: Identifiable {
 }
 
 struct DailyReviewDigest {
+    /// 内容来源：已配对 iPhone 同步来的每日回顾，或用本机录音推导的回顾。
+    enum Origin { case local, iphone }
+
     let day: Date
     let dayKey: String
+    let origin: Origin
     let scene: LittleTDailyScene
     let hasContent: Bool
     let records: [MeetingRecord]
@@ -137,12 +142,14 @@ struct DailyReviewDigest {
     let highlightCount: Int
     let headline: String
     let introduction: String?
+    let care: String?
     let notices: [String]
     let deadlines: [DailyReviewDeadline]
     let chapters: [DailyReviewChapter]
 
     static let importantChapterTitle = "重要事项"
     static let memoryChapterTitle = "其他值得记住"
+    static let questionsChapterTitle = "待跟进与确认"
 
     private static let keyFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -155,20 +162,82 @@ struct DailyReviewDigest {
         keyFormatter.string(from: day)
     }
 
-    init(day: Date, records: [MeetingRecord], calendar: Calendar = .current) {
+    private static func scene(from value: LANSyncDailyScene?) -> LittleTDailyScene? {
+        guard let value,
+              let mode = LittleTDailyScene.Mode(rawValue: value.mode),
+              let tone = LittleTDailyScene.Tone(rawValue: value.tone),
+              let weather = LittleTDailyScene.Weather(rawValue: value.weather) else { return nil }
+        return LittleTDailyScene(mode: mode, tone: tone, weather: weather, horizon: min(0.8, max(0.5, value.horizon)))
+    }
+
+    init(day: Date, records: [MeetingRecord], synced: LANSyncDailyReview? = nil, calendar: Calendar = .current) {
         let sorted = records.sorted { $0.created < $1.created }
         self.day = day
         self.records = sorted
-        self.hasContent = !sorted.isEmpty
         let key = Self.dayKey(for: day)
         self.dayKey = key
-
+        self.duration = sorted.reduce(0) { $0 + max(0, $1.duration) }
         // 与 iPhone 同一套确定性场景：当天的录音小时段多数决定昼夜色调。
         let hours = sorted.map { calendar.component(.hour, from: $0.created) }
-        let proposedScene = LittleTDailyScene.resolved(nil, day: key, previous: [], recordingHours: hours)
-        self.scene = proposedScene
+        let derivedScene = LittleTDailyScene.resolved(nil, day: key, previous: [], recordingHours: hours)
 
-        self.duration = sorted.reduce(0) { $0 + max(0, $1.duration) }
+        if let synced {
+            // 已配对 iPhone 同步来的每日回顾：展示 iPhone 写的那份，不重新加工文字。
+            self.origin = .iphone
+            self.scene = Self.scene(from: synced.scene) ?? derivedScene
+            let byID = Dictionary(sorted.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            func timeText(_ record: MeetingRecord) -> String {
+                record.created.formatted(.dateTime.hour().minute().locale(L10n.locale))
+            }
+            let headline = synced.headline?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let introduction = synced.introduction?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let care = synced.care?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.headline = headline.isEmpty ? (synced.items.first?.title ?? L10n.text("今天暂无可提炼的重点")) : headline
+            self.introduction = introduction.isEmpty ? nil : introduction
+            self.care = care.isEmpty ? nil : care
+            self.deadlines = synced.deadlines.map { deadline in
+                let record = deadline.recordingID.flatMap { byID[$0] }
+                return DailyReviewDeadline(
+                    id: "iphone-deadline-\(deadline.text)",
+                    title: deadline.text,
+                    meta: "",
+                    recordID: record?.id,
+                    timeText: record.map(timeText) ?? "",
+                    dateText: L10n.text("查看录音"))
+            }
+            let groups: [(id: String, title: String, sections: Set<String>)] = [
+                ("important", Self.importantChapterTitle, ["overview", "progress", "continuity", "decisions"]),
+                ("questions", Self.questionsChapterTitle, ["questions"]),
+                ("memory", Self.memoryChapterTitle, ["suggestions", "memory"]),
+            ]
+            var grouped = Array(repeating: [DailyReviewItem](), count: groups.count)
+            for (index, item) in synced.items.enumerated() {
+                let group = groups.firstIndex { $0.sections.contains(item.section) } ?? 0
+                let record = item.recordingIDs.compactMap { byID[$0] }.first
+                grouped[group].append(DailyReviewItem(
+                    id: "iphone-\(index)",
+                    title: item.title,
+                    text: item.text,
+                    recordID: record?.id,
+                    timeText: record.map(timeText) ?? "",
+                    dateText: L10n.text("查看录音")))
+            }
+            self.chapters = zip(groups, grouped).compactMap { spec, items in
+                items.isEmpty ? nil : DailyReviewChapter(id: spec.id, title: spec.title, items: items)
+            }
+            // 与 iPhone 的 epigraph 一致：重点数就是当天回顾的事项条数。
+            self.highlightCount = synced.items.count
+            let hasText = !headline.isEmpty || !introduction.isEmpty || !care.isEmpty || !synced.items.isEmpty || !synced.deadlines.isEmpty
+            self.hasContent = !sorted.isEmpty || hasText
+            let unfinished = sorted.contains { $0.status != .completed && $0.status != .recorded }
+            self.notices = unfinished ? [L10n.text("部分录音仍在同步、转写或等待恢复，完成后继续整理。")] : []
+            return
+        }
+
+        self.origin = .local
+        self.hasContent = !sorted.isEmpty
+        self.scene = derivedScene
+        self.care = nil
 
         // 摘要来源：优先当日最后一条带摘要的录音。
         let summarized = sorted.compactMap { record -> (record: MeetingRecord, paragraphs: [String])? in
@@ -279,11 +348,15 @@ struct DailyReviewPage: View {
 
     private var epigraph: String {
         guard digest.hasContent else { return "" }
-        var parts: [String] = [L10n.format("录制 {0}", L10n.format("{0} 分钟", String(max(1, Int((digest.duration / 60).rounded()))))) ]
-        if digest.duration < 60 && digest.duration > 0 {
-            parts[0] = L10n.format("录制 {0}", L10n.format("{0} 秒", String(max(1, Int(digest.duration.rounded())))))
+        var parts: [String] = []
+        if !digest.records.isEmpty {
+            var recorded = L10n.format("录制 {0}", L10n.format("{0} 分钟", String(max(1, Int((digest.duration / 60).rounded())))))
+            if digest.duration < 60 && digest.duration > 0 {
+                recorded = L10n.format("录制 {0}", L10n.format("{0} 秒", String(max(1, Int(digest.duration.rounded())))))
+            }
+            parts.append(recorded)
+            parts.append(L10n.format("{0} 条录音", String(digest.records.count)))
         }
-        parts.append(L10n.format("{0} 条录音", String(digest.records.count)))
         parts.append(L10n.format("{0} 项重点", String(digest.highlightCount)))
         return parts.joined(separator: "  ·  ")
     }
@@ -309,6 +382,7 @@ struct DailyReviewPage: View {
                             deadlinesBlock.padding(.top, 26)
                             noticesBlock.padding(.top, 22)
                             chaptersBlock.padding(.top, 26)
+                            careBlock.padding(.top, 26)
                             DailyReviewClosing(day: digest.day, dayKey: digest.dayKey, viewportHeight: viewport.size.height)
                                 .padding(.top, 46)
                         } else {
@@ -351,6 +425,14 @@ struct DailyReviewPage: View {
                 .keyboardShortcut(.cancelAction)
                 .help(L10n.text("返回概览"))
                 Spacer()
+                if digest.origin == .iphone {
+                    Text(L10n.text("来自 iPhone"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(TalkTuckTheme.muted)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(TalkTuckTheme.quiet, in: Capsule())
+                        .overlay(Capsule().stroke(TalkTuckTheme.border, lineWidth: 1))
+                }
             }
             Text(L10n.text("每日回顾"))
                 .font(.system(size: 14, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
@@ -434,7 +516,9 @@ struct DailyReviewPage: View {
                                     }
                                 }
                                 Spacer(minLength: 12)
-                                sourceButton(recordID: deadline.recordID, timeText: deadline.timeText)
+                                if let recordID = deadline.recordID {
+                                    sourceButton(recordID: recordID, timeText: deadline.timeText)
+                                }
                             }
                         }
                     }
@@ -515,10 +599,24 @@ struct DailyReviewPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            sourceButton(recordID: item.recordID, timeText: item.timeText, label: item.dateText)
-                .padding(.top, 2)
+            if let recordID = item.recordID {
+                sourceButton(recordID: recordID, timeText: item.timeText, label: item.dateText)
+                    .padding(.top, 2)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var careBlock: some View {
+        if let care = digest.care {
+            Text(care)
+                .font(.system(size: 13))
+                .lineSpacing(6)
+                .foregroundStyle(TalkTuckTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func sourceButton(recordID: UUID, timeText: String, label: String? = nil) -> some View {

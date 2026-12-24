@@ -200,6 +200,8 @@ final class AppState: ObservableObject {
     let notionAccount: NotionAccountConnection
     let feishuAccount: FeishuAccountConnection
     let cloudAccount: TalkTuckAccountStore
+    /// 已配对 iPhone 同步来的每日回顾；未配对时不读取（见 `syncediPhoneReview(for:)`）。
+    let dailyReviews: SyncedDailyReviews
     @Published private(set) var lanSyncMessage = "等待 iPhone 发送录音。"
     lazy var lanSyncChannel = LANSyncChannel(role: .receiver)
     private var lanSyncRPC: LANSyncRPC?
@@ -396,6 +398,8 @@ final class AppState: ObservableObject {
         storage = storageURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("TalkTuck", isDirectory: true)
         liveCacheBaseURL = storageURL
+        let syncedDailyReviews = SyncedDailyReviews(root: storage)
+        dailyReviews = syncedDailyReviews
         let personalHotwords = PersonalHotwords(root: storage)
         hotwords = personalHotwords
         hotwordSync = HotwordSync(hotwords: personalHotwords)
@@ -422,6 +426,7 @@ final class AppState: ObservableObject {
         }.store(in: &accountSubscriptions)
         hotwords.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &accountSubscriptions)
         hotwordSync.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &accountSubscriptions)
+        syncedDailyReviews.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &accountSubscriptions)
         dingTalkAccount.onProgress = { [weak self] message in
             self?.syncStatus = message
             self?.status = message
@@ -554,7 +559,19 @@ final class AppState: ObservableObject {
                 FeedbackDiagnostics.shared.record("lan-sync", "receive-failed")
                 throw error
             }
+        } publishDailyReviews: { [weak self] reviews in
+            guard let self else { throw MacLANSyncImporter.Failure.unavailable }
+            try self.dailyReviews.merge(reviews)
+            self.lanSyncMessage = "每日回顾已更新。"
+            FeedbackDiagnostics.shared.record("lan-sync", "daily-review-received", fields: ["schema": 1, "count": reviews.count])
         }
+    }
+
+    /// 已配对 iPhone 同步来的某天回顾；iPhone 未配对（或当天还没同步到回顾）时返回 nil，
+    /// 页面回落到用本机录音推导的 `DailyReviewDigest`。
+    func syncediPhoneReview(for day: Date) -> LANSyncDailyReview? {
+        guard !lanSyncChannel.trustedDevices.isEmpty else { return nil }
+        return dailyReviews.review(for: DailyReviewDigest.dayKey(for: day))
     }
 
     private func publishRecordingStatus() {
