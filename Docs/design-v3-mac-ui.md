@@ -1,4 +1,4 @@
-# macOS 端 UI 改版（design-v3）：Auday Desktop 的骨架 + TalkTuck iOS 的语气
+# macOS 端 UI 改版（design-v3）：Auday 的窗口骨架 + TalkTuck iOS 首页的叙事语法
 
 > 基线：`origin/main` @ `97138cc`（0.19.0）。分支 `codex/mac-ui-v3-20261224`。
 > 截图见 `Docs/design-v3/`。
@@ -7,10 +7,10 @@
 
 | 来源 | 借什么 | 不照搬什么 |
 | --- | --- | --- |
-| Auday Desktop（auday.cn/desktop） | 深炭黑窗口 + 内嵌圆角面板；侧栏 rail 分组（文字小标 + 图标行 + 底部服务卡）；衬线大号日期 + 一周日期条 + 24 小时柱；渐变「Daily reflection」主卡；胶囊控件 | 紫粉渐变与紫色主色；纯暗色界面 |
-| TalkTuck iOS（recordai） | 纸白 `#fff` / 墨黑 `#171614` / 浅灰 `#f4f3ef`；胶囊黑色主按钮；像素插画（PixelBloom 五瓣花）；「今日回顾」叙事；大号日期 | 纯黑白单调色（暗色用薄荷 `#b8d8c4` 做强调） |
+| Auday Desktop（auday.cn/desktop） | 深炭黑窗口 + 内嵌圆角面板；侧栏 rail 分组（文字小标 + 图标行 + 底部服务卡）；衬线字标与大号衬线数字；胶囊控件 | 周日历条、24 小时柱、渐变「Daily reflection」主卡；紫粉渐变与紫色主色；纯暗色界面 |
+| TalkTuck iOS（recordai） | 首页语法：日期头 + 右侧柱状图入口 →「今日回顾」卡（一句提炼 + 像素风景）→「今天的足迹」时间线 →「全部录音 ›」；纸白 `#fff` / 墨黑 `#171614` / 浅灰 `#f4f3ef`；胶囊黑色主按钮；空态文案「开始录音，记录今天值得留住的时刻。」 | 手机单列纵向信息流（桌面端把「使用概览」与「模型与同步」并排到右列）；纯黑白单调色 |
 
-所以：**明色 = TalkTuck iOS 的纸白墨黑（跨端联动），暗色 = Auday 的炭黑薄荷**。两套共用同一套语义 token，随系统外观切换。
+所以：**外壳是 Auday 的（rail + 内嵌圆角面板 + 衬线），内容是 TalkTuck iOS 首页的（日期、今日回顾、像素风景、足迹时间线）**；明色 = 纸白墨黑，暗色 = 炭黑薄荷，跨端一致。
 
 ## 2. 窗口结构
 
@@ -34,13 +34,16 @@
 - rail 底部「本地录音」服务卡对应 Auday 的 service status card：空闲时「开始新录音」；录音中其他页面查看时变「返回正在录音」；录音页内显示「正在录音」+ 计时（禁用）。
 - 原 `.toolbar` 里的「意见反馈」按钮移到 rail 的「模型与连接」分组（`FeedbackMailView` sheet 不变）。
 
-## 3. 概览页（OverviewView.swift）
+## 3. 概览页（OverviewView.swift）—— TalkTuck iOS 首页的桌面版
 
-1. **日期头**：衬线大号日期数字（Iowan Old Style 62pt）+ `2026年11月` + 星期 + 当天录音数 /「今天」；右侧搜索（⌘F，切到录音库并聚焦搜索框）、导入、开始新录音（胶囊主按钮）。
-2. **一周日期条**：`< 五 18 … 四 24 >` 7 个圆角日期块，选中 = 墨黑/白块，有录音的日子带小圆点；默认选中今天（今天没有录音则选最近有录音的一天，并翻到所在周）；左右箭头按周翻页。
-3. **24 小时柱**：当天每小时录音时长（8pt 圆头柱），0/6/12/18 刻度；空闲柱用 `barIdle`。
-4. **回顾主卡**：渐变底（`heroStart → heroEnd`）+ 像素五瓣花 `PixelBloom`（Canvas + Bayer 4×4 抖动）；标题取当天最新摘要的首句，无摘要时「记录了 N 段录音」，空态「把重要的事，留在今天。」；按钮「查看回顾」「全部录音」。
-5. **最近录音**（4 条，点击打开）+ **模型与同步**（语音识别 Qwen3-ASR 状态：已就绪 / 下载中 N% / 未下载；iPhone 同步：已配对 / 未配对，点击进设置）。
+1. **日期头**：衬线大号日期（Iowan Old Style 42pt，`M月d日`）+ 星期 + `‹ ›` 步进 + 「今天」胶囊（回到今天）；第二行是已录制统计（「今日已录制 20 分钟」/「当日已录制 …」/「今天还没有录音」）。右侧：柱状图圆按钮（`UsageBarsIcon`，对应 iPhone 首页日期右侧的使用概览入口，展开/收起右列「使用概览」卡）、搜索（⌘F，切到录音库并聚焦搜索框）、导入音频、开始新录音（胶囊主按钮）。
+2. **今日回顾卡**（`quiet` 底、22pt 圆角）：`sparkles` +「今日回顾」/「当日回顾」+ 右上 `arrow.up.right`；大号提炼标题（当天最新摘要的首句；无摘要时「今天记录了 N 段声音」；空态「今天的足迹还没开始」/「这一天没有痕迹」）；「共 N 段录音 · 总时长 …」；整卡点击打开当天最新一段；空态给「开始录音」主按钮。
+   - 卡底 `PixelHorizon`（156pt，26 行 × 6pt 网格、列数随宽度延展）：色带天空、太阳与两圈光晕、两朵云、两只小鸟、远山 / 近山 / 条纹草地、三棵松树、三朵五瓣小花（`quiet` 花瓣 + `accent` 花心）；空态退成灰度铅笔稿并叠「正在等待今天的第一段声音」胶囊。种子按日期变化，不同日子是不同的山脊线与太阳位置。
+3. **今天的足迹**（当日为「当日足迹」）：标题 + 「共 N 段」+ 右侧「全部录音 ›」；时间线（9pt 墨点 + 竖直 connector + `HH:mm`、标题、摘要首句 / 正文首行≤80 字、时长、星标），点击打开该录音。当天没有记录时显示「开始录音，记录今天值得留住的时刻。」，并附「最近的足迹」（最近 5 条，带日期）。
+4. **右列（304pt）**：
+   - **使用概览**（近 7 天）：7 根圆头柱（今天用 `primaryFill`，其余有记录用 `accent` 55%，无记录用 `barIdle`），下方星期首字与汇总「近 7 天 · N 段录音 · 总时长」，空态「近 7 天 · 还没有录音」。
+   - **模型与同步**：语音识别（Qwen3-ASR：已就绪 / 下载中 N% / 未下载 → 语音模型设置）；iPhone 同步（已配对 / 未配对 → 同步设置）。
+5. **默认日期**：今天有录音选今天；今天没有则选最近有录音的一天；点「今天」回今天。
 
 ## 4. 录音库页
 
@@ -69,6 +72,7 @@
 ## 6. 预览与验收
 
 - `Tests/UIPreview.swift` 新增环境变量：`TALKTUCK_PREVIEW_PAGE=<1…45>`、`TALKTUCK_PREVIEW_APPEARANCE=light|dark`、`TALKTUCK_PREVIEW_SECTION=概览|全部|星标|回收站`。
+- 预览隔离：演示录音的日期相对「今天」生成（今天 10:00），这样概览页的今日回顾、今天的足迹与近 7 天柱状图在任意一天验收都有内容；预览的 `LANSyncChannel` 使用内存态 `LANSyncTrustStore`（并种入一台已配对 iPhone），不访问登录钥匙串。
 - 构建：`zsh Scripts/preview-ui.zsh --build-only`；启动：`open -n --env TALKTUCK_PREVIEW_PAGE=2 --env TALKTUCK_PREVIEW_APPEARANCE=dark .build/TalkTuckAgentPreview.app`。
-- 已验证页面：1 首次使用、2 详情、3 星标、5 回收站、6/7 录音中、9 无麦克风、11 分析中、39 窄窗 1040；明/暗各一套。
-- `python3 Scripts/check-localization.py`：PASS（1205 literals / 1420 entries，新增 33 条英文）。
+- 已验证页面：1 概览·首次使用、2 概览/录音库详情、3 星标、5 回收站、6/7 录音中、9 无麦克风、11 分析中、39 窄窗 1040；明/暗各一套。本次入库截图：`overview-light.png`、`overview-dark.png`、`overview-first-run-light.png`、`library-light.png`、`library-dark.png`、`recording-dark.png`。
+- `python3 Scripts/check-localization.py`：PASS（1216 literals / 1444 entries；本轮新增 24 条英文）。

@@ -36,7 +36,7 @@ import CryptoKit
             ]
             var record = MeetingRecord(id: demoID, title: "产品周会", text: paragraphs.joined(separator: "\n"), duration: 1234, status: .completed)
             record.summary = "本次产品周会同步了设计、开发和用户反馈的进展。团队确认新版首页方案，本周完成交付；下个迭代将重点优化离线使用和文件管理体验。\n\n## 关键要点\n- 新版首页方案已通过评审\n- 用户体系重构完成80%\n- 优先解决离线体验与文件管理问题"
-            record.created = Date(timeIntervalSince1970: 1793498400)
+            record.created = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: Date()) ?? Date()
             record.isStarred = true
             record.notes = "重点确认：\n• 本周设计交付时间\n• 离线体验验证范围"
             record.actionItems = [MeetingActionItem(title: "完成设计交付", assignee: "设计组", dueDate: Date(timeIntervalSince1970: 1793955600)), MeetingActionItem(title: "验证离线流程", assignee: "测试组", dueDate: Date(timeIntervalSince1970: 1793869200)), MeetingActionItem(title: "整理用户反馈", assignee: "产品组", dueDate: Date(timeIntervalSince1970: 1793696400))]
@@ -136,12 +136,18 @@ import CryptoKit
             notionConnection: NotionAccountConnection(store: notionStore, defaults: defaults, metadataNamespace: namespace))
         previewState.select(demoID)
         previewState.playbackVolume = 0
+        // Preview never touches the login keychain: the trust store stays in memory and the demo
+        // channel is seeded with one paired iPhone so the overview's sync card has real states.
+        let previewTrust = LANSyncTrustStore(memoryOnly: true)
+        _ = previewTrust.save(id: UUID(), name: "iPhone", secret: Data(repeating: 7, count: 32))
+        previewState.lanSyncChannel = LANSyncChannel(role: .receiver, trust: previewTrust)
         mini = MiniRecordingController(state: previewState, defaults: defaults)
         coldState = AppState(storageURL: root.appendingPathComponent("FirstUse"), connectionNamespace: namespace + "cold",
             speechModelStore: ASRModelStore(root: root.appendingPathComponent("FirstUseModels")),
             dingTalkConnection: DingTalkAccountConnection(defaults: defaults, executable: nil),
             feishuConnection: FeishuAccountConnection(executable: nil, pendingAccount: namespace + "cold"),
             notionConnection: NotionAccountConnection(store: MCPConnectionStore(namespace: namespace + "coldNotion"), defaults: defaults, metadataNamespace: namespace + "cold"))
+        coldState.lanSyncChannel = LANSyncChannel(role: .receiver, trust: LANSyncTrustStore(memoryOnly: true))
         _state = StateObject(wrappedValue: previewState)
     }
     var body: some Scene {
