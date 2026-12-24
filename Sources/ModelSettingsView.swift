@@ -89,7 +89,6 @@ struct TextModelSettingsView: View {
                     CloudKeyRow(settings: cloud, spec: textSpec(provider))
                 }
             case .subscription:
-                TalkTuckCloudAccountSection(account: state.cloudAccount)
                 Text(L10n.text("订阅套餐专属 Key")).font(AppTypography.heading).foregroundStyle(TalkTuckTheme.ink).padding(.top, 6)
                 TalkTuckInfo(text: L10n.text("订阅套餐需要专属 Key；套餐支持的模型和使用范围以服务商为准。其他聊天会员不一定包含应用调用额度。"))
                 ForEach(CloudTextProvider.subscriptionProviders) { provider in
@@ -230,7 +229,6 @@ struct SpeechModelSettingsView: View {
                     CloudKeyRow(settings: cloud, spec: speechSpec(provider))
                 }
             case .subscription:
-                TalkTuckCloudAccountSection(account: state.cloudAccount)
                 Text(L10n.text("订阅套餐专属 Key")).font(AppTypography.heading).foregroundStyle(TalkTuckTheme.ink).padding(.top, 6)
                 TalkTuckInfo(text: L10n.text("订阅套餐需要专属 Key；套餐支持的模型和使用范围以服务商为准。"))
                 ForEach(CloudSpeechProvider.subscriptionProviders) { provider in
@@ -247,15 +245,6 @@ struct SpeechModelSettingsView: View {
                      isActive: cloud.speechEnabled == provider.rawValue, enableTitle: L10n.text("设为当前语音模型"),
                      onEnable: { cloud.setSpeechEnabled(provider) },
                      onDisable: { cloud.setSpeechEnabled(nil) })
-    }
-}
-
-/// TalkTuck 账号与会员：未登录先登录，登录后显示会员状态、AI 点数与购买入口。
-struct TalkTuckCloudAccountSection: View {
-    @ObservedObject var account: TalkTuckAccountStore
-    var body: some View {
-        if account.isSignedIn { TalkTuckMembershipPanel(account: account) }
-        else { TalkTuckAccountPanel(store: account) }
     }
 }
 

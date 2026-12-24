@@ -152,3 +152,9 @@
 - 概览「今日回顾」卡整卡点击：透明覆盖 `Button` 的 `Color.clear` 标签与按钮本身都加 `RoundedRectangle(cornerRadius: 22)` 的 `contentShape`，`onHover` 加状态去重避免 `NSCursor` push/pop 失衡；点卡片内容与场景区域都能进入 `DailyReviewPage`。
 - `Tests/UIPreview.swift`：演示录音「用户访谈复盘」摘要改为二次转义 HTML，`TALKTUCK_PREVIEW_REVIEW=1` 回归验证标题与正文不露标签。
 - `python3 Scripts/check-localization.py`：PASS（1327 canonical literals / 1570 English entries）。
+
+### 3.9 第九轮迭代（v3.7）：先移除 TalkTuck 登录入口
+
+- 文本模型 / 语音模型的「云端订阅」分节不再显示 TalkTuck 账号登录卡（手机号 + 验证码 + 隐私政策）与会员面板，直接以「订阅套餐专属 Key」列表开头；各订阅套餐仍按各家专属 Key 使用。
+- 删除 `Sources/TalkTuckAccountPanel.swift`（登录表单视图）与 `Sources/TalkTuckMembershipPanel.swift`（会员 / 点数购买视图），以及 `ModelSettingsView.swift` 里的 `TalkTuckCloudAccountSection` 容器。
+- 账号存储 `TalkTuckAccountStore`、恢复会话、录音库归属与热词同步等后台逻辑保持不变，方便后续需要时再接入界面。
