@@ -231,12 +231,13 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
             // 与每日回顾页同一张像素场景（iPhone 首页卡同一策略：不显影，只播放云、鸟、行人等动态）。
-            // 场景铺满卡片整宽、紧贴左右与底边（不再居中悬浮留边）；整体高度上限 300pt，
-            // 窗口/左列变宽时用按比例取景（cropRatio 随宽度增大，类似回顾页 2.4 的取景）控制高度，
-            // 窄窗下仍严格 2:1 完整展示整幅场景。
-            ReviewSceneFill(scene: LittleTDailyScene.resolved(nil, day: key, previous: [],
-                                                              recordingHours: dayRecords.map { calendar.component(.hour, from: $0.created) }),
-                            seed: key, hasContent: hasContent)
+            // 场景保持 2:1 原始比例、铺满卡片整宽并紧贴左右与底边；整张回顾卡限宽 600pt，
+            // 图片与卡片背景同比例放大缩小、不裁切画面，卡片整体高度自然封顶（约 420pt）。
+            DailySceneView(scene: LittleTDailyScene.resolved(nil, day: key, previous: [],
+                                                             recordingHours: dayRecords.map { calendar.component(.hour, from: $0.created) }),
+                           seed: key, detail: false, hasContent: hasContent, cropRatio: 2)
+                .aspectRatio(2, contentMode: .fit)
+                .frame(maxWidth: .infinity)
                 .overlay(alignment: .topLeading) {
                     if !hasContent {
                         Text(L10n.text(selectedDayIsToday ? "正在等待今天的第一段声音" : "还没有内容"))
@@ -247,7 +248,7 @@ struct OverviewView: View {
                 }
                 .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: 600, alignment: .leading)
         .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -517,30 +518,5 @@ struct OverviewView: View {
             if inside { hoveredService = id; NSCursor.pointingHand.push() }
             else { if hoveredService == id { hoveredService = nil }; NSCursor.pop() }
         }
-    }
-}
-
-
-/// 概览回顾卡的全幅像素场景：宽度铺满卡片，高度上限 300pt；宽于 600pt 时按比例放宽取景比例而非留白。
-/// 宽度完全弹性（不固定 frame 宽度），避免窗口缩小时把左列撑宽导致整页被裁切。
-private struct ReviewSceneFill: View {
-    let scene: LittleTDailyScene
-    let seed: String
-    let hasContent: Bool
-    private let maxHeight: CGFloat = 300
-    @State private var measuredWidth: CGFloat = 0
-
-    var body: some View {
-        let width = measuredWidth > 0 ? measuredWidth : 640
-        let ratio = max(2, width / maxHeight)
-        let height = min(width / 2, maxHeight)
-        DailySceneView(scene: scene, seed: seed, detail: false, hasContent: hasContent, cropRatio: ratio)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .clipped()
-            .background(GeometryReader { proxy in
-                Color.clear.onAppear { measuredWidth = proxy.size.width }
-                    .onChange(of: proxy.size.width) { _, width in measuredWidth = width }
-            })
     }
 }
