@@ -49,7 +49,7 @@ struct PlaybackWaveformView: View {
                     Rectangle().fill(accent).frame(width: 2)
                         .offset(x: max(0, min(geometry.size.width - 2, geometry.size.width * state.playbackTime / duration)))
                         .accessibilityHidden(true)
-                    Text(clock(state.playbackTime)).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(.white)
+                    Text(clock(state.playbackTime)).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(TalkTuckTheme.onPrimary)
                         .padding(.horizontal, 6).padding(.vertical, 3)
                         .background(TalkTuckTheme.primaryFill, in: RoundedRectangle(cornerRadius: 4))
                         .position(x: max(23, min(geometry.size.width - 23, geometry.size.width * state.playbackTime / duration)), y: -16)

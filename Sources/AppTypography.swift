@@ -2,12 +2,24 @@ import SwiftUI
 
 /// macOS 使用系统字体（中文由系统匹配），按会议阅读任务提供清晰的字号层级。
 /// 这些是产品字号，不冒充Apple规定的统一最低字号；系统控件仍保持原生键鼠与焦点行为。
+/// 展示层（字标、大号日期）沿用 Auday Desktop 的衬线风格；中文回退到苹方。
 enum AppTypography {
     static let body = Font.system(size: 15)
     static let secondary = Font.system(size: 13)
     static let heading = Font.system(size: 16, weight: .semibold)
     static let transcript = Font.system(size: 18)
-    static let sidebar = Font.system(size: 15, weight: .medium)
+    static let sidebar = Font.system(size: 14, weight: .medium)
+
+    static func wordmark(_ size: CGFloat = 27) -> Font {
+        .custom("Iowan Old Style", size: size).weight(.bold)
+    }
+    static func displayNumber(_ size: CGFloat = 64) -> Font {
+        .custom("Iowan Old Style", size: size).weight(.semibold)
+    }
+    static func displayTitle(_ size: CGFloat = 28) -> Font {
+        .custom("Iowan Old Style", size: size).weight(.semibold)
+    }
+    static let displaySmall = Font.system(size: 22, weight: .semibold)
 }
 
 /// Shared meeting metadata for the library and recovery views.
@@ -22,9 +34,10 @@ struct TalkTuckPrimaryButtonStyle: ButtonStyle {
     var showsProgress = false
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 15, weight: .semibold))
-            .padding(.horizontal, 16).padding(.vertical, 13)
-            .foregroundStyle(.white)
-            .background(enabled || showsProgress ? TalkTuckTheme.primaryFill.opacity(configuration.isPressed ? 0.8 : 1) : Color.gray.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+        configuration.label.font(.system(size: 14, weight: .semibold))
+            .padding(.horizontal, 18).padding(.vertical, 11)
+            .foregroundStyle(TalkTuckTheme.onPrimary.opacity(enabled || showsProgress ? 1 : 0.7))
+            .background(enabled || showsProgress ? TalkTuckTheme.primaryFill.opacity(configuration.isPressed ? 0.82 : 1) : TalkTuckTheme.muted.opacity(0.4), in: Capsule())
+            .contentShape(Capsule())
     }
 }

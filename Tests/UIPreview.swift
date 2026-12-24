@@ -7,6 +7,15 @@ import CryptoKit
     @State private var modelPreview: String?
     @State private var page = 45
     @State private var presented = 0
+    private let envPage = Int(ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_PAGE"] ?? "")
+    private let envSection = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_SECTION"]
+    private var envAppearance: ColorScheme? {
+        switch ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_APPEARANCE"] {
+        case "dark": return .dark
+        case "light": return .light
+        default: return nil
+        }
+    }
     private let mini: MiniRecordingController
     private let demoID: UUID
     private let recoveryID: UUID
@@ -137,11 +146,15 @@ import CryptoKit
     }
     var body: some Scene {
         WindowGroup("TalkTuck · Agent 接入验收") {
-            MainView(state: page == 1 ? coldState : state, initialFilter: page == 3 ? "星标" : page == 5 ? "回收站" : "全部")
+            MainView(state: page == 1 ? coldState : state, initialFilter: envSection ?? (page == 1 ? "概览" : page == 3 ? "星标" : page == 5 ? "回收站" : "全部"))
                 .id(page).background(RecordingWindowObserver(state: page == 1 ? coldState : state).frame(width: 0, height: 0)).frame(minWidth: 1040, minHeight: 760).font(AppTypography.body).controlSize(.extraLarge)
-                .preferredColorScheme(page == 40 ? .dark : .light)
+                .preferredColorScheme(envAppearance ?? (page == 40 ? .dark : .light))
                 .sheet(isPresented: Binding(get: { presented != 0 }, set: { if !$0 { presented = 0 } })) { previewSheet.id(presented) }
-        }.defaultSize(width: 1440, height: 900).commands {
+                .onAppear {
+                    guard let number = envPage, number != page else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { show(number) }
+                }
+        }.defaultSize(width: 1440, height: 900).windowStyle(.hiddenTitleBar).commands {
             CommandMenu("逐页验收") {
                 Button("检查窗口布局…") { inspectLayout() }
                 Divider()

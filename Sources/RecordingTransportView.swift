@@ -6,10 +6,10 @@ struct RecordingTransportView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 8) {
-                Circle().fill(state.paused || state.recordingIsMuted ? Color.secondary : .red).frame(width: 7, height: 7)
+                Circle().fill(state.paused || state.recordingIsMuted ? Color.secondary : TalkTuckTheme.recording).frame(width: 7, height: 7)
                 Text(L10n.text(state.paused ? "录音已暂停" : state.recordingIsMuted ? "静音录制" : "正在录音"))
                 Text(String(format: "%02d:%02d:%02d", state.elapsed / 3600, state.elapsed / 60 % 60, state.elapsed % 60)).fontWeight(.semibold).monospacedDigit()
-            }.font(AppTypography.body).foregroundStyle(state.paused || state.recordingIsMuted ? Color.secondary : .red)
+            }.font(AppTypography.body).foregroundStyle(state.paused || state.recordingIsMuted ? Color.secondary : TalkTuckTheme.recording)
             LiveWaveformView(samples: state.liveLevels, tint: TalkTuckTheme.accent)
                 .frame(height: 78).padding(.horizontal, 14).padding(.vertical, 27)
                 .background(LinearGradient(colors: [TalkTuckTheme.waveStart, TalkTuckTheme.waveEnd], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 13))
@@ -67,7 +67,7 @@ struct NativePlaybackBar: View {
                 Spacer()
                 Button { state.seek(state.playbackTime - 15) } label: { Image(systemName: "gobackward.15") }
                     .buttonStyle(.plain).help(L10n.text("后退 15 秒")).accessibilityLabel(L10n.text("后退 15 秒"))
-                Button { state.togglePlayback() } label: { Image(systemName: state.playing ? "pause.fill" : "play.fill").font(.system(size: 20)).foregroundStyle(.white).frame(width: 52, height: 52).background(TalkTuckTheme.primaryFill, in: Circle()) }
+                Button { state.togglePlayback() } label: { Image(systemName: state.playing ? "pause.fill" : "play.fill").font(.system(size: 20)).foregroundStyle(TalkTuckTheme.onPrimary).frame(width: 52, height: 52).background(TalkTuckTheme.primaryFill, in: Circle()) }
                     .buttonStyle(.plain).help(L10n.text(state.playing ? "暂停回放" : "播放录音")).accessibilityLabel(L10n.text(state.playing ? "暂停回放" : "播放录音"))
                 Button { state.seek(state.playbackTime + 15) } label: { Image(systemName: "goforward.15") }
                     .buttonStyle(.plain).help(L10n.text("前进 15 秒")).accessibilityLabel(L10n.text("前进 15 秒"))
