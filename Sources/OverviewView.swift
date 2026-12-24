@@ -542,12 +542,17 @@ private struct ReviewSceneBanner: View {
         let uniform = min(1, width / baseWidth)
         let stretch = max(1, width / baseWidth)
         let height = baseHeight * uniform
-        DailySceneView(scene: scene, seed: seed, detail: false, hasContent: hasContent, cropRatio: 2)
-            .aspectRatio(2, contentMode: .fit)
-            .frame(width: baseWidth, height: baseHeight)
-            .scaleEffect(x: uniform * stretch, y: uniform, anchor: .topLeading)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+        // 外层用无固有宽度的 Color.clear 占位，像素场景放到 overlay 里再缩放：
+        // 否则 fixed 480×240 的场景会反过来把左列顶到至少 480 宽，窗口再缩小也缩不动。
+        Color.clear
+            .frame(maxWidth: .infinity)
             .frame(height: height)
+            .overlay(alignment: .topLeading) {
+                DailySceneView(scene: scene, seed: seed, detail: false, hasContent: hasContent, cropRatio: 2)
+                    .aspectRatio(2, contentMode: .fit)
+                    .frame(width: baseWidth, height: baseHeight)
+                    .scaleEffect(x: uniform * stretch, y: uniform, anchor: .topLeading)
+            }
             .clipped()
             .background(GeometryReader { proxy in
                 Color.clear
