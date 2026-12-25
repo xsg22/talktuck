@@ -20,21 +20,25 @@ struct RecordingTrashView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(spacing: 32) {
+                    VStack(spacing: 16) {
                         ForEach(state.trashedHistory) { record in
                             TalkTuckCard {
-                                HStack(spacing: 20) {
-                                    VStack(alignment: .leading, spacing: 14) {
+                                HStack(spacing: 14) {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted)
+                                        .frame(width: 36, height: 36)
+                                        .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 6) {
                                         Text(record.title).font(.system(size: 14, weight: .semibold))
                                         (Text(record.created, format: .dateTime.month().day()) + Text(" · " + recordingDurationText(record.duration)))
-                                            .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.ink)
-                                    }.padding(.top, 12).frame(height: 92, alignment: .topLeading)
-                                    Spacer()
+                                            .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                                    }
+                                    Spacer(minLength: 12)
                                     Button(L10n.text("恢复录音")) { if state.restoreTrash(record.id) { restored() } }
                                         .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(state.locked)
                                     Button(L10n.text("永久删除…"), role: .destructive) { deletion = record }
-                                        .buttonStyle(TalkTuckSecondaryButtonStyle()).disabled(state.locked)
-                                }.frame(minHeight: 92)
+                                        .buttonStyle(TalkTuckSecondaryButtonStyle(destructive: true)).disabled(state.locked)
+                                }.padding(.vertical, 4)
                             }.contentShape(Rectangle()).contextMenu {
                                 Button(L10n.text("恢复录音")) { if state.restoreTrash(record.id) { restored() } }.disabled(state.locked)
                                 Button(L10n.text("永久删除…"), role: .destructive) { deletion = record }.disabled(state.locked)

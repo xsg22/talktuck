@@ -15,7 +15,7 @@ struct RecordingAppConfigurationView: View {
         self.state = state; self.embedded = embedded; _section = State(initialValue: initialSection)
     }
     /// 「本地模型」「第三方账号」已分别收进侧栏的「语音模型」「第三方账号」页，这里不再重复。
-    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.book.closed"), ("lan", "iPhone 同步", "iphone"), ("data", "Agent 与数据", "externaldrive"), ("about", "关于", "info.circle")]
+    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.badge.plus"), ("lan", "iPhone 同步", "iphone"), ("data", "Agent 与数据", "externaldrive"), ("about", "关于", "info.circle")]
     @ViewBuilder private var sectionContent: some View {
         switch section {
         case "hotwords": hotwordSettings
@@ -95,19 +95,16 @@ struct RecordingAppConfigurationView: View {
             TalkTuckPageHeader(title: L10n.text("录音与转录"), subtitle: L10n.text("设置下一次录音使用的音源和处理方式。")) { EmptyView() }
             TalkTuckCard(spacing: 0) {
                 TalkTuckSettingRow(title: L10n.text("外观")) {
-                    Picker(L10n.text("外观"), selection: $appAppearance.selection) {
-                        ForEach(InterfaceAppearance.allCases) { Text($0.title).tag($0) }
-                    }.id(appLanguage.effective).labelsHidden().accessibilityLabel(L10n.text("外观"))
-                        .accessibilityIdentifier("settings-appearance")
+                    TalkTuckChoicePicker(title: L10n.text("外观"), items: InterfaceAppearance.allCases.map { ($0.title, $0) }, selection: $appAppearance.selection)
+                        .id(appLanguage.effective).accessibilityIdentifier("settings-appearance")
                 }
                 Text(L10n.text("跟随系统自动切换，或固定使用浅色、深色外观。"))
                     .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
             TalkTuckCard(spacing: 0) {
                 TalkTuckSettingRow(title: L10n.text("界面语言")) {
-                    Picker(L10n.text("界面语言"), selection: $appLanguage.selection) {
-                        ForEach(InterfaceLanguage.allCases) { Text($0.name).tag($0) }
-                    }.id(appLanguage.effective).labelsHidden().accessibilityLabel(L10n.text("界面语言"))
+                    TalkTuckChoicePicker(title: L10n.text("界面语言"), items: InterfaceLanguage.allCases.map { ($0.name, $0) }, selection: $appLanguage.selection)
+                        .id(appLanguage.effective)
                 }
                 Text(L10n.text("界面语言与转录语言分别设置，不会翻译已有录音内容。"))
                     .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
@@ -149,8 +146,10 @@ struct RecordingAppConfigurationView: View {
                 Text(L10n.text("每行一个词，也可以用逗号或分号分隔。"))
                     .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 TextEditor(text: $newHotword)
-                    .font(.body).frame(height: 60)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(TalkTuckTheme.muted.opacity(0.35)))
+                    .font(.system(size: 13)).scrollContentBackground(.hidden)
+                    .padding(10).frame(height: 76)
+                    .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
                     .accessibilityLabel(L10n.text("批量输入热词"))
                 Button(L10n.text("添加热词")) { if state.hotwords.addBatch(newHotword) { newHotword = "" } }
                     .disabled(newHotword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

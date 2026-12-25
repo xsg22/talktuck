@@ -1059,15 +1059,28 @@ struct ConnectionsView: View {
     @Environment(\.dismiss) private var dismiss
     /// 内嵌在主窗口右侧面板时：不加外框与固定尺寸，也不显示「完成」关闭按钮。
     var embedded = false
+    private var accountInfoText: String {
+        L10n.text(state.syncDestination == .feishu && state.feishuAccount.hasPendingAuthorization ? "已有待处理授权时优先继续，不重复申请。重新申请前需确认旧申请已失效。" : "只在你点击同步后发送选定文字。原始音频保留在本机。")
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             TalkTuckPageHeader(title: L10n.text("第三方账号"), subtitle: L10n.text("连接钉钉、飞书或 Notion，按需发送选定的转录内容。")) {
                 if !embedded { Button(L10n.text("完成")) { dismiss() }.keyboardShortcut(.cancelAction) }
             }
-            TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { ($0.rawValue, $0) }, selection: $state.syncDestination)
-            AccountConnectionPanel(state: state)
-            TalkTuckInfo(text: L10n.text(state.syncDestination == .feishu && state.feishuAccount.hasPendingAuthorization ? "已有待处理授权时优先继续，不重复申请。重新申请前需确认旧申请已失效。" : "只在你点击同步后发送选定文字。原始音频保留在本机。"))
-            if embedded { Spacer(minLength: 0) }
+            if embedded {
+                // 内嵌页：页签、连接卡和说明收在同一列 860pt 内左对齐，避免整行横铺后文字和按钮离得太远。
+                VStack(alignment: .leading, spacing: 16) {
+                    TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { ($0.rawValue, $0) }, selection: $state.syncDestination)
+                        .frame(maxWidth: 520, alignment: .leading)
+                    AccountConnectionPanel(state: state)
+                    TalkTuckInfo(text: accountInfoText)
+                }.frame(maxWidth: 860, alignment: .leading)
+                Spacer(minLength: 0)
+            } else {
+                TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { ($0.rawValue, $0) }, selection: $state.syncDestination)
+                AccountConnectionPanel(state: state)
+                TalkTuckInfo(text: accountInfoText)
+            }
         }
         .padding(embedded ? 0 : 28)
         .frame(width: embedded ? nil : 720, alignment: .leading)

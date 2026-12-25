@@ -2,51 +2,51 @@ import AppKit
 import SwiftUI
 
 /// 单一视觉语言：明色取 TalkTuck iOS 的纸白 / 墨黑 / 浅灰；暗色取 Auday Desktop 的炭黑 / 薄荷。
-/// 明色用纸灰画布托出纯白卡面；暗色是抬亮一档的深炭灰，侧栏比主面板更暗，让内容面板浮起来。
+/// 明色用纸灰画布托出纯白卡面；暗色是石墨灰（接近 macOS 深色约 15–20% 明度），不是纯黑：侧栏略沉、画布居中、卡片再抬一档，让三层在暗色里也分得开。
 enum TalkTuckTheme {
     /// 内容画布。
-    static let window = adaptive(light: 0xfaf9f5, dark: 0x1b1d1e)
+    static let window = adaptive(light: 0xfaf9f5, dark: 0x2a2d30)
     /// 侧栏轨道（内嵌圆角面板的外围）。
-    static let sidebarTop = adaptive(light: 0xf7f6f2, dark: 0x1d1f20)
-    static let sidebarBottom = adaptive(light: 0xf1efe9, dark: 0x151718)
-    static let sidebar = adaptive(light: 0xf3f1ec, dark: 0x191b1c)
+    static let sidebarTop = adaptive(light: 0xf7f6f2, dark: 0x2e3134)
+    static let sidebarBottom = adaptive(light: 0xf1efe9, dark: 0x25282b)
+    static let sidebar = adaptive(light: 0xf3f1ec, dark: 0x282b2e)
     /// 卡片、输入框与浮层。
-    static let surface = adaptive(light: 0xffffff, dark: 0x242729)
+    static let surface = adaptive(light: 0xffffff, dark: 0x34383b)
     /// 卡内静区、hover 底与弱填充。
-    static let quiet = adaptive(light: 0xf4f3ef, dark: 0x1f2122)
-    static let ink = adaptive(light: 0x171614, dark: 0xecebe6)
-    static let muted = adaptive(light: 0x66655f, dark: 0xa6ada9)
-    static let border = adaptive(light: 0xdfdbd3, dark: 0x363a3b)
+    static let quiet = adaptive(light: 0xf4f3ef, dark: 0x2e3235)
+    static let ink = adaptive(light: 0x171614, dark: 0xf4f3ee)
+    static let muted = adaptive(light: 0x66655f, dark: 0xbcc3bf)
+    static let border = adaptive(light: 0xdfdbd3, dark: 0x51565a)
     /// 强调色：明色延续 iOS 的墨黑，暗色取 Auday 的薄荷绿（用于选中、焦点与强调，不承担成功语义）。
     static let accent = adaptive(light: 0x171614, dark: 0xb8d8c4)
     static let radius: CGFloat = 14
-    static let primaryFill = adaptive(light: 0x171614, dark: 0xe9e7e1)
-    static let onPrimary = adaptive(light: 0xffffff, dark: 0x1b1d1e)
-    static let secondaryFill = adaptive(light: 0xffffff, dark: 0x242729)
+    static let primaryFill = adaptive(light: 0x171614, dark: 0xf0eee8)
+    static let onPrimary = adaptive(light: 0xffffff, dark: 0x2a2d30)
+    static let secondaryFill = adaptive(light: 0xffffff, dark: 0x34383b)
     /// 分段控件里浮起的选中片，比 surface 再亮一档，暗色下也能一眼看出选中。
-    static let raised = adaptive(light: 0xffffff, dark: 0x2f3234)
-    static let selection = adaptive(light: 0xe9e7e1, dark: 0x313436)
-    static let highlight = adaptive(light: 0xe8f0ea, dark: 0x26332e)
-    static let highlightInk = adaptive(light: 0x2a5a41, dark: 0xb8d8c4)
+    static let raised = adaptive(light: 0xffffff, dark: 0x43484c)
+    static let selection = adaptive(light: 0xe9e7e1, dark: 0x454a4e)
+    static let highlight = adaptive(light: 0xe8f0ea, dark: 0x2f4139)
+    static let highlightInk = adaptive(light: 0x2a5a41, dark: 0xbfe0cc)
     /// 成功 / 就绪：与「已启用」徽标同一档绿，和薄荷强调色区分开。
-    static let positive = adaptive(light: 0x137a46, dark: 0x4ed08d)
+    static let positive = adaptive(light: 0x137a46, dark: 0x5cdb98)
     /// 「已启用」徽标：实心高饱和绿，确保在列表中一眼可见。
-    static let activeBadge = adaptive(light: 0x137a46, dark: 0x4ed08d)
+    static let activeBadge = adaptive(light: 0x137a46, dark: 0x5cdb98)
     static let onActiveBadge = adaptive(light: 0xffffff, dark: 0x0d2017)
-    static let warning = adaptive(light: 0x8a5a17, dark: 0xe6b873)
-    static let danger = adaptive(light: 0xbd2637, dark: 0xf08088)
-    static let recording = adaptive(light: 0xbd2637, dark: 0xf08088)
-    static let waveformRest = adaptive(light: 0xd9d5cd, dark: 0x3f4442)
-    static let tabs = adaptive(light: 0xf1efe9, dark: 0x1d1f20)
-    static let avatar = adaptive(light: 0xeeece6, dark: 0x2a2e2c)
-    static let quietInk = adaptive(light: 0x3b3a36, dark: 0xc9cfcb)
+    static let warning = adaptive(light: 0x8a5a17, dark: 0xf2c680)
+    static let danger = adaptive(light: 0xbd2637, dark: 0xf7969d)
+    static let recording = adaptive(light: 0xbd2637, dark: 0xf7969d)
+    static let waveformRest = adaptive(light: 0xd9d5cd, dark: 0x575c5a)
+    static let tabs = adaptive(light: 0xf1efe9, dark: 0x232629)
+    static let avatar = adaptive(light: 0xeeece6, dark: 0x3d4340)
+    static let quietInk = adaptive(light: 0x3b3a36, dark: 0xdadfdb)
     static let selectionInk = adaptive(light: 0x171614, dark: 0xb8d8c4)
-    static let waveStart = adaptive(light: 0xf0eee8, dark: 0x1f2122)
-    static let waveEnd = adaptive(light: 0xf8f7f3, dark: 0x191b1c)
-    static let barIdle = adaptive(light: 0xdedbd4, dark: 0x343938)
-    static let dangerSoft = adaptive(light: 0xfbeaea, dark: 0x3a2325)
+    static let waveStart = adaptive(light: 0xf0eee8, dark: 0x2e3235)
+    static let waveEnd = adaptive(light: 0xf8f7f3, dark: 0x272a2d)
+    static let barIdle = adaptive(light: 0xdedbd4, dark: 0x4e5452)
+    static let dangerSoft = adaptive(light: 0xfbeaea, dark: 0x533235)
     /// 暗色下侧栏品牌标的底砖。
-    static let logoTile = adaptive(light: 0xffffff, dark: 0x272b2a)
+    static let logoTile = adaptive(light: 0xffffff, dark: 0x383c3c)
 
     /// 导航图标选中态优先用系统填充变体；没有填充版本的符号（如 waveform）保持原形。
     static func iconName(_ name: String, active: Bool) -> String {
@@ -115,12 +115,14 @@ struct TalkTuckWindowDragArea: NSViewRepresentable {
 
 struct TalkTuckSecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    /// 危险操作（如「永久删除」）用红色文字与红调描边，和普通次级按钮区分开。
+    var destructive = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 13, weight: .medium))
             .padding(.horizontal, 14).padding(.vertical, 9)
-            .foregroundStyle(enabled ? TalkTuckTheme.ink.opacity(0.86) : TalkTuckTheme.muted.opacity(0.55))
+            .foregroundStyle(enabled ? (destructive ? TalkTuckTheme.danger : TalkTuckTheme.ink.opacity(0.86)) : TalkTuckTheme.muted.opacity(0.55))
             .background(configuration.isPressed ? TalkTuckTheme.quiet : TalkTuckTheme.secondaryFill, in: Capsule())
-            .overlay(Capsule().stroke(TalkTuckTheme.border, lineWidth: 1))
+            .overlay(Capsule().stroke(destructive ? TalkTuckTheme.danger.opacity(enabled ? 0.38 : 0.2) : TalkTuckTheme.border, lineWidth: 1))
             .contentShape(Capsule())
     }
 }
@@ -134,7 +136,7 @@ struct TalkTuckCard<Content: View>: View {
         VStack(alignment: .leading, spacing: spacing) { content }
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
             .background(quiet ? TalkTuckTheme.quiet : TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).stroke(quiet ? .clear : TalkTuckTheme.border, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).stroke(quiet ? TalkTuckTheme.border.opacity(0.6) : TalkTuckTheme.border, lineWidth: 1))
     }
 }
 

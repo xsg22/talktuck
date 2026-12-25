@@ -315,7 +315,7 @@ struct SpeechModelSettingsView: View {
                                   tabs: ModelSettingsTab.allCases, tab: $tab, activeTabs: activeTabs) {
                     switch tab {
                     case .local:
-                        ASRModelSetupView(store: state.speechModels)
+                        ASRModelSetupView(store: state.speechModels, embedded: true)
                     case .api:
                         sectionTitle(L10n.text("按量付费 API"))
                         ForEach(CloudSpeechProvider.apiProviders) { provider in

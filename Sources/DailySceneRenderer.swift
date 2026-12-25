@@ -124,9 +124,9 @@ enum SceneRenderer {
     /// 暗色模式的「夜景曝光」：保持原来的 9 级明暗关系，把纸白与墨色整体压到低照度炭灰色阶，
     /// 再略收中间调（gamma > 1），让夜空贴近卡面、山脊与公路的轮廓仍然分得开，
     /// 避免白底像素画在深色界面里成为整页最亮的一块。
-    private static let darkPaper = (r: 60.0, g: 66.0, b: 62.0)
-    private static let darkInk = (r: 12.0, g: 16.0, b: 15.0)
-    private static let darkGamma = 1.45
+    private static let darkPaper = (r: 84.0, g: 91.0, b: 86.0)
+    private static let darkInk = (r: 18.0, g: 23.0, b: 21.0)
+    private static let darkGamma = 1.4
 
     private static func darkPixels(_ gray: [UInt8]) -> [UInt8] {
         var out = [UInt8](repeating: 255, count: gray.count * 4)

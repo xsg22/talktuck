@@ -15,50 +15,71 @@ struct FeedbackMailView: View {
     @State private var sharingService: NSSharingService?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        Group {
             if embedded {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.text("意见反馈")).font(.system(size: 23, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
-                    Text(L10n.text("描述遇到的问题，可附上截图和客户端日志，通过邮件发送。"))
-                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
-                }.padding(.bottom, 6)
+                // 内嵌页：标题 + 一张与设置页同语言的表单卡，阅读宽度收在 820pt 内并左对齐，
+                // 提交按钮跟随表单内容，不再被 Spacer 推到整页最右侧。
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(L10n.text("意见反馈")).font(.system(size: 23, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+                        Text(L10n.text("描述遇到的问题，可附上截图和客户端日志，通过邮件发送。"))
+                            .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                    }
+                    TalkTuckCard(spacing: 14) {
+                        fields
+                        HStack(spacing: 12) {
+                            Button(L10n.text("打开邮件")) { openMail() }
+                                .buttonStyle(TalkTuckPrimaryButtonStyle())
+                                .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            Spacer(minLength: 0)
+                        }.padding(.top, 2)
+                    }
+                    .frame(maxWidth: 820, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Text(L10n.text("意见反馈")).font(.system(size: 22, weight: .semibold))
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(L10n.text("意见反馈")).font(.system(size: 22, weight: .semibold))
+                    fields
+                    HStack(spacing: 12) {
+                        Button(L10n.text("关闭")) { dismiss() }
+                        Spacer()
+                        Button(L10n.text("打开邮件")) { openMail() }
+                            .buttonStyle(TalkTuckPrimaryButtonStyle())
+                            .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.padding(.top, 4)
+                }
+                .padding(24)
+                .frame(width: 540, alignment: .leading)
             }
-            Text(L10n.text("问题描述")).font(.system(size: 14, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
-            TextEditor(text: $message)
-                .font(.system(size: 14))
-                .scrollContentBackground(.hidden)
-                .padding(12)
-                .frame(height: embedded ? 220 : 120)
-                .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
-                .accessibilityIdentifier("feedback-description")
-            HStack(spacing: 12) {
-                Button(L10n.text("选择图片")) { selectImages() }
-                Text(L10n.format("已选择 {0} 张图片", String(images.count))).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted)
-                if !images.isEmpty { Button(L10n.text("清除")) { images = [] } }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(L10n.text("附带客户端日志"), isOn: $includeLogs).toggleStyle(.checkbox)
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.ink)
-                if includeLogs { Text(L10n.text("附带最近 24 小时内保留的脱敏诊断，可能不完整；不包含录音或逐字稿。")) .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted) }
-            }
-            if let error { Text(error).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.recording).fixedSize(horizontal: false, vertical: true) }
-            HStack(spacing: 12) {
-                if !embedded { Button(L10n.text("关闭")) { dismiss() } }
-                Spacer()
-                Button(L10n.text("打开邮件")) { openMail() }
-                    .buttonStyle(TalkTuckPrimaryButtonStyle())
-                    .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(.top, 4)
         }
-        .padding(embedded ? 0 : 24)
-        .frame(width: embedded ? nil : 540, alignment: .leading)
         .font(AppTypography.body)
         .buttonStyle(TalkTuckSecondaryButtonStyle())
         .tint(TalkTuckTheme.accent)
         .accessibilityIdentifier("feedback-form")
+    }
+
+    @ViewBuilder private var fields: some View {
+        Text(L10n.text("问题描述")).font(.system(size: 14, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+        TextEditor(text: $message)
+            .font(.system(size: 14))
+            .scrollContentBackground(.hidden)
+            .padding(12)
+            .frame(height: embedded ? 200 : 120)
+            .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
+            .accessibilityIdentifier("feedback-description")
+        HStack(spacing: 12) {
+            Button(L10n.text("选择图片")) { selectImages() }
+            Text(L10n.format("已选择 {0} 张图片", String(images.count))).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted)
+            if !images.isEmpty { Button(L10n.text("清除")) { images = [] } }
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(L10n.text("附带客户端日志"), isOn: $includeLogs).toggleStyle(.checkbox)
+                .font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.ink)
+            if includeLogs { Text(L10n.text("附带最近 24 小时内保留的脱敏诊断，可能不完整；不包含录音或逐字稿。")) .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted) }
+        }
+        if let error { Text(error).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.recording).fixedSize(horizontal: false, vertical: true) }
     }
     private func selectImages() {
         let panel = NSOpenPanel()

@@ -154,10 +154,12 @@ struct ASRModelSetupView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var store: ASRModelStore
     var close: (() -> Void)? = nil
+    /// 内嵌在「语音模型」页签里时不再撑成整张面板的高度，下载入口紧跟模型列表，避免中间大段留白。
+    var embedded = false
     var body: some View {
         ASRModelDownloadPanel(ready: store.ready, busy: store.busy, progress: store.progress,
             status: store.status, error: store.error, totalBytes: store.manifest?.totalBytes,
-            download: { store.download() }, cancel: { store.cancel() }, close: close)
+            download: { store.download() }, cancel: { store.cancel() }, close: close, embedded: embedded)
     }
 }
 
@@ -173,9 +175,10 @@ struct ASRModelDownloadPanel: View {
     let download: () -> Void
     let cancel: () -> Void
     var close: (() -> Void)? = nil
+    var embedded = false
     // 只展示用户可选择的识别模型；Silero VAD 与 Sortformer 是内置组件，随语音模型包一起下载，不作为独立模型项展示。
     private let models = [("Paraformer", "中英双语实时转写", "waveform"),
-                          ("Qwen3-ASR", "会后定稿", "text.alignleft")]
+                          ("Qwen3-ASR", "会后定稿", "character.bubble")]
     var body: some View {
         VStack(alignment: .leading, spacing: busy ? 17 : error == nil ? 18 : 16) {
             HStack(alignment: .top) {
@@ -228,7 +231,7 @@ struct ASRModelDownloadPanel: View {
             } else {
                 TalkTuckInfo(text: L10n.text(ready ? status : "根据地区自动选择下载源，逐文件校验后才启用模型。下载模型不会上传录音或文字。"))
             }
-            if error == nil { Spacer(minLength: 0) }
+            if !embedded && error == nil { Spacer(minLength: 0) }
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 5) {
                     if let totalBytes { Text(L10n.text("下载大小：" + ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))) }
@@ -238,6 +241,10 @@ struct ASRModelDownloadPanel: View {
                 if !ready && !busy { Button(L10n.text(error == nil ? "下载语音模型" : "重试下载"), action: download).buttonStyle(TalkTuckPrimaryButtonStyle()) }
                 if busy, let close { Button(L10n.text("后台继续下载"), action: close).buttonStyle(TalkTuckPrimaryButtonStyle()) }
             }
-        }.frame(maxWidth: .infinity, minHeight: busy ? 655 : error == nil ? 509 : 485, alignment: .topLeading).buttonStyle(TalkTuckSecondaryButtonStyle())
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(minHeight: embedded ? nil : (busy ? 655 : error == nil ? 509 : 485), alignment: .topLeading)
+        .padding(.top, embedded ? 2 : 0)
+        .buttonStyle(TalkTuckSecondaryButtonStyle())
     }
 }

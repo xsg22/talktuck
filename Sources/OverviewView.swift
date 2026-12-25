@@ -234,8 +234,9 @@ struct OverviewView: View {
                     .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
                 Text(reviewFooter).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted)
                 if !hasContent && selectedDayIsToday {
+                    // 空态里右上角已有主按钮「开始新录音」，卡内入口改用次级样式，避免同屏两个主按钮抢焦点。
                     Button { startRecording() } label: { Label(L10n.text("开始录音"), systemImage: "mic") }
-                        .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(!state.canStartNewRecording).padding(.top, 4)
+                        .buttonStyle(TalkTuckSecondaryButtonStyle()).disabled(!state.canStartNewRecording).padding(.top, 4)
                 }
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
@@ -397,9 +398,9 @@ struct OverviewView: View {
                     let labelColor = emphasized ? TalkTuckTheme.ink : TalkTuckTheme.muted
                     Button { selectedDay = day } label: {
                         VStack(spacing: 6) {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(barColor)
-                                .frame(width: 12, height: barHeight)
+                                .frame(width: 14, height: barHeight)
                                 .frame(height: 62, alignment: .bottom)
                             Text(weekdayShort(day)).font(.system(size: 10, weight: labelWeight))
                                 .foregroundStyle(labelColor)
