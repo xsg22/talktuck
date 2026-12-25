@@ -106,7 +106,7 @@ def main():
             arch = subprocess.check_output(['lipo','-archs',str(app/'Contents/MacOS/TalkTuckApp')], text=True).strip().split()
             if arch != ['arm64']: raise ValueError('Expected an Apple Silicon arm64 app')
             for resource in ('Contents/Resources/AppIcon.icns', 'Contents/Resources/Assets.car',
-                             'Contents/Resources/ASRModels.json', 'Contents/Resources/Engine/ASR/qwen-asr'):
+                             'Contents/Resources/ASRModels.json', 'Contents/Resources/VoiceprintModels.json', 'Contents/Resources/Engine/ASR/qwen-asr'):
                 if not (app/resource).is_file(): raise ValueError('Missing required app resource: '+resource)
             if (app/'Contents/embedded.provisionprofile').exists():
                 raise ValueError('Existing provisioning profile is unsupported; use an app without a profile')

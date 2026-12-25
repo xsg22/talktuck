@@ -11,6 +11,7 @@ import Combine
         static let summaries = "lanSync.receiveSummaries.v1"
         static let highlights = "lanSync.receiveHighlightsAndPhotos.v1"
         static let dailyReviews = "lanSync.receiveDailyReviews.v1"
+        static let voiceprints = "lanSync.receiveVoiceprints.v1"
     }
 
     /// 本机是否开启接收：关闭后不查找、不广播，已配对设备也连不上。
@@ -21,6 +22,8 @@ import Combine
     @Published var receiveHighlightsAndPhotos: Bool { didSet { defaults.set(receiveHighlightsAndPhotos, forKey: Keys.highlights) } }
     /// iPhone 生成的每日回顾。
     @Published var receiveDailyReviews: Bool { didSet { defaults.set(receiveDailyReviews, forKey: Keys.dailyReviews) } }
+    /// iPhone 的完整个人声纹库（人物、别名与声纹样本），用于 Mac 本机声纹匹配。
+    @Published var receiveVoiceprints: Bool { didSet { defaults.set(receiveVoiceprints, forKey: Keys.voiceprints) } }
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -29,6 +32,7 @@ import Combine
         receiveSummaries = defaults.object(forKey: Keys.summaries) as? Bool ?? true
         receiveHighlightsAndPhotos = defaults.object(forKey: Keys.highlights) as? Bool ?? true
         receiveDailyReviews = defaults.object(forKey: Keys.dailyReviews) as? Bool ?? true
+        receiveVoiceprints = defaults.object(forKey: Keys.voiceprints) as? Bool ?? true
     }
 
     /// 按当前选项裁剪传入的记录：关闭的内容不写入本机，录音与转写始终保留。

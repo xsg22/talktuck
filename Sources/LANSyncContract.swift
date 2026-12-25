@@ -249,3 +249,58 @@ struct LANSyncDailyReviewBatch: Codable, Equatable {
         for review in reviews { try review.validate() }
     }
 }
+
+/// 一条可匹配的声纹样本（只传 192 维向量与质量，不传声纹音频；本机样本音频只留在原设备）。
+struct LANSyncVoiceprintSample: Codable, Equatable {
+    let id: UUID
+    let model: String
+    let vector: [Float]
+    let quality: Float
+    let created: Date
+
+    func validate() throws {
+        guard model == "campplus-v2-f316edbc", vector.count == 192, vector.allSatisfy(\.isFinite),
+              quality.isFinite, quality >= 0, quality <= 1 else { throw LANSyncFailure.invalidManifest }
+        let norm = vector.reduce(Float.zero) { $0 + $1 * $1 }.squareRoot()
+        guard norm.isFinite, norm >= 0.98, norm <= 1.02 else { throw LANSyncFailure.invalidManifest }
+    }
+}
+
+struct LANSyncVoiceprintPerson: Codable, Equatable {
+    let id: UUID
+    let name: String
+    let enabled: Bool
+    let aliases: [String]?
+    let samples: [LANSyncVoiceprintSample]
+
+    func validate() throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, name.count <= 80,
+              (aliases?.count ?? 0) <= 8, (aliases ?? []).allSatisfy({ $0.count <= 80 }),
+              samples.count <= LANSyncVoiceprintBatch.maximumSamplesPerPerson,
+              Set(samples.map(\.id)).count == samples.count else { throw LANSyncFailure.invalidManifest }
+        for sample in samples { try sample.validate() }
+    }
+}
+
+/// 声纹库按人物分批同步：第一批 `reset` 清掉上一轮同步内容，最后一批 `final` 标记完整快照结束。
+/// 人物和元数据随每批携带，接收端按 `revision` 逐批合并，保留本机新录的样本。
+struct LANSyncVoiceprintBatch: Codable, Equatable {
+    static let maximumSamplesPerPerson = 10
+    let schemaVersion: Int
+    let revision: UUID
+    let updatedAt: Date
+    var reset: Bool = false
+    var final: Bool = false
+    var myPersonID: UUID? = nil
+    var matchingThreshold: Int? = nil
+    var automatic: Bool? = nil
+    var person: LANSyncVoiceprintPerson? = nil
+
+    func validate() throws {
+        guard schemaVersion == 1, final || person != nil,
+              reset || final || person != nil else { throw LANSyncFailure.invalidManifest }
+        if let matchingThreshold, !(1...95).contains(matchingThreshold) { throw LANSyncFailure.invalidManifest }
+        if let person { try person.validate() }
+    }
+}

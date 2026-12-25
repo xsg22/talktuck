@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "bytes": 35185487,
+  "license": "3D-Speaker CAM++ (Apache-2.0) · Pyannote Segmentation 3.0 (MIT)",
+  "files": [
+    {
+      "path": "campplus-v2-f316edbc/CamPlusPreprocessor_v2.mlmodelc/analytics/coremldata.bin",
+      "bytes": 243,
+      "sha256": "79a870e41d4cb1681d8a6d971f6df7958c06b7532ff5dfe7a6d554a5c18a775d",
+      "url": "https://huggingface.co/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPreprocessor_v2.mlmodelc/analytics/coremldata.bin",
+      "mirror": "https://hf-mirror.com/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPreprocessor_v2.mlmodelc/analytics/coremldata.bin"
+    },
+    {
+      "path": "campplus-v2-f316edbc/CamPlusPreprocessor_v2.mlmodelc/coremldata.bin",
+      "bytes": 384,
+      "sha256": "a455197a14ef8f53a4ef8bc10a0b255660c124618b0c256b8b158896c3bb0e3d",
+      "url": "https://huggingface.co/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPreprocessor_v2.mlmodelc/coremldata.bin",
+      "mirror": "https://hf-mirror.com/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPreprocessor_v2.mlmodelc/coremldata.bin"
+    },
+    {
+      "path": "campplus-v2-f316edbc/CamPlusPreprocessor_v2.mlmodelc/metadata.json",
+      "bytes": 1902,
+      "sha256": "b429e84df33fc4f5e6c621144b6c9a478130c1dafa8b289d8e3b2e519eecaeb9",
+      "url": "https://huggingface.co/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPreprocessor_v2.mlmodelc/metadata.json",
+      "mirror": "https://hf-mirror.com/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPreprocessor_v2.mlmodelc/metadata.json"
+    },
+    {
+      "path": "campplus-v2-f316edbc/CamPlusPreprocessor_v2.mlmodelc/model.mil",
+      "bytes": 5101,
+      "sha256": "5361a74b04fc56879ed8cc46dba654658d5b6e409b789c862e4edd5e223d453a",
+      "url": "https://huggingface.co/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPreprocessor_v2.mlmodelc/model.mil",
+      "mirror": "https://hf-mirror.com/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPreprocessor_v2.mlmodelc/model.mil"
+    },
+    {
+      "path": "campplus-v2-f316edbc/CamPlusPreprocessor_v2.mlmodelc/weights/weight.bin",
+      "bytes": 904832,
+      "sha256": "24c77ee75e17819622b3a69eeaccd57c6f6f05b0f5747c807a6540f032d3f1fb",
+      "url": "https://huggingface.co/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPreprocessor_v2.mlmodelc/weights/weight.bin",
+      "mirror": "https://hf-mirror.com/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPreprocessor_v2.mlmodelc/weights/weight.bin"
+    },
+    {
+      "path": "campplus-v2-f316edbc/CamPlusPlus_v2.mlmodelc/analytics/coremldata.bin",
+      "bytes": 243,
+      "sha256": "d0c5e0bf34974549ebc42431a49122d5cc05222a750a864ae53b9d9f625e0d5a",
+      "url": "https://huggingface.co/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPlus_v2.mlmodelc/analytics/coremldata.bin",
+      "mirror": "https://hf-mirror.com/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPlus_v2.mlmodelc/analytics/coremldata.bin"
+    },
+    {
+      "path": "campplus-v2-f316edbc/CamPlusPlus_v2.mlmodelc/coremldata.bin",
+      "bytes": 411,
+      "sha256": "6412f16c728165dfbefce470359665ab94e3c0b7784d25febdd58faed035edab",
+      "url": "https://huggingface.co/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPlus_v2.mlmodelc/coremldata.bin",
+      "mirror": "https://hf-mirror.com/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPlus_v2.mlmodelc/coremldata.bin"
+    },
+    {
+      "path": "campplus-v2-f316edbc/CamPlusPlus_v2.mlmodelc/metadata.json",
+      "bytes": 2325,
+      "sha256": "5378d1a66538cd6be3ca20400667c2dfdf01911f3c71aa21ef95a34633a1276c",
+      "url": "https://huggingface.co/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPlus_v2.mlmodelc/metadata.json",
+      "mirror": "https://hf-mirror.com/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPlus_v2.mlmodelc/metadata.json"
+    },
+    {
+      "path": "campplus-v2-f316edbc/CamPlusPlus_v2.mlmodelc/model.mil",
+      "bytes": 833242,
+      "sha256": "6f0506e4e7f01a0f8cf68bb9ba5f02f75ed2184b7d79c4264db3b1a734cb0e2a",
+      "url": "https://huggingface.co/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPlus_v2.mlmodelc/model.mil",
+      "mirror": "https://hf-mirror.com/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPlus_v2.mlmodelc/model.mil"
+    },
+    {
+      "path": "campplus-v2-f316edbc/CamPlusPlus_v2.mlmodelc/weights/weight.bin",
+      "bytes": 27670272,
+      "sha256": "3e5bafbc3d3faa94aff8c72afd22ffae97ce31d87ce70c000585e055cd776c18",
+      "url": "https://huggingface.co/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPlus_v2.mlmodelc/weights/weight.bin",
+      "mirror": "https://hf-mirror.com/FluidInference/campplus-coreml/resolve/f316edbc70d9023a94aaf8965538aba4330dc28e/CamPlusPlus_v2.mlmodelc/weights/weight.bin"
+    },
+    {
+      "path": "pyannote-segmentation-3.0-7eab74f3/pyannote_segmentation.mlmodelc/analytics/coremldata.bin",
+      "bytes": 243,
+      "sha256": "b379db0541b35344a34bb7540783ae704c11599bbed5aa8bbbda11c20ad215ee",
+      "url": "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9/pyannote_segmentation.mlmodelc/analytics/coremldata.bin",
+      "mirror": "https://hf-mirror.com/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9/pyannote_segmentation.mlmodelc/analytics/coremldata.bin"
+    },
+    {
+      "path": "pyannote-segmentation-3.0-7eab74f3/pyannote_segmentation.mlmodelc/coremldata.bin",
+      "bytes": 316,
+      "sha256": "4a450ea1b053b9eb7eef0cab6971018076600840c7e246d064e7c5387f456c98",
+      "url": "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9/pyannote_segmentation.mlmodelc/coremldata.bin",
+      "mirror": "https://hf-mirror.com/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9/pyannote_segmentation.mlmodelc/coremldata.bin"
+    },
+    {
+      "path": "pyannote-segmentation-3.0-7eab74f3/pyannote_segmentation.mlmodelc/metadata.json",
+      "bytes": 1763,
+      "sha256": "44e1fa36d6abafacf688beccad99f7569394248d8bb41545829997c67668c08c",
+      "url": "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9/pyannote_segmentation.mlmodelc/metadata.json",
+      "mirror": "https://hf-mirror.com/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9/pyannote_segmentation.mlmodelc/metadata.json"
+    },
+    {
+      "path": "pyannote-segmentation-3.0-7eab74f3/pyannote_segmentation.mlmodelc/model.mil",
+      "bytes": 29490,
+      "sha256": "97f2dec6f83e80bf4247b98e13c2dde19f92c05820ef08068bbf554488d70bdd",
+      "url": "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9/pyannote_segmentation.mlmodelc/model.mil",
+      "mirror": "https://hf-mirror.com/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9/pyannote_segmentation.mlmodelc/model.mil"
+    },
+    {
+      "path": "pyannote-segmentation-3.0-7eab74f3/pyannote_segmentation.mlmodelc/weights/weight.bin",
+      "bytes": 5734720,
+      "sha256": "0266f4ad4d843ecf31ef9220ad6b80616b3ec64a4404b64f3ea0371554e236ec",
+      "url": "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9/pyannote_segmentation.mlmodelc/weights/weight.bin",
+      "mirror": "https://hf-mirror.com/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9/pyannote_segmentation.mlmodelc/weights/weight.bin"
+    }
+  ]
+}

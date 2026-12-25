@@ -94,7 +94,7 @@ struct TalkTuckApp: App {
 struct MainView: View {
     enum LibrarySection: String { case overview, recordings, starred, trash }
     /// 侧栏「模型与连接」下的页面：点击后直接显示在右侧面板内，不再弹窗。
-    enum UtilityPage: String { case textModels, speechModels, connectors, sync, feedback, settings }
+    enum UtilityPage: String { case textModels, speechModels, voiceprints, connectors, sync, feedback, settings }
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
     @Environment(\.openWindow) private var openWindow
@@ -325,6 +325,8 @@ struct MainView: View {
             TextModelSettingsView(state: state, initialTab: modelTab)
         case .speechModels:
             SpeechModelSettingsView(state: state, initialTab: modelTab)
+        case .voiceprints:
+            VoiceprintSettingsView(state: state, openSync: { utility = .sync })
         case .connectors:
             ConnectorsView(state: state, tab: $connectorTab)
         case .sync:
@@ -376,6 +378,7 @@ struct MainView: View {
             importAudio: { state.chooseAudio() },
             showTextModels: { utility = .textModels },
             showSpeechModels: { utility = .speechModels },
+            showVoiceprints: { utility = .voiceprints },
             showHotwords: { settingsSection = "hotwords"; utility = .settings },
             showSyncSettings: { utility = .sync },
             searchRecordings: { section = .recordings; DispatchQueue.main.async { searching = true } }
@@ -407,6 +410,7 @@ struct MainView: View {
                                dot: (localModels.activeID != nil || cloudModels.enabledTextProvider != nil || cloudModels.enabledCustomTextProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .textModels }
                     railButton("语音模型", symbol: "waveform", active: utility == .speechModels,
                                dot: (state.speechModels.ready || cloudModels.enabledSpeechProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .speechModels }
+                    railButton("声纹", symbol: "person.wave.2", active: utility == .voiceprints) { utility = .voiceprints }
                     railButton("连接器", symbol: "puzzlepiece.extension", active: utility == .connectors) { utility = .connectors }
                     railButton("iPhone 同步", symbol: "iphone", active: utility == .sync) { utility = .sync }
                 }

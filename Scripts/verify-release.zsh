@@ -48,6 +48,7 @@ PY
         \( -name 'libpython3.12.dylib' -o \( -name Python -path '*Python.framework/Versions/3.12/Python' \) \) \
         -print -quit 2>/dev/null)" ]]
     [[ -f "$bundle/Contents/Resources/ASRModels.json" ]]
+    [[ -f "$bundle/Contents/Resources/VoiceprintModels.json" ]]
     [[ -f "$bundle/Contents/Resources/Localization/en.json" ]]
     cmp Resources/Localization/en.json "$bundle/Contents/Resources/Localization/en.json"
     /bin/zsh Scripts/check-minimum-system-version.zsh "$bundle"

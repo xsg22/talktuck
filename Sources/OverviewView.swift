@@ -8,6 +8,8 @@ struct OverviewView: View {
     @Binding var selectedDay: Date
     @ObservedObject private var cloudModels = CloudModelSettings.shared
     @ObservedObject private var localModels = SharedModelStores.optionalModels
+    @ObservedObject private var voiceprintModels = VoiceprintModelStore.shared
+    @ObservedObject private var voiceprints: VoiceprintLibrary
     let openRecord: (UUID) -> Void
     let openReview: (Date) -> Void
     let openRecordings: () -> Void
@@ -15,9 +17,23 @@ struct OverviewView: View {
     let importAudio: () -> Void
     let showTextModels: () -> Void
     let showSpeechModels: () -> Void
+    let showVoiceprints: () -> Void
     let showHotwords: () -> Void
     let showSyncSettings: () -> Void
     let searchRecordings: () -> Void
+
+    init(state: AppState, selectedDay: Binding<Date>, openRecord: @escaping (UUID) -> Void, openReview: @escaping (Date) -> Void,
+         openRecordings: @escaping () -> Void, startRecording: @escaping () -> Void, importAudio: @escaping () -> Void,
+         showTextModels: @escaping () -> Void, showSpeechModels: @escaping () -> Void, showVoiceprints: @escaping () -> Void,
+         showHotwords: @escaping () -> Void, showSyncSettings: @escaping () -> Void, searchRecordings: @escaping () -> Void) {
+        self.state = state
+        self._selectedDay = selectedDay
+        self.openRecord = openRecord; self.openReview = openReview; self.openRecordings = openRecordings
+        self.startRecording = startRecording; self.importAudio = importAudio
+        self.showTextModels = showTextModels; self.showSpeechModels = showSpeechModels; self.showVoiceprints = showVoiceprints
+        self.showHotwords = showHotwords; self.showSyncSettings = showSyncSettings; self.searchRecordings = searchRecordings
+        self._voiceprints = ObservedObject(wrappedValue: state.voiceprints)
+    }
 
     @State private var hoveredFootprint: UUID?
     @State private var hoveredService: String?
@@ -396,18 +412,22 @@ struct OverviewView: View {
                     let barHeight = max(4, CGFloat(total / peak) * 62)
                     let labelWeight: Font.Weight = emphasized ? .semibold : .regular
                     let labelColor = emphasized ? TalkTuckTheme.ink : TalkTuckTheme.muted
+                    let weekday = weekdayShort(day)
+                    let countText = L10n.format("共 {0} 段", String(count))
+                    let helpText = monthDay(day) + " · " + countText + " · " + recordingDurationText(total)
+                    let accessibilityText = monthDay(day) + ", " + countText
                     Button { selectedDay = day } label: {
                         VStack(spacing: 6) {
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(barColor)
                                 .frame(width: 14, height: barHeight)
                                 .frame(height: 62, alignment: .bottom)
-                            Text(weekdayShort(day)).font(.system(size: 10, weight: labelWeight))
+                            Text(weekday).font(.system(size: 10, weight: labelWeight))
                                 .foregroundStyle(labelColor)
                         }.frame(maxWidth: .infinity).contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                    .help(monthDay(day) + " · " + L10n.format("共 {0} 段", String(count)) + " · " + recordingDurationText(total))
-                    .accessibilityLabel(monthDay(day) + ", " + L10n.format("共 {0} 段", String(count)))
+                    .help(helpText)
+                    .accessibilityLabel(accessibilityText)
                 }
             }
             Text(weekCount == 0 ? L10n.text("近 7 天 · 还没有录音") : L10n.format("近 7 天 · {0} 段录音 · {1}", String(weekCount), recordingDurationText(weekTotal)))
@@ -445,9 +465,19 @@ struct OverviewView: View {
     }
 
     private var voiceprintSummary: (detail: String, status: String, tone: ServiceTone) {
-        (L10n.text("识别不同说话人 · 仅本机"),
-         state.speechModels.ready ? L10n.text("已就绪") : L10n.text("未下载"),
-         state.speechModels.ready ? .ok : .off)
+        let usable = voiceprints.usableCount
+        if usable > 0 {
+            let detail = L10n.format("{0} 位人物 · {1} 个样本", String(usable), String(voiceprints.totalSampleCount))
+            if !voiceprintModels.installed { return (detail, L10n.text("模型未下载"), .off) }
+            return (detail, voiceprints.automatic ? L10n.text("已启用") : L10n.text("已关闭"), voiceprints.automatic ? .ok : .off)
+        }
+        if voiceprintModels.downloading {
+            return (L10n.text("本机声纹匹配"), L10n.format("下载中 {0}%", String(Int(voiceprintModels.progress * 100))), .busy)
+        }
+        if voiceprintModels.installed {
+            return (L10n.text("录制或同步声纹后自动匹配"), L10n.text("未配置"), .off)
+        }
+        return (L10n.text("本机区分说话人 · 录制或同步声纹"), L10n.text("未配置"), .off)
     }
 
     private var hotwordSummary: (detail: String, status: String, tone: ServiceTone) {
@@ -474,7 +504,7 @@ struct OverviewView: View {
         let rows: [(id: String, symbol: String, title: String, detail: String, status: String, tone: ServiceTone, action: () -> Void)] = [
             ("text", "key", L10n.text("文本模型"), textModelSummary.detail, textModelSummary.status, textModelSummary.tone, showTextModels),
             ("speech", "waveform", L10n.text("转写模型"), transcriptionSummary.detail, transcriptionSummary.status, transcriptionSummary.tone, showSpeechModels),
-            ("voiceprint", "person.wave.2", L10n.text("声纹配置"), voiceprintSummary.detail, voiceprintSummary.status, voiceprintSummary.tone, showSpeechModels),
+            ("voiceprint", "person.wave.2", L10n.text("声纹配置"), voiceprintSummary.detail, voiceprintSummary.status, voiceprintSummary.tone, showVoiceprints),
             ("hotwords", "text.badge.plus", L10n.text("热词配置"), hotwordSummary.detail, hotwordSummary.status, hotwordSummary.tone, showHotwords),
             ("sync", "iphone", L10n.text("iPhone 同步"), syncSummary.detail, syncSummary.status, syncSummary.tone, showSyncSettings),
         ]

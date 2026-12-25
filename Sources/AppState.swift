@@ -202,6 +202,8 @@ final class AppState: ObservableObject {
     let cloudAccount: TalkTuckAccountStore
     /// 已配对 iPhone 同步来的每日回顾；未配对时不读取（见 `syncediPhoneReview(for:)`）。
     let dailyReviews: SyncedDailyReviews
+    /// 个人声纹库：同步自 iPhone 的完整声纹、本机录制样本与本地转写后的说话人匹配。
+    let voiceprints: VoiceprintLibrary
     @Published private(set) var lanSyncMessage = "等待 iPhone 发送录音。"
     lazy var lanSyncChannel = LANSyncChannel(role: .receiver)
     private var lanSyncRPC: LANSyncRPC?
@@ -405,6 +407,7 @@ final class AppState: ObservableObject {
         liveCacheBaseURL = storageURL
         let syncedDailyReviews = SyncedDailyReviews(root: storage)
         dailyReviews = syncedDailyReviews
+        voiceprints = VoiceprintLibrary(root: storage.appendingPathComponent("Voiceprints", isDirectory: true))
         let personalHotwords = PersonalHotwords(root: storage)
         hotwords = personalHotwords
         hotwordSync = HotwordSync(hotwords: personalHotwords)
@@ -587,7 +590,43 @@ final class AppState: ObservableObject {
             self.markLANSyncReceived()
             self.lanSyncMessage = "每日回顾已更新。"
             FeedbackDiagnostics.shared.record("lan-sync", "daily-review-received", fields: ["schema": 1, "count": reviews.count])
+        } publishVoiceprints: { [weak self] batch in
+            guard let self else { throw MacLANSyncImporter.Failure.unavailable }
+            guard preferences.receiveVoiceprints else {
+                self.voiceprints.dropSyncedVoiceprints()
+                self.lanSyncMessage = "声纹已按同步设置关闭。"
+                return
+            }
+            let pending = self.voiceprints.applySync(batch)
+            if batch.final {
+                self.markLANSyncReceived()
+                self.lanSyncMessage = "声纹库已更新。"
+                FeedbackDiagnostics.shared.record("lan-sync", "voiceprints-received", fields: ["schema": 1, "people": self.voiceprints.people.count])
+            } else if pending {
+                self.lanSyncMessage = "正在接收声纹库。"
+            }
         }
+    }
+
+    /// 本地转写分人完成后按声纹库匹配发言人姓名；只补齐默认的「发言人 N」，不覆盖用户改过的名字。
+    private func applyVoiceprintNames(_ input: MeetingRecord) async -> (record: MeetingRecord, count: Int) {
+        guard voiceprints.automatic, voiceprints.hasUsableVoiceprints, let library else { return (input, 0) }
+        let urls = (try? library.audioURLs(for: input)) ?? []
+        guard !urls.isEmpty else { return (input, 0) }
+        let names = await voiceprints.matchSpeakers(in: input, audioURLs: urls)
+        guard !names.isEmpty else { return (input, 0) }
+        var record = input
+        var applied = 0
+        for (speaker, name) in names {
+            let key = record.canonicalSpeaker(speaker)
+            guard !record.customSpeakerNameIDs.contains(key) else { continue }
+            let existing = record.speakerNames[key] ?? ""
+            guard existing.isEmpty || existing.range(of: #"^发言人 [0-9]+$"#, options: .regularExpression) != nil else { continue }
+            record.speakerNames[key] = name
+            record.customSpeakerNameIDs.insert(key)
+            applied += 1
+        }
+        return (record, applied)
     }
 
     private func markLANSyncReceived() {
@@ -598,6 +637,9 @@ final class AppState: ObservableObject {
 
     /// 关闭「每日回顾」同步内容时，立即清掉已从 iPhone 收到的每日回顾。
     func dropSyncedDailyReviews() { dailyReviews.removeAll() }
+
+    /// 关闭「声纹」同步内容时，移除 iPhone 同步来的声纹，保留本机录制样本。
+    func dropSyncedVoiceprints() { voiceprints.dropSyncedVoiceprints() }
 
     /// 已配对 iPhone 同步来的某天回顾；iPhone 未配对（或当天还没同步到回顾）时返回 nil，
     /// 页面回落到用本机录音推导的 `DailyReviewDigest`。
@@ -1130,6 +1172,9 @@ final class AppState: ObservableObject {
                 // Speaker analysis validates the raw ASR text. Normalize
                 // only the newly transcribed audio after that check.
                 TechnicalSpellings(selectedHotwords).apply(to: &analyzed, files: Set(files))
+                let named = await applyVoiceprintNames(analyzed)
+                analyzed = named.record
+                let voiceprintNamedCount = named.count
                 if cloudSpeech != nil {
                     let hasSpeakers = analyzed.transcriptParagraphs.contains { !$0.speakerIDs.isEmpty }
                     analyzed.speakerAnalysisStatus = .completed
@@ -1149,7 +1194,8 @@ final class AppState: ObservableObject {
                 queueEvent("transcription-finished", id: id, phase: "analysis", outcome: analyzed.speakerAnalysisStatus == .completed ? "success" : "partial", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
                 transcriptPhase = .completed
                 let finishedLabel = cloudSpeech != nil ? "云端转写完成" : (appending && latest.audioFiles.count > 1 ? "续录转写已追加" : "转录完成")
-                status = "\(finishedLabel) · 用时 \(Int(analyzed.seconds)) 秒 · 已保存到本机"
+                let voiceprintSuffix = voiceprintNamedCount > 0 ? " · 已按声纹匹配 \(voiceprintNamedCount) 位发言人" : ""
+                status = "\(finishedLabel) · 用时 \(Int(analyzed.seconds)) 秒\(voiceprintSuffix) · 已保存到本机"
 
             } catch is CancellationError {
                 queueEvent("transcription-finished", id: id, phase: textCommitted ? "analysis" : "recognition", outcome: "cancelled", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
@@ -1814,6 +1860,7 @@ final class AppState: ObservableObject {
                         var analyzed = try library.load(id)
                         try MeetingRecordingAppend.applySpeakerParagraphs(rows, base: output, file: file, to: &analyzed)
                         TechnicalSpellings(selectedHotwords).apply(to: &analyzed, files: [file])
+                        analyzed = await applyVoiceprintNames(analyzed).record
                         try update(analyzed)
                         if selection == id { text = analyzed.text }
                     } catch {

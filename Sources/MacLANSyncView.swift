@@ -8,6 +8,7 @@ struct MacLANSyncView: View {
     @ObservedObject var state: AppState
     @ObservedObject private var channel: LANSyncChannel
     @ObservedObject private var preferences = LANSyncPreferences.shared
+    @ObservedObject private var voiceprints: VoiceprintLibrary
     @ObservedObject private var appLanguage = AppLanguage.shared
     /// 点击最近同步的录音时，由主窗口切回录音库并打开详情。
     var openRecord: (UUID) -> Void = { _ in }
@@ -16,6 +17,7 @@ struct MacLANSyncView: View {
         self.state = state
         self.openRecord = openRecord
         self.channel = state.lanSyncChannel
+        self.voiceprints = state.voiceprints
     }
 
     private var pairedIDs: [String] { channel.trustedDevices.keys.sorted() }
@@ -39,7 +41,7 @@ struct MacLANSyncView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L10n.text("iPhone 同步")).font(.system(size: 23, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
-                Text(L10n.text("在同一 Wi-Fi 下与 iPhone 配对，录音、转写、摘要与每日回顾会自动复制到这台 Mac。"))
+                Text(L10n.text("在同一 Wi-Fi 下与 iPhone 配对，录音、转写、摘要、每日回顾与声纹库会自动复制到这台 Mac。"))
                     .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
             }.padding(.horizontal, 34).padding(.top, 26)
             Divider().overlay(TalkTuckTheme.border).padding(.top, 14)
@@ -118,6 +120,7 @@ struct MacLANSyncView: View {
             Divider().overlay(TalkTuckTheme.border)
             HStack(alignment: .top, spacing: 24) {
                 statColumn("\(iphoneRecordings.count)", unit: L10n.text("条"), label: L10n.text("已同步录音"))
+                statColumn("\(voiceprints.usableCount)", unit: L10n.text("位"), label: L10n.text("声纹人物"))
                 statColumn("\(state.dailyReviews.byDay.count)", unit: L10n.text("天"), label: L10n.text("每日回顾"))
                 VStack(alignment: .leading, spacing: 3) {
                     lastReceivedValue.lineLimit(1).minimumScaleFactor(0.85).frame(height: 30, alignment: .leading)
@@ -163,17 +166,22 @@ struct MacLANSyncView: View {
     private var contentCard: some View {
         SyncPanel(spacing: 12) {
             Text(L10n.text("同步内容")).font(AppTypography.heading)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 2), spacing: 10) {
-                alwaysSyncedTile
-                contentTile(L10n.text("AI 总结"), detail: L10n.text("文字总结、信息图与脑图"), symbol: "sparkles",
-                            isOn: $preferences.receiveSummaries, id: "lan-content-summaries")
-                contentTile(L10n.text("重点与照片"), detail: L10n.text("录音标记与拍下的照片"), symbol: "bookmark",
-                            isOn: $preferences.receiveHighlightsAndPhotos, id: "lan-content-highlights")
-                contentTile(L10n.text("每日回顾"), detail: L10n.text("关闭后按本机录音整理"), symbol: "sun.max",
-                            isOn: Binding(get: { preferences.receiveDailyReviews }, set: { next in
-                                preferences.receiveDailyReviews = next
-                                if !next { state.dropSyncedDailyReviews() }
-                            }), id: "lan-content-daily-reviews")
+            VStack(spacing: 8) {
+                alwaysSyncedRow
+                contentRow(L10n.text("声纹"), detail: L10n.text("完整声纹库，用于本机说话人匹配"), symbol: "person.wave.2",
+                           isOn: Binding(get: { preferences.receiveVoiceprints }, set: { next in
+                               preferences.receiveVoiceprints = next
+                               if !next { state.dropSyncedVoiceprints() }
+                           }), id: "lan-content-voiceprints")
+                contentRow(L10n.text("AI 总结"), detail: L10n.text("文字总结、信息图与脑图"), symbol: "sparkles",
+                           isOn: $preferences.receiveSummaries, id: "lan-content-summaries")
+                contentRow(L10n.text("重点与照片"), detail: L10n.text("录音标记与拍下的照片"), symbol: "bookmark",
+                           isOn: $preferences.receiveHighlightsAndPhotos, id: "lan-content-highlights")
+                contentRow(L10n.text("每日回顾"), detail: L10n.text("关闭后按本机录音整理"), symbol: "sun.max",
+                           isOn: Binding(get: { preferences.receiveDailyReviews }, set: { next in
+                               preferences.receiveDailyReviews = next
+                               if !next { state.dropSyncedDailyReviews() }
+                           }), id: "lan-content-daily-reviews")
             }
             Spacer(minLength: 0)
             Text(L10n.text("关闭的项目会在下次同步时从这台 Mac 移除。"))
@@ -181,9 +189,9 @@ struct MacLANSyncView: View {
         }
     }
 
-    /// 录音与转写没有开关，作为 2×2 网格里的固定项与三项可选内容并排展示。
-    private var alwaysSyncedTile: some View {
-        tileShell(title: L10n.text("录音与转写"), detail: L10n.text("原音与文字始终同步"), symbol: "waveform") {
+    /// 录音与转写没有开关，作为列表里的固定项与四项可选内容并排展示。
+    private var alwaysSyncedRow: some View {
+        rowShell(title: L10n.text("录音与转写"), detail: L10n.text("原音与文字始终同步"), symbol: "waveform") {
             HStack(spacing: 3) {
                 Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
                 Text(L10n.text("始终同步")).font(.system(size: 10.5, weight: .semibold))
@@ -195,28 +203,27 @@ struct MacLANSyncView: View {
         }
     }
 
-    private func contentTile(_ title: String, detail: String, symbol: String, isOn: Binding<Bool>, id: String) -> some View {
-        tileShell(title: title, detail: detail, symbol: symbol) {
+    private func contentRow(_ title: String, detail: String, symbol: String, isOn: Binding<Bool>, id: String) -> some View {
+        rowShell(title: title, detail: detail, symbol: symbol) {
             Toggle("", isOn: isOn).labelsHidden().toggleStyle(.switch).tint(TalkTuckTheme.positive).accessibilityLabel(title)
         }
         .accessibilityIdentifier(id)
     }
 
-    private func tileShell<Accessory: View>(title: String, detail: String, symbol: String, @ViewBuilder accessory: () -> Accessory) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center) {
-                Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.accent)
-                    .frame(width: 28, height: 28)
-                    .background(TalkTuckTheme.highlight, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Spacer(minLength: 8)
-                accessory()
-            }.frame(height: 28)
-            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
-            Text(detail).font(.system(size: 11.5)).foregroundStyle(TalkTuckTheme.muted)
-                .fixedSize(horizontal: false, vertical: true).lineLimit(1)
+    private func rowShell<Accessory: View>(title: String, detail: String, symbol: String, @ViewBuilder accessory: () -> Accessory) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.accent)
+                .frame(width: 30, height: 30)
+                .background(TalkTuckTheme.highlight, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink).lineLimit(1)
+                Text(detail).font(.system(size: 11.5)).foregroundStyle(TalkTuckTheme.muted).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            accessory()
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 

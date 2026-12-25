@@ -269,6 +269,34 @@ import CryptoKit
             feishuConnection: FeishuAccountConnection(executable: feishuStub, pendingAccount: namespace,
                 pendingCredentialReader: { MCPCredential(accessToken: "isolated-preview-device-code", expiresAt: Date().addingTimeInterval(600)) }),
             notionConnection: NotionAccountConnection(store: notionStore, defaults: defaults, metadataNamespace: namespace))
+        if ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_VOICEPRINTS"] == "1" {
+            let library = previewState.voiceprints
+            let now = Date()
+            func vector(_ anchor: Int, _ spread: Float = 0) -> [Float] {
+                var values = [Float](repeating: 0, count: 192)
+                values[anchor % 192] = 1
+                values[(anchor + 7) % 192] = spread
+                return VoiceprintVector.unit(values)!
+            }
+            func samples(_ anchor: Int, _ count: Int) -> [LANSyncVoiceprintSample] {
+                (0..<count).map { i in
+                    LANSyncVoiceprintSample(id: UUID(), model: VoiceprintEncoder.modelID,
+                        vector: vector(anchor, Float(i) * 0.04), quality: 0.86 - Float(i) * 0.03,
+                        created: now.addingTimeInterval(Double(-86400 * (i + 2))))
+                }
+            }
+            let me = UUID(), lin = UUID(), chen = UUID()
+            let revision = UUID()
+            library.applySync(LANSyncVoiceprintBatch(schemaVersion: 1, revision: revision, updatedAt: now,
+                reset: true, final: false, myPersonID: me, matchingThreshold: 55, automatic: true,
+                person: LANSyncVoiceprintPerson(id: me, name: "我", enabled: true, aliases: ["阿哲"], samples: samples(10, 4))))
+            library.applySync(LANSyncVoiceprintBatch(schemaVersion: 1, revision: revision, updatedAt: now,
+                reset: false, final: false, myPersonID: me, matchingThreshold: 55, automatic: true,
+                person: LANSyncVoiceprintPerson(id: lin, name: "林小雨", enabled: true, aliases: ["小雨"], samples: samples(60, 3))))
+            library.applySync(LANSyncVoiceprintBatch(schemaVersion: 1, revision: revision, updatedAt: now,
+                reset: false, final: true, myPersonID: me, matchingThreshold: 55, automatic: true,
+                person: LANSyncVoiceprintPerson(id: chen, name: "陈老板", enabled: false, aliases: nil, samples: samples(120, 2))))
+        }
         previewState.select(ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_RECORD"] == "audio-removed" ? removedID : demoID)
         previewState.dismissAgentOnboarding()
         previewState.playbackVolume = 0

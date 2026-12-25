@@ -19,6 +19,7 @@ mv "$app/Contents/MacOS/TalkTuckPreview.new" "$app/Contents/MacOS/TalkTuckPrevie
 xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 \
     Sources/AgentSchema.swift Sources/TalkTuckControl.swift Sources/AgentSetup.swift Native/AgentCLI/main.swift -o "$app/Contents/MacOS/talktuck"
 cp Resources/ASRModels.json "$app/Contents/Resources/"
+cp Resources/VoiceprintModels.json "$app/Contents/Resources/"
 ditto Resources/AgentSkill "$app/Contents/Resources/AgentSkill"
 ditto Resources/Localization "$app/Contents/Resources/Localization"
 ditto Resources/ProviderLogos "$app/Contents/Resources/ProviderLogos"

@@ -3,7 +3,7 @@ import Foundation
 /// One request is outstanding at a time; an acknowledgement is sent only after
 /// the receiver has accepted that chunk or committed the complete record.
 struct LANSyncRequest: Codable {
-    enum Kind: String, Codable { case metadata, file, commit, abort, dailyReview }
+    enum Kind: String, Codable { case metadata, file, commit, abort, dailyReview, voiceprints }
     var kind: Kind
     var index: Int = 0
     var offset: Int64 = 0
@@ -69,8 +69,8 @@ actor LANSyncReceiver {
             finished = true
             // Staging contains only copies; publication has committed originals.
             try? staging?.discard()
-        case .dailyReview:
-            // Daily reviews bypass the recording staging area and are handled by LANSyncRPC.
+        case .dailyReview, .voiceprints:
+            // Daily reviews and voiceprints bypass the recording staging area and are handled by LANSyncRPC.
             throw Failure.protocolError
         }
         return false

@@ -16,6 +16,7 @@ private struct LANSyncEnvelope: Codable {
     private let publish: ((LANSyncRecord, [URL]) async throws -> Void)?
     private let canReuse: ((LANSyncRecord) async throws -> Bool)?
     private let publishDailyReviews: (([LANSyncDailyReview]) async throws -> Void)?
+    private let publishVoiceprints: ((LANSyncVoiceprintBatch) async throws -> Void)?
     private var receiver: LANSyncReceiver?
     private var receiving = false
     private var pending: (UUID, CheckedContinuation<Bool, Error>)?
@@ -23,9 +24,10 @@ private struct LANSyncEnvelope: Codable {
     private var receiveTask: Task<Void, Never>?
 
     init(channel: LANSyncChannel, stagingRoot: URL? = nil, canReuse: ((LANSyncRecord) async throws -> Bool)? = nil, publish: ((LANSyncRecord, [URL]) async throws -> Void)? = nil,
-         publishDailyReviews: (([LANSyncDailyReview]) async throws -> Void)? = nil) {
+         publishDailyReviews: (([LANSyncDailyReview]) async throws -> Void)? = nil,
+         publishVoiceprints: ((LANSyncVoiceprintBatch) async throws -> Void)? = nil) {
         self.channel = channel; self.stagingRoot = stagingRoot; self.publish = publish; self.canReuse = canReuse
-        self.publishDailyReviews = publishDailyReviews
+        self.publishDailyReviews = publishDailyReviews; self.publishVoiceprints = publishVoiceprints
         channel.receive = { [weak self] data in self?.handle(data) }
     }
 
@@ -83,6 +85,32 @@ private struct LANSyncEnvelope: Codable {
                     try batch.validate()
                     try Task.checkCancellation()
                     try await publishDailyReviews(batch.reviews)
+                    accepted = true
+                } catch { accepted = false }
+                guard let self else { return }
+                guard !Task.isCancelled else { self.receiving = false; return }
+                self.receiveTask = nil
+                self.receiving = false
+                do {
+                    let reply = try JSONEncoder().encode(LANSyncEnvelope(id: envelope.id, request: nil, accepted: accepted, reuseAudio: nil))
+                    try self.channel.send(reply)
+                } catch { self.channel.stop(); self.cancel() }
+            }
+            return
+        }
+        if command.kind == .voiceprints {
+            // 声纹库按人物分批发来，不进入录音暂存目录；校验后一批一批合并进本机声纹库。
+            guard let publishVoiceprints else { channel.stop(); cancel(); return }
+            receiving = true
+            receiveTask = Task { [weak self] in
+                var accepted = false
+                do {
+                    guard command.index == 0, command.offset == 0, command.final,
+                          !command.bytes.isEmpty, command.bytes.count <= 128 * 1024 else { throw LANSyncFailure.invalidManifest }
+                    let batch = try JSONDecoder().decode(LANSyncVoiceprintBatch.self, from: command.bytes)
+                    try batch.validate()
+                    try Task.checkCancellation()
+                    try await publishVoiceprints(batch)
                     accepted = true
                 } catch { accepted = false }
                 guard let self else { return }
