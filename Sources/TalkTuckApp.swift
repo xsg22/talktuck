@@ -109,7 +109,8 @@ struct MainView: View {
     @State private var libraryCollapsed = false
     @State private var showingSpeakerSummary = false
     @StateObject private var imageLightbox = ImageLightboxCenter()
-    @FocusState private var editingTitle: Bool
+    @State private var isEditingTitle = false
+    @FocusState private var titleFieldFocused: Bool
     @FocusState private var searching: Bool
     @State private var section: LibrarySection = .overview
     @State private var utility: UtilityPage?
@@ -288,7 +289,7 @@ struct MainView: View {
                 .onChange(of: geometry.size.width) { _, width in windowWidth = width }
         })
         .onKeyPress(.space, phases: .down) { key in
-            guard key.modifiers.isEmpty, state.canPlayCurrentRecording, !editingTitle, !searching, !state.editingTranscript,
+            guard key.modifiers.isEmpty, state.canPlayCurrentRecording, !isEditingTitle, !searching, !state.editingTranscript,
                   !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
             state.togglePlayback()
             return .handled
@@ -820,15 +821,15 @@ struct MainView: View {
     private var meetingToolbar: some View {
         VStack(alignment: .leading, spacing: 9) {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 6) {
-                    listToggleButton
+                HStack(alignment: .top, spacing: 6) {
+                    listToggleButton.padding(.top, 3)
                     meetingTitleFields
                     Spacer(minLength: 8)
-                    meetingActions.fixedSize()
+                    meetingActions.fixedSize().padding(.top, 2)
                 }.controlSize(.large)
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .center, spacing: 6) {
-                        listToggleButton
+                    HStack(alignment: .top, spacing: 6) {
+                        listToggleButton.padding(.top, 3)
                         meetingTitleFields
                         Spacer(minLength: 0)
                     }
@@ -850,19 +851,57 @@ struct MainView: View {
         }.padding(.bottom, 12)
     }
     private var meetingTitleFields: some View {
-        HStack(spacing: 4) {
-            TextField(L10n.text("录音标题"), text: $state.title)
-                .textFieldStyle(.plain).font(AppTypography.displayTitle(26)).focused($editingTitle)
-                .frame(width: min(360, max(110, (state.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 26, weight: .semibold)]).width + 6)))
-                .onChange(of: state.title) { state.scheduleSave() }
-                .onSubmit { state.saveEdits(); editingTitle = false }
-            Button { editingTitle = true } label: { Image(systemName: "pencil").frame(width: 24, height: 28) }
+        HStack(alignment: .top, spacing: 4) {
+            if isEditingTitle {
+                TextField(L10n.text("录音标题"), text: $state.title)
+                    .textFieldStyle(.plain).font(AppTypography.displayTitle(26)).focused($titleFieldFocused)
+                    .frame(minWidth: 120, maxWidth: titleEditingWidth, alignment: .leading)
+                    .onChange(of: state.title) { state.scheduleSave() }
+                    .onSubmit { finishTitleEditing() }
+                    .onChange(of: titleFieldFocused) { _, focused in
+                        if !focused { finishTitleEditing() }
+                    }
+                    .task {
+                        await Task.yield()
+                        titleFieldFocused = true
+                    }
+                    .accessibilityIdentifier("detail-title")
+            } else {
+                Text(state.title.isEmpty ? L10n.text("录音标题") : state.title)
+                    .font(AppTypography.displayTitle(26))
+                    .foregroundStyle(state.title.isEmpty ? TalkTuckTheme.muted : TalkTuckTheme.ink)
+                    .lineLimit(nil)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentShape(Rectangle())
+                    .onTapGesture { beginTitleEditing() }
+                    .accessibilityLabel(L10n.text("录音标题"))
+                    .accessibilityIdentifier("detail-title")
+            }
+            Button { beginTitleEditing() } label: { Image(systemName: "pencil").frame(width: 24, height: 28) }
                 .buttonStyle(.plain).help(L10n.text("编辑录音标题")).accessibilityLabel(L10n.text("编辑录音标题"))
+                .padding(.top, 3)
             Button { state.toggleStar() } label: { Image(systemName: state.current?.isStarred == true ? "star.fill" : "star") }
                 .buttonStyle(.plain).foregroundStyle(state.current?.isStarred == true ? accent : .secondary)
                 .disabled(state.locked).help(L10n.text(state.current?.isStarred == true ? "取消收藏" : "收藏"))
                 .accessibilityLabel(L10n.text(state.current?.isStarred == true ? "取消收藏" : "收藏"))
+                .padding(.top, 3)
         }
+        .onChange(of: state.current?.id) { _, _ in isEditingTitle = false }
+    }
+    private func beginTitleEditing() {
+        if isEditingTitle { titleFieldFocused = true } else { isEditingTitle = true }
+    }
+    private func finishTitleEditing() {
+        state.saveEdits()
+        isEditingTitle = false
+    }
+    /// 仅用于编辑态 TextField 的宽度：不截断，空间不足时由外层 ViewThatFits 或窗口宽度收缩/换行。
+    private var titleEditingWidth: CGFloat {
+        let text = state.title.isEmpty ? L10n.text("录音标题") : state.title
+        let font = NSFont(name: "Iowan Old Style", size: 26) ?? .systemFont(ofSize: 26, weight: .semibold)
+        let measured = (text as NSString).size(withAttributes: [.font: font]).width
+        return max(120, ceil(measured * 1.06) + 18)
     }
     private func meetingMetadata(_ record: MeetingRecord) -> some View {
         HStack(spacing: 10) {

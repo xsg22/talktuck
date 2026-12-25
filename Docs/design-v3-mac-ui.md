@@ -316,3 +316,9 @@
 - **同步内容**（`Sources/LANSyncPreferences.swift`）：录音与转写始终同步（作为「同步内容」卡标题右侧小注）；AI 总结（文字总结、信息图与脑图）、重点与照片、每日回顾三项各占一个 tile 可关闭。接收写入前按选项裁剪 `LANSyncRecord` 与照片文件（`AppState.makeLANSyncReceiver`），关闭照片时 `canReuseAudio` 按裁剪后的记录核对，不会因照片未落盘反复重传原音；关闭每日回顾会清掉已同步来的回顾并跳过后续批次；关闭的内容在下次同步时从本机移除，重新开启再同步即可补齐。
 - **最近从 iPhone 同步**：有记录时列出最近 5 条 `source == .iphone` 的录音（标题、日期、音频已删除 / 手机转录状态），点击打开详情；空态不再占一张卡片，由顶部统计条「0 条」承担。
 - **本地化与验证**：`Resources/Localization/en.json` 补齐本页英文翻译；`python3 Scripts/check-localization.py` PASS；`Tests/LANImportSmoke.swift` 增加同步内容裁剪、关闭照片后的原音复用、重新开启后的补回与偏好重载断言并通过；预览 1440×900 浅色/深色与 1040×792 窄窗核对版式与二维码可解码，截图见 `menus/iphone-sync-light.png`、`menus/iphone-sync-dark.png`。
+
+### 3.34 详情页标题完整显示、不再被截断
+
+- **原因**：`Sources/TalkTuckApp.swift` 的 `meetingTitleFields` 一直使用单行 `TextField`，并给标题宽度硬限制在 `min(360, max(110, measured + 6))`；中文长标题超过约 360pt 后就被裁掉，右侧明明还有空白。
+- **修复**：非编辑态改为可换行的 `Text`（`lineLimit(nil)` + `fixedSize(horizontal: false, vertical: true)`），长标题完整显示并自动换行；点击标题或铅笔进入编辑，编辑态 `TextField` 的宽度按实际显示字体（`Iowan Old Style 26`）测量并放宽，不再截断。标题行改为顶部对齐并给收起列表、铅笔和星标增加少量顶部内边距，换行时图标与首行对齐；空间不足时「导出 / …」由 `ViewThatFits` 自动落到下一行。切换录音时自动退出标题编辑态。
+- **验证**：主仓实际预览构建（含 3.33 侧栏 iPhone 同步页）在 1440×900 浅色 / 深色、1040×800 窄窗下用长标题「技术经理岗面试与能源业务交流复盘总结」核对：1440 单行完整显示，1040 自动换成两行完整显示，无截断；实测点击标题与铅笔均可进入编辑并自动聚焦、输入中文、回车提交并同步更新左侧列表，切换其他录音后退出编辑。`zsh Scripts/preview-ui.zsh --build-only` 与 `python3 Scripts/check-localization.py` PASS。截图：`recording-detail-title-light.png`、`recording-detail-title-dark.png`、`recording-detail-title-narrow.png`。
