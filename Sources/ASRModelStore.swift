@@ -173,10 +173,9 @@ struct ASRModelDownloadPanel: View {
     let download: () -> Void
     let cancel: () -> Void
     var close: (() -> Void)? = nil
+    // 只展示用户可选择的识别模型；Silero VAD 与 Sortformer 是内置组件，随语音模型包一起下载，不作为独立模型项展示。
     private let models = [("Paraformer", "中英双语实时转写", "waveform"),
-                          ("Qwen3-ASR", "会后定稿", "text.alignleft"),
-                          ("Silero VAD", "语音检测", "waveform.path"),
-                          ("Sortformer / 逐词对齐", "发言人与时间对齐", "person.2")]
+                          ("Qwen3-ASR", "会后定稿", "text.alignleft")]
     var body: some View {
         VStack(alignment: .leading, spacing: busy ? 17 : error == nil ? 18 : 16) {
             HStack(alignment: .top) {
