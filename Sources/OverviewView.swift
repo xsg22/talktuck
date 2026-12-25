@@ -223,14 +223,14 @@ struct OverviewView: View {
         let key = DailyReviewDigest.dayKey(for: selectedDay)
         let digest = reviewDigest
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
                     Label(L10n.text(selectedDayIsToday ? "今日回顾" : "当日回顾"), systemImage: "sparkles")
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
                     Spacer(minLength: 4)
                     if hasContent { Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink) }
                 }
-                Text(reviewHeadline).font(.system(size: 26, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+                Text(reviewHeadline).font(.system(size: 22, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
                     .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
                 Text(reviewFooter).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted)
                 if !hasContent && selectedDayIsToday {
@@ -239,7 +239,7 @@ struct OverviewView: View {
                         .buttonStyle(TalkTuckSecondaryButtonStyle()).disabled(!state.canStartNewRecording).padding(.top, 4)
                 }
             }
-            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
+            .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
             // 与每日回顾页同一张像素场景（不显影，只播放云、鸟、行人等动态）。
             // 标准尺寸 400×200：窗口小于标准宽度时整张场景等比缩小（2:1，不变形）；
             // 窗口大于标准宽度时高度保持 200pt、宽度随卡片横向拉伸铺满。
