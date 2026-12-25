@@ -279,3 +279,8 @@
   - **存储图片…**：打开 `NSSavePanel` 并默认定位到「下载」目录；信息图 / 脑图保存 PNG（默认文件名「信息图.png」/「脑图.png」），照片按原文件格式与字节复制（默认「照片.jpg」，保留原扩展名），写入失败时用 `NSAlert` 提示「保存失败」；取消无副作用。
 - **本地化**：`Resources/Localization/en.json` 新增「复制图片」「存储图片…」「照片」；`python3 Scripts/check-localization.py` PASS（1597 canonical literals / 1922 English entries）。
 - **验证**：预览 1440×900 浅色 / 1040×792 窄窗（列表收起）核对 460pt 悬浮播放条居中且不溢出；预览 `poster` / `mindmap` / `photo` 右键菜单并实测复制：信息图 920×1472、脑图 992×764（浅色与深色均核对）、照片 640×480；实测「存储图片…」保存 `~/Downloads/信息图.png`（920×1472 PNG）与 `~/Downloads/照片.jpg`（640×480 原 JPEG）；`TALTTUCK_APP_ONLY` 隔离构建与打包（dmg / pkg）成功；`Scripts/test-mac-regressions.py` 全量 51/55，3 项既有偶发（`seam-recovery` / `progressive` / `canonical-capture`）在全新 fixture 目录单独重跑均 PASS，`agent-setup` 因隔离源目录位于 `/tmp` 符号链接导致路径断言失败、移到非符号链接目录单独重跑 PASS。截图：`recording-detail-floating-player-compact.png`、`image-lightbox-context-menu.png`。
+
+### 3.29 每日回顾详情封面限高
+
+- 每日回顾详情顶部的像素场景不再固定 2.4:1：在宽阅读列（最大 920pt 内容列，内宽约 852pt）下原来约 355pt 高，压住正文。
+- 改为按可用宽度动态计算 `cropRatio = max(2.4, contentWidth / 260)`，封面高度最高 260pt；1440 宽窗约 852×260、1040 窄窗约 742×260，窄列仍保持不低于 2.4:1。仍是完整铺满宽度、按比例裁切取景，不拉伸像素。

@@ -366,10 +366,14 @@ struct DailyReviewPage: View {
             chrome
             Divider().overlay(TalkTuckTheme.border)
             GeometryReader { viewport in
+                // Mac 阅读列比 iPhone 宽得多：封面按 2.4:1 会把高度撑到约 350pt。
+                // 限制封面最高 260pt，宽屏时只加宽取景比例，不拉伸像素、不裁掉左右。
+                let contentWidth = max(1, min(viewport.size.width, 920) - 68)
+                let heroRatio = max(2.4, contentWidth / 260)
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
                         if digest.hasContent {
-                            DailySceneView(scene: digest.scene, seed: digest.dayKey, detail: true, hasContent: true, cropRatio: 2.4)
+                            DailySceneView(scene: digest.scene, seed: digest.dayKey, detail: true, hasContent: true, cropRatio: heroRatio)
                                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                                     .stroke(TalkTuckTheme.border, lineWidth: 1))
