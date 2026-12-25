@@ -23,13 +23,13 @@ struct CompactPlaybackBar: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14)
-                .padding(.bottom, 4)
+                .padding(.bottom, 2)
             }
             if let audio = state.audio {
                 CompactPlaybackWaveform(state: state, audio: audio)
                     .id(audio)
-                    .frame(height: 26)
-                    .padding(.horizontal, 16)
+                    .frame(height: 20)
+                    .padding(.horizontal, 14)
                     .opacity(state.canPlayCurrentRecording ? 1 : 0.55)
             }
             HStack(spacing: 0) {
@@ -44,14 +44,14 @@ struct CompactPlaybackBar: View {
                 Button {
                     state.togglePlayback()
                 } label: {
-                    VStack(spacing: 5) {
+                    VStack(spacing: 3) {
                         Image(systemName: state.playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 19, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(TalkTuckTheme.onPrimary)
-                            .frame(width: 52, height: 52)
+                            .frame(width: 42, height: 42)
                             .background(state.canPlayCurrentRecording ? TalkTuckTheme.primaryFill : TalkTuckTheme.muted, in: Circle())
                         Text(clock(state.playbackTime))
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(TalkTuckTheme.ink)
                             .accessibilityIdentifier("player-position")
@@ -70,15 +70,15 @@ struct CompactPlaybackBar: View {
                     state.seek(state.playbackTime + 15)
                 }
                 Button { showingMarkers = true } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: "bookmark").font(.system(size: 20)).frame(height: 40)
+                    VStack(spacing: 3) {
+                        Image(systemName: "bookmark").font(.system(size: 17)).frame(height: 30)
                             .overlay(alignment: .topTrailing) {
                                 if !highlights.isEmpty {
-                                    Text("\(highlights.count)").font(.system(size: 9, weight: .bold)).foregroundStyle(TalkTuckTheme.onPrimary)
-                                        .padding(4).background(TalkTuckTheme.accent, in: Circle()).offset(x: 10, y: 0)
+                                    Text("\(highlights.count)").font(.system(size: 8.5, weight: .bold)).foregroundStyle(TalkTuckTheme.onPrimary)
+                                        .padding(3).background(TalkTuckTheme.accent, in: Circle()).offset(x: 8, y: 0)
                                 }
                             }
-                        Text(L10n.text("重点列表")).font(.system(size: 10.5))
+                        Text(L10n.text("重点列表")).font(.system(size: 10))
                     }
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
@@ -88,15 +88,14 @@ struct CompactPlaybackBar: View {
                 .accessibilityLabel(L10n.text("重点列表"))
                 .accessibilityIdentifier("player-marker-list")
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 10)
+            .padding(.horizontal, 6)
+            .padding(.top, 4)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
         .foregroundStyle(TalkTuckTheme.muted)
-        .padding(.top, 12)
-        .padding(.bottom, 2)
+        .padding(.top, 6)
         .background(TalkTuckTheme.surface)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("compact-player")
@@ -111,9 +110,9 @@ struct CompactPlaybackBar: View {
     private func controlButton(icon: String, label: String, accessibility: String, value: String? = nil,
                                identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 20)).frame(height: 40)
-                Text(label).font(.system(size: 10.5)).monospacedDigit()
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 17)).frame(height: 30)
+                Text(label).font(.system(size: 10)).monospacedDigit()
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())

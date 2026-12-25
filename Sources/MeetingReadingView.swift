@@ -42,9 +42,9 @@ struct MeetingReadingView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if state.audio != nil {
-                    CompactPlaybackBar(state: state).padding(.top, 10)
+                    CompactPlaybackBar(state: state).padding(.top, 6)
                 } else if state.current?.audioRemoved == true {
-                    TranscriptAudioRemovedFooter().padding(.top, 10)
+                    TranscriptAudioRemovedFooter().padding(.top, 8)
                 }
             }
         }

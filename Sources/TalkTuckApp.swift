@@ -106,6 +106,8 @@ struct MainView: View {
     @State private var managingCollections = false
     @State private var batchMode = false
     @State private var batchIDs = Set<UUID>()
+    @State private var libraryCollapsed = false
+    @State private var showingSpeakerSummary = false
     @FocusState private var editingTitle: Bool
     @FocusState private var searching: Bool
     @State private var section: LibrarySection = .overview
@@ -192,7 +194,12 @@ struct MainView: View {
 
     var body: some View {
         recordingWorkspace
-            .onAppear { state.openRecordingWindow = { openWindow(id: "recordings") }; feedbackDiagnosticLog.notice("Main window opened") }
+            .onAppear {
+                state.openRecordingWindow = { openWindow(id: "recordings") }; feedbackDiagnosticLog.notice("Main window opened")
+                let preview = ProcessInfo.processInfo.environment
+                if preview["TALKTUCK_PREVIEW_LIST_COLLAPSED"] == "1" { libraryCollapsed = true }
+                if preview["TALKTUCK_PREVIEW_SPEAKERS"] == "1" { showingSpeakerSummary = true }
+            }
             .task { await updates.checkIfDue() }
             .onChange(of: state.recording) { _, recording in
                 feedbackDiagnosticLog.notice("Recording active: \(recording, privacy: .public)")
@@ -248,6 +255,7 @@ struct MainView: View {
                 }
             }
         }
+        .sheet(isPresented: $showingSpeakerSummary) { SpeakerSummarySheetMac(state: state) }
         .background(GeometryReader { geometry in
             Color.clear.onAppear { windowWidth = geometry.size.width }
                 .onChange(of: geometry.size.width) { _, width in windowWidth = width }
@@ -423,11 +431,13 @@ struct MainView: View {
                 .background(TalkTuckTheme.surface)
         } else {
             HStack(alignment: .top, spacing: 0) {
-                libraryColumn
-                    .frame(width: windowWidth <= 1100 ? 254 : 292)
-                    .padding(.leading, 20).padding(.trailing, 14).padding(.top, 22).padding(.bottom, 12)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                Rectangle().fill(TalkTuckTheme.border).frame(width: 1)
+                if !libraryCollapsed {
+                    libraryColumn
+                        .frame(width: windowWidth <= 1100 ? 254 : 292)
+                        .padding(.leading, 20).padding(.trailing, 14).padding(.top, 22).padding(.bottom, 12)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                    Rectangle().fill(TalkTuckTheme.border).frame(width: 1)
+                }
                 libraryDetail
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                     .background(TalkTuckTheme.surface)
@@ -552,6 +562,9 @@ struct MainView: View {
     private var libraryDetail: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let release = updates.available, dismissedUpdateTag != release.tag { updateBanner(release) }
+            if libraryCollapsed && section != .trash && (state.current == nil || emptyFilter || missingMicrophone) {
+                HStack { listToggleButton; Spacer(minLength: 0) }
+            }
             if section == .trash {
                 RecordingTrashView(state: state) { section = .recordings; statusFilter = "全部" }
             } else if emptyFilter {
@@ -752,43 +765,68 @@ struct MainView: View {
             .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    /// 会议详情只保留一条工具栏，把可编辑内容作为窗口主体。
-    private var meetingToolbar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 18) { meetingTitle.frame(minWidth: 220); meetingActions.fixedSize() }
-            VStack(alignment: .leading, spacing: 16) { meetingTitle; HStack { Spacer(); meetingActions } }
-        }.controlSize(.large).padding(.bottom, 16)
+    private var listToggleButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { libraryCollapsed.toggle() }
+        } label: {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(libraryCollapsed ? TalkTuckTheme.accent : TalkTuckTheme.muted)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.text(libraryCollapsed ? "展开录音列表" : "收起录音列表"))
+        .accessibilityLabel(L10n.text(libraryCollapsed ? "展开录音列表" : "收起录音列表"))
+        .accessibilityIdentifier("detail-toggle-library")
     }
-    private var meetingTitle: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 4) {
-                    TextField(L10n.text("录音标题"), text: $state.title)
-                        .textFieldStyle(.plain).font(AppTypography.displayTitle(26)).focused($editingTitle)
-                        .frame(width: min(360, max(110, (state.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 26, weight: .semibold)]).width + 6)))
-                        .onChange(of: state.title) { state.scheduleSave() }
-                        .onSubmit { state.saveEdits(); editingTitle = false }
-                    Button { editingTitle = true } label: { Image(systemName: "pencil").frame(width: 24, height: 28) }
-                        .buttonStyle(.plain).help(L10n.text("编辑录音标题")).accessibilityLabel(L10n.text("编辑录音标题"))
-                    Button { state.toggleStar() } label: { Image(systemName: state.current?.isStarred == true ? "star.fill" : "star") }
-                        .buttonStyle(.plain).foregroundStyle(state.current?.isStarred == true ? accent : .secondary)
-                        .disabled(state.locked).help(L10n.text(state.current?.isStarred == true ? "取消收藏" : "收藏"))
-                        .accessibilityLabel(L10n.text(state.current?.isStarred == true ? "取消收藏" : "收藏"))
-                    Spacer(minLength: 0)
-                }
-                if let record = state.current {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
-                            meetingMetadata(record)
-                            RecordingGroupMenu(state: state)
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            meetingMetadata(record)
-                            RecordingGroupMenu(state: state)
-                        }
-                    }.font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+
+    /// 会议详情只保留一条工具栏：左上角收起列表，导出与更多和标题同行靠右，元数据另起一行。
+    private var meetingToolbar: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 6) {
+                    listToggleButton
+                    meetingTitleFields
+                    Spacer(minLength: 8)
+                    meetingActions.fixedSize()
+                }.controlSize(.large)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 6) {
+                        listToggleButton
+                        meetingTitleFields
+                        Spacer(minLength: 0)
+                    }
+                    HStack(spacing: 0) { Spacer(minLength: 0); meetingActions.fixedSize() }
+                }.controlSize(.large)
+            }
+            if let record = state.current {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        meetingMetadata(record)
+                        RecordingGroupMenu(state: state)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        meetingMetadata(record)
+                        RecordingGroupMenu(state: state)
+                    }
+                }.font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+            }
+        }.padding(.bottom, 12)
+    }
+    private var meetingTitleFields: some View {
+        HStack(spacing: 4) {
+            TextField(L10n.text("录音标题"), text: $state.title)
+                .textFieldStyle(.plain).font(AppTypography.displayTitle(26)).focused($editingTitle)
+                .frame(width: min(360, max(110, (state.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 26, weight: .semibold)]).width + 6)))
+                .onChange(of: state.title) { state.scheduleSave() }
+                .onSubmit { state.saveEdits(); editingTitle = false }
+            Button { editingTitle = true } label: { Image(systemName: "pencil").frame(width: 24, height: 28) }
+                .buttonStyle(.plain).help(L10n.text("编辑录音标题")).accessibilityLabel(L10n.text("编辑录音标题"))
+            Button { state.toggleStar() } label: { Image(systemName: state.current?.isStarred == true ? "star.fill" : "star") }
+                .buttonStyle(.plain).foregroundStyle(state.current?.isStarred == true ? accent : .secondary)
+                .disabled(state.locked).help(L10n.text(state.current?.isStarred == true ? "取消收藏" : "收藏"))
+                .accessibilityLabel(L10n.text(state.current?.isStarred == true ? "取消收藏" : "收藏"))
         }
     }
     private func meetingMetadata(_ record: MeetingRecord) -> some View {
@@ -831,49 +869,53 @@ struct MainView: View {
                     Button { state.transcribe() } label: {
                         Label(L10n.text(state.current?.status == .failed ? "重新转录" : (state.current?.pendingAudioFiles.isEmpty == false ? "继续转录" : "开始转录")), systemImage: "waveform")
                     }.buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(state.locked || state.syncing)
-                } else {
-                    Button { state.continueRecording() } label: { Label(L10n.text("继续录音"), systemImage: "mic") }
-                        .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(state.locked || state.syncing)
                 }
             }
             Button { delivering = true } label: { Label(L10n.text("导出"), systemImage: "square.and.arrow.up") }
                 .disabled(state.current == nil)
             Menu {
-                Button(L10n.text(state.editingTranscript ? "完成全文编辑" : "编辑全文")) {
-                    if !state.editingTranscript || state.saveEdits() { state.editingTranscript.toggle() }
-                }.disabled(state.locked)
-                if state.current?.canRestoreTranscript == true {
-                    Button(L10n.text("对比并恢复上一版…")) {
-                        if state.saveEdits() { comparingTranscript = state.current }
-                    }.disabled(state.locked || state.syncing)
+                Section(L10n.text("转写")) {
+                    Button {
+                        if !state.editingTranscript || state.saveEdits() { state.editingTranscript.toggle() }
+                    } label: { Label(L10n.text(state.editingTranscript ? "完成全文编辑" : "编辑全文"), systemImage: "text.cursor") }
+                        .disabled(state.locked)
+                    if state.busy && state.transcriptionRecordingID == state.selection {
+                        Button { state.cancel() } label: { Label(L10n.text([TranscriptPhase.diarizing, .aligning].contains(state.transcriptPhase) ? "取消分析" : "取消转录"), systemImage: "xmark.circle") }
+                    } else {
+                        Button { state.transcribe() } label: {
+                            Label(L10n.text(state.current?.pendingAudioFiles.isEmpty == false ? "继续转录" : (state.current?.text.isEmpty == true ? "开始转录" : "重新转写（本机）")), systemImage: "arrow.clockwise")
+                        }
+                        .disabled(state.audio == nil || state.model == nil || state.locked || state.syncing || state.recording)
+                    }
+                    if state.current?.canRestoreTranscript == true {
+                        Button {
+                            if state.saveEdits() { comparingTranscript = state.current }
+                        } label: { Label(L10n.text("转写版本 1"), systemImage: "clock.arrow.circlepath") }
+                            .disabled(state.locked || state.syncing)
+                    }
                 }
-                Button(L10n.text("导入音频…")) { state.chooseAudio() }.disabled(!state.canImportAudio)
-                Menu(L10n.text("录音设置")) {
-                    Picker(L10n.text("音源"), selection: $state.recordingMode) { ForEach(MeetingRecordingMode.allCases) { Text($0.title).tag($0) } }
-                    Picker(L10n.text("默认转录语言"), selection: $state.language) { ForEach(TranscriptionLanguage.allCases) { Text($0.title).tag($0.rawValue) } }
-                }.disabled(state.locked)
-                Divider()
-                Button(L10n.text("继续录音")) { state.continueRecording() }.disabled(state.locked || state.syncing)
-                Button(L10n.text("开始新录音")) { showNewRecordingSetup() }.disabled(!state.canStartNewRecording)
-                Divider()
-                Button(L10n.text("复制转录 Markdown")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(state.markdown, forType: .string)
+                if currentHasSpeakers {
+                    Section(L10n.text("说话人")) {
+                        Button { showingSpeakerSummary = true } label: { Label(L10n.text("查看说话人"), systemImage: "person.2") }
+                    }
                 }
-                Button(L10n.text("导出转录 Markdown…")) { state.export(kind: "Markdown") }
-                Button(L10n.text("导出转录 TXT…")) { state.export(kind: "文本") }
-                Button(L10n.text("导出原始字幕 SRT…")) { state.export(kind: "字幕") }.disabled(state.current?.subtitles.isEmpty ?? true)
-                Divider()
-                if state.busy && state.transcriptionRecordingID == state.selection { Button(L10n.text([TranscriptPhase.diarizing, .aligning].contains(state.transcriptPhase) ? "取消分析" : "取消转录")) { state.cancel() } }
-                else {
-                    Button(L10n.text(state.current?.pendingAudioFiles.isEmpty == false ? "继续转录" : (state.current?.text.isEmpty == false ? "重新转录" : "开始转录"))) { state.transcribe() }
-                        .disabled(state.audio == nil || state.model == nil || state.locked)
+                Section(L10n.text("录音信息")) {
+                    Button { editingTitle = true } label: { Label(L10n.text("重命名标题"), systemImage: "pencil") }
+                    Divider()
+                    Button(role: .destructive) { state.deleteCurrent() } label: { Label(L10n.text("删除录音"), systemImage: "trash") }
+                        .disabled(state.locked)
                 }
-                Divider()
-                Button(L10n.text("恢复中断录音…")) { recovering = true }.disabled(state.locked)
-                Button(L10n.text("移到回收站…"), role: .destructive) { state.deleteCurrent() }.disabled(state.locked)
-            } label: { Image(systemName: "ellipsis") }.help(L10n.text("导出及更多操作"))
+                Section(L10n.text("录音")) {
+                    Button { showNewRecordingSetup() } label: { Label(L10n.text("开始新录音"), systemImage: "mic") }
+                        .disabled(!state.canStartNewRecording)
+                    Button { recovering = true } label: { Label(L10n.text("恢复中断录音…"), systemImage: "arrow.counterclockwise") }
+                        .disabled(state.locked)
+                }
+            } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }.help(L10n.text("导出及更多操作"))
         }
+    }
+    private var currentHasSpeakers: Bool {
+        state.current?.transcriptParagraphs.contains { !$0.speakerIDs.isEmpty } == true
     }
 
     private var compactSyncFeedback: some View {
