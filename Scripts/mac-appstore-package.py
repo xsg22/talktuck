@@ -6,7 +6,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAGIC = {b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca'}
 HELPERS = ('Contents/MacOS/talktuck', 'Contents/Resources/Accounts/dws',
            'Contents/Resources/Integrations/lark-cli', 'Contents/Resources/Engine/ASR/paraformer-live',
-           'Contents/Resources/Engine/ASR/qwen-asr')
+           'Contents/Resources/Engine/ASR/qwen-asr', 'Contents/Resources/Engine/Gemma/llama-server')
 
 def run(args, **kw):
     return subprocess.run([str(x) for x in args], check=True, **kw)
