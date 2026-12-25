@@ -241,8 +241,8 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 14)
             // 与每日回顾页同一张像素场景（不显影，只播放云、鸟、行人等动态）。
-            // 标准尺寸 480×240：窗口小于标准宽度时整张场景等比缩小（2:1，不变形）；
-            // 窗口大于标准宽度时高度保持 240pt、宽度随卡片横向拉伸铺满。
+            // 标准尺寸 400×200：窗口小于标准宽度时整张场景等比缩小（2:1，不变形）；
+            // 窗口大于标准宽度时高度保持 200pt、宽度随卡片横向拉伸铺满。
             ReviewSceneBanner(scene: digest.scene,
                               seed: key, hasContent: hasContent)
                 .overlay(alignment: .topLeading) {
@@ -528,15 +528,15 @@ struct OverviewView: View {
     }
 }
 
-/// 回顾卡像素场景：标准 480×240（2:1）。
-/// 可用宽度 < 480 时按比例整体缩小（宽高等比，保持 2:1）；>= 480 时高度固定 240，宽度横向拉伸铺满。
+/// 回顾卡像素场景：标准 400×200（2:1）。
+/// 可用宽度 < 400 时按比例整体缩小（宽高等比，保持 2:1）；>= 400 时高度固定 200，宽度横向拉伸铺满。
 /// 宽度完全弹性（maxWidth 撑满 + background 测量），不产生最小宽度，窗口可自由放大缩小。
 private struct ReviewSceneBanner: View {
     let scene: LittleTDailyScene
     let seed: String
     let hasContent: Bool
-    private let baseWidth: CGFloat = 480
-    private let baseHeight: CGFloat = 240
+    private let baseWidth: CGFloat = 400
+    private let baseHeight: CGFloat = 200
     @State private var availableWidth: CGFloat = 0
 
     var body: some View {
@@ -545,7 +545,7 @@ private struct ReviewSceneBanner: View {
         let stretch = max(1, width / baseWidth)
         let height = baseHeight * uniform
         // 外层用无固有宽度的 Color.clear 占位，像素场景放到 overlay 里再缩放：
-        // 否则 fixed 480×240 的场景会反过来把左列顶到至少 480 宽，窗口再缩小也缩不动。
+        // 否则 fixed 400×200 的场景会反过来把左列顶到至少 400 宽，窗口再缩小也缩不动。
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: height)
