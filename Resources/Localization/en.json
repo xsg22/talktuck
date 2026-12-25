@@ -398,6 +398,7 @@
   "原轨目录包含不安全的符号链接或不是目录。": "The original-track path contains unsafe symbolic links or is not a directory.",
   "原轨目录超出录音范围。": "The original-track directory is outside this recording.",
   "原轨路径已变化，请重新检查。": "The original-track path changed. Scan again.",
+  "原音与文字始终同步": "Audio & text always sync",
   "原音仅在手动选择后传输。": "Original audio is transferred only when you choose.",
   "原音会随录音资料自动同步。": "Original audio syncs automatically with your recordings.",
   "原音传输完成，文件校验通过。": "Original audio transferred and verified.",

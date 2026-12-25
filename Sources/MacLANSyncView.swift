@@ -47,10 +47,12 @@ struct MacLANSyncView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     deviceCard
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: 16) {
-                            contentCard.frame(minWidth: 420, maxWidth: .infinity)
-                            pairingCard.frame(width: 344)
-                        }
+                        Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 16) {
+                            GridRow(alignment: .top) {
+                                contentCard.frame(minWidth: 420, maxWidth: .infinity)
+                                pairingCard.frame(width: 344)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
                         VStack(alignment: .leading, spacing: 16) {
                             contentCard
                             pairingCard
@@ -159,16 +161,10 @@ struct MacLANSyncView: View {
     // MARK: 同步内容
 
     private var contentCard: some View {
-        TalkTuckCard(spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(L10n.text("同步内容")).font(AppTypography.heading)
-                Spacer(minLength: 12)
-                HStack(spacing: 4) {
-                    Image(systemName: "waveform").font(.system(size: 10, weight: .medium))
-                    Text(L10n.text("录音与转写始终同步")).font(.system(size: 11, weight: .medium))
-                }.foregroundStyle(TalkTuckTheme.muted)
-            }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3), spacing: 10) {
+        SyncPanel(spacing: 12) {
+            Text(L10n.text("同步内容")).font(AppTypography.heading)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 2), spacing: 10) {
+                alwaysSyncedTile
                 contentTile(L10n.text("AI 总结"), detail: L10n.text("文字总结、信息图与脑图"), symbol: "sparkles",
                             isOn: $preferences.receiveSummaries, id: "lan-content-summaries")
                 contentTile(L10n.text("重点与照片"), detail: L10n.text("录音标记与拍下的照片"), symbol: "bookmark",
@@ -179,34 +175,55 @@ struct MacLANSyncView: View {
                                 if !next { state.dropSyncedDailyReviews() }
                             }), id: "lan-content-daily-reviews")
             }
+            Spacer(minLength: 0)
             Text(L10n.text("关闭的项目会在下次同步时从这台 Mac 移除。"))
                 .font(.system(size: 11.5)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
 
+    /// 录音与转写没有开关，作为 2×2 网格里的固定项与三项可选内容并排展示。
+    private var alwaysSyncedTile: some View {
+        tileShell(title: L10n.text("录音与转写"), detail: L10n.text("原音与文字始终同步"), symbol: "waveform") {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
+                Text(L10n.text("始终同步")).font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundStyle(TalkTuckTheme.highlightInk)
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .background(TalkTuckTheme.highlight, in: Capsule())
+            .accessibilityLabel(L10n.text("录音与转写始终同步"))
+        }
+    }
+
     private func contentTile(_ title: String, detail: String, symbol: String, isOn: Binding<Bool>, id: String) -> some View {
+        tileShell(title: title, detail: detail, symbol: symbol) {
+            Toggle("", isOn: isOn).labelsHidden().toggleStyle(.switch).tint(TalkTuckTheme.positive).accessibilityLabel(title)
+        }
+        .accessibilityIdentifier(id)
+    }
+
+    private func tileShell<Accessory: View>(title: String, detail: String, symbol: String, @ViewBuilder accessory: () -> Accessory) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center) {
                 Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.accent)
                     .frame(width: 28, height: 28)
                     .background(TalkTuckTheme.highlight, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 Spacer(minLength: 8)
-                Toggle("", isOn: isOn).labelsHidden().toggleStyle(.switch).tint(TalkTuckTheme.positive).accessibilityLabel(title)
-            }
+                accessory()
+            }.frame(height: 28)
             Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
             Text(detail).font(.system(size: 11.5)).foregroundStyle(TalkTuckTheme.muted)
-                .fixedSize(horizontal: false, vertical: true).lineLimit(2, reservesSpace: true)
+                .fixedSize(horizontal: false, vertical: true).lineLimit(1)
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .accessibilityIdentifier(id)
     }
 
     // MARK: 配对步骤
 
     private var pairingCard: some View {
-        TalkTuckCard(spacing: 12) {
+        SyncPanel(spacing: 12) {
             Text(pairedNames.isEmpty ? L10n.text("配对 iPhone") : L10n.text("配对另一台 iPhone")).font(AppTypography.heading)
             HStack(alignment: .center, spacing: 14) {
                 appStoreQR
@@ -224,6 +241,7 @@ struct MacLANSyncView: View {
                 stepRow(2, L10n.text("两台设备连同一个 Wi-Fi，选择这台 Mac"))
                 stepRow(3, L10n.text("核对两端 6 位验证码，点击「验证码相同」"))
             }
+            Spacer(minLength: 0)
         }
     }
 
@@ -305,4 +323,18 @@ private enum AppStoreQR {
         guard let cgImage = context.createCGImage(output, from: output.extent) else { return nil }
         return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
     }()
+}
+
+
+/// 与 TalkTuckCard 同款外观、但允许在等高行里向下撑满的卡片容器。
+private struct SyncPanel<Content: View>: View {
+    var spacing: CGFloat = 12
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: spacing) { content }
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
+    }
 }
