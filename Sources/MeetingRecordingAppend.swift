@@ -46,6 +46,20 @@ enum MeetingRecordingAppend {
             throw TranscriptionError.message("录音片段状态已变化，未追加文字，请重试。")
         }
         record.transcriptOrigin = .local
+        // 整段重新转写会生成全新的发言人 ID，先清理旧映射，避免新说话人继续编号成「发言人 3」并残留旧标签。
+        if !appending {
+            record.speakerNames.removeAll()
+            record.customSpeakerNameIDs.removeAll()
+            record.speakerAliases.removeAll()
+            // 整段重新转写后，旧逐字稿对应的 AI 总结与脑图已经过期，避免继续展示旧结论。
+            record.summary = nil
+            record.visualSummary = nil
+            record.mindMap = nil
+            record.summaryModel = nil
+            record.summarySource = nil
+            record.summaryFormat = nil
+            record.summaryCitations = []
+        }
         var paragraphs = appending && record.hasCurrentParagraphs ? record.transcriptParagraphs : []
         if appending && !record.text.isEmpty && paragraphs.isEmpty { paragraphs = [TranscriptParagraph(text: record.text)] }
         var text = appending ? record.text : ""
