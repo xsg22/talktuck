@@ -280,6 +280,15 @@ struct PosterLightboxView: View {
                 PosterPageMac(template: template, summary: summary)
                     .frame(maxWidth: 460)
                     .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
+                    .imagePreviewContextMenu {
+                        if let image = ImageLightboxExport.renderPoster(template: template, summary: summary) {
+                            ImageLightboxExport.copy(image)
+                        }
+                    } save: {
+                        if let image = ImageLightboxExport.renderPoster(template: template, summary: summary) {
+                            ImageLightboxExport.savePNG(image, suggestedName: L10n.text("信息图") + ".png")
+                        }
+                    }
                     .padding(.vertical, 24)
                     .frame(maxWidth: .infinity)
             }

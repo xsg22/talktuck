@@ -44,7 +44,7 @@ struct MeetingReadingView: View {
                 .overlay(alignment: .bottom) {
                     if state.audio != nil {
                         CompactPlaybackBar(state: state)
-                            .frame(maxWidth: 560)
+                            .frame(maxWidth: 460)
                             .frame(maxWidth: .infinity)
                             .padding(.horizontal, 20)
                             .padding(.bottom, 14)

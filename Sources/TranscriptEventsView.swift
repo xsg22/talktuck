@@ -213,6 +213,12 @@ struct TranscriptPhotoLightboxView: View {
                         .shadow(color: .black.opacity(0.28), radius: 26, y: 12)
                         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .onTapGesture { }
+                        .imagePreviewContextMenu {
+                            ImageLightboxExport.copy(image)
+                        } save: {
+                            let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
+                            ImageLightboxExport.saveFile(url, suggestedName: L10n.text("照片") + "." + ext)
+                        }
                         .accessibilityLabel(L10n.text("查看照片"))
                         .accessibilityIdentifier("transcript-photo-lightbox")
                 } else {

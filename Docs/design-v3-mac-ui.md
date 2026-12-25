@@ -270,3 +270,12 @@
 - **「…」菜单精简**（`Sources/TalkTuckApp.swift`）：删除「录音信息」里的「重命名标题」，删除整个「录音」分组（「开始新录音」「恢复中断录音…」）；「录音信息」只剩 destructive 的「删除录音」。标题旁的铅笔重命名与转录中/空正文时的顶部主按钮不受影响。
 - **预览**：新增 `TALKTUCK_PREVIEW_IMAGE=poster|mindmap|photo`（02 页 0.25s 后打开对应图片层；`poster` 建议配合 `TALKTUCK_PREVIEW_DETAIL_TAB=summary`，`mindmap` 建议再配合 `TALKTUCK_PREVIEW_VISUAL_TAB=mindmap`）。
 - **验证**：预览 1440×900 浅色、1040×792 窄窗（列表展开）实测悬浮播放条居中且不溢出；预览 `poster` / `mindmap` / `photo` 浅色、poster / mindmap 深色截图核对；实测点击图片本身不关闭、点击遮罩关闭；点击 AI 总结卡片真实打开信息图、切到脑图后点击打开脑图、点击转写照片缩略图真实打开照片；展开「…」菜单只剩「转写 / 说话人 / 录音信息（删除录音）」分组；`python3 Scripts/check-localization.py` PASS（1593 canonical literals / 1919 English entries）；`TALTTUCK_APP_ONLY=1 zsh Scripts/build.zsh` 构建成功；`Scripts/test-mac-regressions.py` 全量 52/55 通过，其余 3 项既有 flake（`canonical-capture` / `progressive` / `seam-recovery`）在全新 fixture 目录单独重跑均 PASS。截图：`recording-detail-floating-player-light.png`、`recording-detail-floating-player-collapsed.png`、`recording-detail-floating-player-narrow.png`、`image-lightbox-poster-light.png`、`image-lightbox-mindmap-light.png`、`image-lightbox-photo-light.png`。
+
+### 3.25 悬浮播放条再收窄、图片预览支持右键复制与存储
+
+- **悬浮播放条再收窄**（`Sources/MeetingReadingView.swift`）：播放条最大宽度由 560 收窄到 460pt，仍保持底部居中悬浮、圆角卡片 + 描边 + 阴影与两侧 20pt 间距；宽窗固定 460pt，窄窗继续按可用宽度自动收缩，转写与 AI 总结底部预留的滚动留白不变。
+- **图片预览右键操作**（`Sources/ImageLightbox.swift`）：新增 `.imagePreviewContextMenu` 与 `ImageLightboxExport`，右键菜单只在图片内容区域触发（点遮罩仍关闭）：
+  - **复制图片**：写入 `NSPasteboard.general`。信息图通过 `ImageRenderer` 以 2x 渲染 460pt 宽的 `PosterPageMac`（加白色矩形底，导出 920×1472）；脑图按 `ImageMindLayout.bounds` 外加 32pt 留白紧凑裁切后以 2x 渲染（`ImageMindCanvas` + `TalkTuckTheme.surface` 圆角卡底 + 描边，遵循当前浅/深色外观，不包含缩放/全图控件）；照片直接复制原始 `NSImage`。
+  - **存储图片…**：打开 `NSSavePanel` 并默认定位到「下载」目录；信息图 / 脑图保存 PNG（默认文件名「信息图.png」/「脑图.png」），照片按原文件格式与字节复制（默认「照片.jpg」，保留原扩展名），写入失败时用 `NSAlert` 提示「保存失败」；取消无副作用。
+- **本地化**：`Resources/Localization/en.json` 新增「复制图片」「存储图片…」「照片」；`python3 Scripts/check-localization.py` PASS（1597 canonical literals / 1922 English entries）。
+- **验证**：预览 1440×900 浅色 / 1040×792 窄窗（列表收起）核对 460pt 悬浮播放条居中且不溢出；预览 `poster` / `mindmap` / `photo` 右键菜单并实测复制：信息图 920×1472、脑图 992×764（浅色与深色均核对）、照片 640×480；实测「存储图片…」保存 `~/Downloads/信息图.png`（920×1472 PNG）与 `~/Downloads/照片.jpg`（640×480 原 JPEG）；`TALTTUCK_APP_ONLY` 隔离构建与打包（dmg / pkg）成功；`Scripts/test-mac-regressions.py` 全量 51/55，3 项既有偶发（`seam-recovery` / `progressive` / `canonical-capture`）在全新 fixture 目录单独重跑均 PASS，`agent-setup` 因隔离源目录位于 `/tmp` 符号链接导致路径断言失败、移到非符号链接目录单独重跑 PASS。截图：`recording-detail-floating-player-compact.png`、`image-lightbox-context-menu.png`。

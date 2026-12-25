@@ -202,6 +202,7 @@ struct ImageMindPreview: View {
 struct ImageMindSheet: View {
     let mind: ImageMind
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var camera: ImageMindCamera?
     @State private var viewportSize: CGSize = .zero
     @GestureState private var movement: SimultaneousGesture<DragGesture, MagnifyGesture>.Value?
@@ -231,6 +232,15 @@ struct ImageMindSheet: View {
         .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onTapGesture { }
+        .imagePreviewContextMenu {
+            if let image = ImageLightboxExport.renderMindMap(mind, colorScheme: colorScheme) {
+                ImageLightboxExport.copy(image)
+            }
+        } save: {
+            if let image = ImageLightboxExport.renderMindMap(mind, colorScheme: colorScheme) {
+                ImageLightboxExport.savePNG(image, suggestedName: L10n.text("脑图") + ".png")
+            }
+        }
         .accessibilityIdentifier("visual-map-lightbox")
     }
 
