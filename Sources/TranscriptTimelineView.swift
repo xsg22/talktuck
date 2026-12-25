@@ -5,11 +5,11 @@ import SwiftUI
 struct TranscriptTimelineView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
+    @EnvironmentObject private var imageLightbox: ImageLightboxCenter
     @State private var history = false
     @State private var following = true
     @State private var editing: TranscriptParagraph?
     @State private var renaming: String?
-    @State private var viewingPhoto: MeetingRecordingEvent?
     @State private var showingHighlights = false
     @State private var locatedParagraph: UUID?
     @State private var locatedFlash: UUID?
@@ -93,12 +93,12 @@ struct TranscriptTimelineView: View {
                 handleHighlightSelection(marker)
             }
         }
-        .sheet(item: $viewingPhoto) { event in
-            TranscriptPhotoSheetMac(event: event, url: state.recordingPhotoURL(for: event))
-        }
     }
 
     private var currentHighlights: [MeetingRecordingEvent] { state.current?.highlightedRecordingEvents ?? [] }
+    private func openPhoto(_ event: MeetingRecordingEvent) {
+        imageLightbox.showPhoto(url: state.recordingPhotoURL(for: event))
+    }
     private var showsRemovedHighlightsButton: Bool {
         guard let record = state.current else { return false }
         return record.audioRemoved && !record.highlightedRecordingEvents.isEmpty && state.currentHasParagraphs && !showingLive && !history
@@ -189,7 +189,8 @@ struct TranscriptTimelineView: View {
                             } else if showingLive { currentLiveRows }
                         }
                         Color.clear.frame(height: 1).id("transcript-tail")
-                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.padding(.bottom, 96)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(UserScrollDetector { following = false })
                 }
                 if !following && (showingLive || history) {
@@ -279,7 +280,7 @@ struct TranscriptTimelineView: View {
                                         .accessibilityLabel(L10n.text("播放合并片段：") + group.combined.text)
                                     if !groupEvents.isEmpty {
                                         TranscriptEventsStrip(state: state, events: groupEvents, record: record,
-                                            onHighlight: { handleHighlightSelection($0) }, onPhoto: { viewingPhoto = $0 })
+                                            onHighlight: { handleHighlightSelection($0) }, onPhoto: { openPhoto($0) })
                                     }
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -299,7 +300,7 @@ struct TranscriptTimelineView: View {
                 TranscriptMatch.highlighted(state.text, query: state.search).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
                 if let record = state.current, !record.recordingEvents.isEmpty {
                     TranscriptEventsStrip(state: state, events: record.recordingEvents.sorted { $0.timeMs < $1.timeMs }, record: record,
-                        onHighlight: { handleHighlightSelection($0) }, onPhoto: { viewingPhoto = $0 })
+                        onHighlight: { handleHighlightSelection($0) }, onPhoto: { openPhoto($0) })
                 }
                 if let record = state.current, !record.transcriptParagraphs.isEmpty {
                     Text(L10n.text(record.canRestoreTranscript
@@ -339,7 +340,7 @@ struct TranscriptTimelineView: View {
                     }
                 if !events.isEmpty {
                     TranscriptEventsStrip(state: state, events: events, record: record,
-                        onHighlight: { handleHighlightSelection($0) }, onPhoto: { viewingPhoto = $0 })
+                        onHighlight: { handleHighlightSelection($0) }, onPhoto: { openPhoto($0) })
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
                 Menu {

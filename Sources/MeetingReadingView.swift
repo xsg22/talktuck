@@ -41,9 +41,17 @@ struct MeetingReadingView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if state.audio != nil {
-                    CompactPlaybackBar(state: state).padding(.top, 6)
-                } else if state.current?.audioRemoved == true {
+                .overlay(alignment: .bottom) {
+                    if state.audio != nil {
+                        CompactPlaybackBar(state: state)
+                            .frame(maxWidth: 560)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 14)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                if state.audio == nil && state.current?.audioRemoved == true {
                     TranscriptAudioRemovedFooter().padding(.top, 8)
                 }
             }
@@ -130,7 +138,7 @@ struct SummaryReadingView: View {
                 .frame(maxWidth: .infinity, alignment: .top)
                 .padding(.horizontal, 6)
                 .padding(.top, 6)
-                .padding(.bottom, 26)
+                .padding(.bottom, 112)
             } else {
                 Color.clear
             }

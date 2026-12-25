@@ -197,10 +197,10 @@ struct ImageMindPreview: View {
     }
 }
 
-/// 与 iPhone 全屏脑图一致：拖拽平移、触控板捏合/按钮缩放、「全图」复位。Mac 上用独立窗口式浮层呈现。
+/// 与 iPhone 全屏脑图一致：拖拽平移、触控板捏合/按钮缩放、「全图」复位。
+/// Mac 上作为全窗口图片层的内容呈现，只有脑图画布和缩放控件，不套外框或标题栏。
 struct ImageMindSheet: View {
     let mind: ImageMind
-    let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var camera: ImageMindCamera?
     @State private var viewportSize: CGSize = .zero
@@ -208,50 +208,30 @@ struct ImageMindSheet: View {
 
     var body: some View {
         let layout = ImageMindLayout(mind: mind, fontScale: 1)
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(TalkTuckTheme.ink)
-                        .frame(width: 30, height: 30)
-                        .background(TalkTuckTheme.surface, in: Circle())
-                        .overlay(Circle().stroke(TalkTuckTheme.border, lineWidth: 0.75))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel(L10n.text("关闭"))
-                .accessibilityIdentifier("visual-map-close")
-                Text(L10n.text("思维导图"))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(TalkTuckTheme.ink)
-                Spacer()
+        GeometryReader { proxy in
+            let fit = layout.fit(in: proxy.size, horizontal: 24, vertical: 24)
+            let base = camera ?? fit
+            let current = movement.map { moved(base, by: $0, fit: fit, size: proxy.size) } ?? base
+            ZStack(alignment: .bottom) {
+                ImageMindCanvas(layout: layout, zoom: current.zoom, center: current.center)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(gesture(base: base, fit: fit, size: proxy.size))
+                    .clipped()
+                    .accessibilityIdentifier("visual-map-canvas")
+                controls(fit: fit, base: base, zoom: current.zoom)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
-            GeometryReader { proxy in
-                let fit = layout.fit(in: proxy.size, horizontal: 24, vertical: 24)
-                let base = camera ?? fit
-                let current = movement.map { moved(base, by: $0, fit: fit, size: proxy.size) } ?? base
-                ZStack(alignment: .bottom) {
-                    ImageMindCanvas(layout: layout, zoom: current.zoom, center: current.center)
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .contentShape(Rectangle())
-                        .simultaneousGesture(gesture(base: base, fit: fit, size: proxy.size))
-                        .clipped()
-                        .accessibilityIdentifier("visual-map-canvas")
-                    controls(fit: fit, base: base, zoom: current.zoom)
-                }
-                .onChange(of: proxy.size, initial: true) { _, new in
-                    if viewportSize != new { viewportSize = new; camera = nil }
-                }
+            .onChange(of: proxy.size, initial: true) { _, new in
+                if viewportSize != new { viewportSize = new; camera = nil }
             }
         }
         .background(TalkTuckTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(TalkTuckTheme.border, lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onTapGesture { }
+        .accessibilityIdentifier("visual-map-lightbox")
     }
 
     private func moved(_ base: ImageMindCamera, by value: SimultaneousGesture<DragGesture, MagnifyGesture>.Value,

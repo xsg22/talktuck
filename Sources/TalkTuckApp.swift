@@ -108,6 +108,7 @@ struct MainView: View {
     @State private var batchIDs = Set<UUID>()
     @State private var libraryCollapsed = false
     @State private var showingSpeakerSummary = false
+    @StateObject private var imageLightbox = ImageLightboxCenter()
     @FocusState private var editingTitle: Bool
     @FocusState private var searching: Bool
     @State private var section: LibrarySection = .overview
@@ -194,11 +195,34 @@ struct MainView: View {
 
     var body: some View {
         recordingWorkspace
+            .overlay {
+                if let item = imageLightbox.item {
+                    ImageLightboxOverlay(content: item.content) { imageLightbox.dismiss() }
+                        .transition(.opacity)
+                        .zIndex(1000)
+                }
+            }
             .onAppear {
                 state.openRecordingWindow = { openWindow(id: "recordings") }; feedbackDiagnosticLog.notice("Main window opened")
                 let preview = ProcessInfo.processInfo.environment
                 if preview["TALKTUCK_PREVIEW_LIST_COLLAPSED"] == "1" { libraryCollapsed = true }
                 if preview["TALKTUCK_PREVIEW_SPEAKERS"] == "1" { showingSpeakerSummary = true }
+                if let image = preview["TALKTUCK_PREVIEW_IMAGE"] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        guard let record = state.current else { return }
+                        switch image {
+                        case "poster":
+                            if let visual = record.visualSummary { imageLightbox.showPoster(template: visual.template, summary: visual) }
+                        case "mindmap":
+                            if let visual = record.visualSummary { imageLightbox.showMindMap(visual.mind) }
+                        case "photo":
+                            if let photo = record.recordingEvents.first(where: { $0.kind == .photo }) {
+                                imageLightbox.showPhoto(url: state.recordingPhotoURL(for: photo))
+                            }
+                        default: break
+                        }
+                    }
+                }
             }
             .task { await updates.checkIfDue() }
             .onChange(of: state.recording) { _, recording in
@@ -240,6 +264,7 @@ struct MainView: View {
         .tint(TalkTuckTheme.accent)
         .foregroundStyle(TalkTuckTheme.ink)
         .background(LinearGradient(colors: [TalkTuckTheme.sidebarTop, TalkTuckTheme.sidebarBottom], startPoint: .top, endPoint: .bottom))
+        .environmentObject(imageLightbox)
         .overlay(alignment: .bottom) {
             if state.recording && !state.miniMode && (state.showsInlineRecorder || emptyFilter || utility != nil || section == .trash || section == .overview) && !missingMicrophone, let controller = state.miniController {
                 MiniRecordingView(state: state, controller: controller, inline: true).padding(.bottom, 28)
@@ -900,15 +925,7 @@ struct MainView: View {
                     }
                 }
                 Section(L10n.text("录音信息")) {
-                    Button { editingTitle = true } label: { Label(L10n.text("重命名标题"), systemImage: "pencil") }
-                    Divider()
                     Button(role: .destructive) { state.deleteCurrent() } label: { Label(L10n.text("删除录音"), systemImage: "trash") }
-                        .disabled(state.locked)
-                }
-                Section(L10n.text("录音")) {
-                    Button { showNewRecordingSetup() } label: { Label(L10n.text("开始新录音"), systemImage: "mic") }
-                        .disabled(!state.canStartNewRecording)
-                    Button { recovering = true } label: { Label(L10n.text("恢复中断录音…"), systemImage: "arrow.counterclockwise") }
                         .disabled(state.locked)
                 }
             } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }.help(L10n.text("导出及更多操作"))

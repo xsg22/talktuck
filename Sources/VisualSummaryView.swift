@@ -10,7 +10,6 @@ private enum PosterPaper {
     static let ink = Color(red: 0.09, green: 0.086, blue: 0.078)
     static let muted = Color(red: 0.45, green: 0.443, blue: 0.42)
     static let rule = Color.black.opacity(0.07)
-    static let backdrop = TalkTuckTheme.adaptive(light: 0xcccccc, dark: 0x2b2b2b)
 }
 
 private extension Color {
@@ -269,65 +268,26 @@ struct PosterCoverViewMac: View {
     }
 }
 
-// MARK: - Full-screen poster（macOS 用独立浮层保证与 iPhone 海报同宽阅读）
+// MARK: - Full-window poster（只显示信息图本身 + 遮罩，点击遮罩关闭）
 
-struct PosterSheetMac: View {
+struct PosterLightboxView: View {
     let template: VisualTemplate
     let summary: VisualSummary
-    let onClose: () -> Void
 
     var body: some View {
-        ZStack(alignment: .top) {
-            PosterPaper.backdrop.ignoresSafeArea()
+        GeometryReader { proxy in
             ScrollView {
                 PosterPageMac(template: template, summary: summary)
                     .frame(maxWidth: 460)
-                    .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 62)
-                    .padding(.bottom, 36)
+                    .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
+                    .padding(.vertical, 24)
                     .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
-            // 顶部渐隐遮罩：滚动时海报从关闭按钮与「信息图」标签下方柔和淡出，避免文字与控件重叠。
-            VStack(spacing: 0) {
-                PosterPaper.backdrop.frame(height: 46)
-                LinearGradient(colors: [PosterPaper.backdrop, PosterPaper.backdrop.opacity(0)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: 24)
-                Spacer(minLength: 0)
-            }
-            .allowsHitTesting(false)
-            HStack {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(TalkTuckTheme.ink)
-                        .frame(width: 38, height: 38)
-                        .background(TalkTuckTheme.surface, in: Circle())
-                        .overlay(Circle().stroke(TalkTuckTheme.border, lineWidth: 0.75))
-                        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel(L10n.text("关闭"))
-                .accessibilityIdentifier("poster-close")
-                Spacer()
-                Text(L10n.text("信息图"))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(TalkTuckTheme.ink)
-                    .padding(.horizontal, 12)
-                    .frame(height: 34)
-                    .background(TalkTuckTheme.surface, in: Capsule())
-                    .overlay(Capsule().stroke(TalkTuckTheme.border, lineWidth: 0.75))
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .frame(width: min(500, max(120, proxy.size.width - 24)),
+                   height: max(120, proxy.size.height - 24))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(PosterPaper.backdrop)
     }
 }
 
@@ -746,8 +706,7 @@ struct SummaryVisualPanelMac: View {
     let source: String?
 
     @State private var tab: VisualTab
-    @State private var showPoster = false
-    @State private var showMind = false
+    @EnvironmentObject private var imageLightbox: ImageLightboxCenter
 
     init(template: VisualTemplate, summary: VisualSummary, heading: String, source: String?, initialVisualTab: VisualTab = .picture) {
         self.template = template
@@ -761,7 +720,8 @@ struct SummaryVisualPanelMac: View {
         VStack(alignment: .leading, spacing: 14) {
             SummaryVisualHeaderMac(template: template, heading: heading, source: source)
             SummaryVisualCardMac(template: template, summary: summary, tab: $tab,
-                                 openPicture: { showPoster = true }, openMind: { showMind = true })
+                                 openPicture: { imageLightbox.showPoster(template: template, summary: summary) },
+                                 openMind: { imageLightbox.showMindMap(summary.mind) })
             VStack(alignment: .leading, spacing: 20) {
                 Rectangle()
                     .fill(TalkTuckTheme.border)
@@ -778,13 +738,5 @@ struct SummaryVisualPanelMac: View {
             .padding(.top, 6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $showPoster) {
-            PosterSheetMac(template: template, summary: summary) { showPoster = false }
-                .frame(width: 540, height: 760)
-        }
-        .sheet(isPresented: $showMind) {
-            ImageMindSheet(mind: summary.mind) { showMind = false }
-                .frame(width: 880, height: 640)
-        }
     }
 }

@@ -192,41 +192,37 @@ struct RecordingHighlightsSheetMac: View {
     }
 }
 
-/// 照片全屏查看浮层。
-struct TranscriptPhotoSheetMac: View {
+/// 照片查看层：只显示照片本身 + 遮罩，点击遮罩关闭，不套黑色窗口或关闭按钮。
+struct TranscriptPhotoLightboxView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
-    let event: MeetingRecordingEvent
     let url: URL?
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(TranscriptEvents.clock(event.timeMs)).font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.8))
-                Spacer()
-                Button(L10n.text("关闭")) { dismiss() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.white)
-                    .font(.system(size: 13, weight: .medium))
-                    .focusEffectDisabled()
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("photo-sheet-close")
-            }
-            .padding(.horizontal, 18)
-            .frame(height: 44)
+        GeometryReader { proxy in
+            let available = CGSize(width: max(80, proxy.size.width - 120), height: max(80, proxy.size.height - 120))
             ZStack {
-                Color.black
                 if let url, let image = NSImage(contentsOf: url) {
-                    Image(nsImage: image).resizable().scaledToFit().padding(14)
+                    let source = CGSize(width: max(1, image.size.width), height: max(1, image.size.height))
+                    let scale = min(available.width / source.width, available.height / source.height)
+                    let fitted = CGSize(width: source.width * scale, height: source.height * scale)
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: fitted.width, height: fitted.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .shadow(color: .black.opacity(0.28), radius: 26, y: 12)
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .onTapGesture { }
+                        .accessibilityLabel(L10n.text("查看照片"))
+                        .accessibilityIdentifier("transcript-photo-lightbox")
                 } else {
                     Label(L10n.text("照片文件不可用"), systemImage: "photo")
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .onTapGesture { }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 720, height: 560)
-        .background(Color.black)
-        .accessibilityIdentifier("transcript-photo-sheet")
     }
 }
 

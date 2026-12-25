@@ -9,10 +9,11 @@ struct CompactPlaybackBar: View {
 
     private let rates: [Float] = [1, 1.25, 1.5, 1.75, 2, 0.75]
     private var highlights: [MeetingRecordingEvent] { state.current?.highlightedRecordingEvents ?? [] }
+    private var hasMultipleSegments: Bool { (state.current?.audioFiles.count ?? 0) > 1 }
 
     var body: some View {
         VStack(spacing: 0) {
-            if let record = state.current, record.audioFiles.count > 1 {
+            if let record = state.current, hasMultipleSegments {
                 HStack {
                     Picker(L10n.text("播放片段"), selection: Binding(get: { state.playbackSegment }, set: { state.selectPlaybackSegment($0) })) {
                         ForEach(record.audioFiles.indices, id: \.self) { index in Text(L10n.text("第 \(index + 1) 段录音")).tag(index) }
@@ -23,13 +24,15 @@ struct CompactPlaybackBar: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14)
+                .padding(.top, 10)
                 .padding(.bottom, 2)
             }
             if let audio = state.audio {
                 CompactPlaybackWaveform(state: state, audio: audio)
                     .id(audio)
                     .frame(height: 20)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
+                    .padding(.top, hasMultipleSegments ? 4 : 10)
                     .opacity(state.canPlayCurrentRecording ? 1 : 0.55)
             }
             HStack(spacing: 0) {
@@ -88,15 +91,16 @@ struct CompactPlaybackBar: View {
                 .accessibilityLabel(L10n.text("重点列表"))
                 .accessibilityIdentifier("player-marker-list")
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
             .padding(.top, 4)
-            .frame(maxWidth: 560)
+            .padding(.bottom, 10)
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
         .foregroundStyle(TalkTuckTheme.muted)
-        .padding(.top, 6)
-        .background(TalkTuckTheme.surface)
+        .background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(TalkTuckTheme.border, lineWidth: 0.75))
+        .shadow(color: Color.black.opacity(0.16), radius: 18, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("compact-player")
         .sheet(isPresented: $showingMarkers) {
