@@ -278,6 +278,47 @@ import AVFoundation
         do { try duplicateEvents.validate(); fatalError("duplicate event ids accepted") } catch { }
         try beforeRemove.validate()
 
+        // 「同步内容」选项：关闭 AI 总结与重点/照片时，写入前丢弃对应字段与照片文件，原音与文字保留。
+        let suiteName = "lan-sync-preference-test-" + UUID().uuidString
+        let suiteDefaults = UserDefaults(suiteName: suiteName)!
+        defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+        let preferences = LANSyncPreferences(defaults: suiteDefaults)
+        precondition(preferences.receiveEnabled && preferences.receiveSummaries && preferences.receiveHighlightsAndPhotos && preferences.receiveDailyReviews)
+        preferences.receiveSummaries = false
+        preferences.receiveHighlightsAndPhotos = false
+        preferences.receiveDailyReviews = false
+        let filteredMedia = preferences.filtered(withMedia, files: [summaryAudio, photoURL])
+        precondition(filteredMedia.record.summary == nil && filteredMedia.record.summaryInfo == nil && filteredMedia.record.visualSummary == nil && filteredMedia.record.mindMap == nil)
+        precondition(filteredMedia.record.events == nil && filteredMedia.files.count == 1 && filteredMedia.files[0] == summaryAudio)
+        try filteredMedia.record.validate()
+        // 关闭照片后，即使本机没有照片文件，原音仍可复用，不会每次重传音频。
+        let contentReusable = try await importer.canReuseAudio(preferences.filtered(withMedia))
+        precondition(contentReusable)
+        let contentID = UUID()
+        var contentOnly = LANSyncRecord(schemaVersion: 1, id: contentID, title: "同步内容筛选", createdAt: date, durationMs: 100,
+            language: "zh", paragraphs: [LANSyncParagraph(text: "只保留录音与转写", startMs: 0, endMs: 100, speaker: nil)],
+            summary: "plain summary", audio: [summaryPart], entryPoint: ["audio.wav"])
+        contentOnly.summaryInfo = LANSyncSummaryInfo(model: "deepseek-flash", source: "direct", format: "html")
+        contentOnly.events = [highlightEvent, photoEvent]
+        let filteredNew = preferences.filtered(contentOnly, files: [summaryAudio, photoURL])
+        precondition(filteredNew.files.count == 1 && filteredNew.record.events == nil)
+        try await importer.install(filteredNew.record, files: filteredNew.files)
+        let contentLocal = try library.load(contentID)
+        precondition(contentLocal.text == "只保留录音与转写" && contentLocal.summary == nil && contentLocal.visualSummary == nil && contentLocal.recordingEvents.isEmpty)
+        // 重新开启后再同步即可补回：照片缺失时不能复用原音，iPhone 会连同照片重发。
+        preferences.receiveSummaries = true
+        preferences.receiveHighlightsAndPhotos = true
+        let fullAgain = preferences.filtered(contentOnly, files: [summaryAudio, photoURL])
+        precondition(fullAgain.record.summary == "plain summary" && fullAgain.record.events?.count == 2 && fullAgain.files.count == 2)
+        let restoredReusable = try await importer.canReuseAudio(fullAgain.record)
+        precondition(restoredReusable == false)
+        try await importer.install(fullAgain.record, files: fullAgain.files)
+        let restoredLocal = try library.load(contentID)
+        precondition(restoredLocal.summary == "plain summary" && restoredLocal.recordingEvents.count == 2)
+        // 重新打开 App 时读回本机偏好。
+        let reloaded = LANSyncPreferences(defaults: suiteDefaults)
+        precondition(reloaded.receiveSummaries && reloaded.receiveHighlightsAndPhotos && !reloaded.receiveDailyReviews)
+
         print("LAN import checks passed")
     }
 }

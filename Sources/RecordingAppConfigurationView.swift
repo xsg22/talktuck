@@ -14,12 +14,11 @@ struct RecordingAppConfigurationView: View {
     init(state: AppState, initialSection: String = "recording", embedded: Bool = false) {
         self.state = state; self.embedded = embedded; _section = State(initialValue: initialSection)
     }
-    /// 「本地模型」「连接器」已分别收进侧栏的「语音模型」「连接器」页，这里不再重复。
-    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.badge.plus"), ("lan", "iPhone 同步", "iphone"), ("data", "本机资料", "externaldrive"), ("about", "关于", "info.circle")]
+    /// 「本地模型」「连接器」「iPhone 同步」已分别收进侧栏对应页面，这里不再重复。
+    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.badge.plus"), ("data", "本机资料", "externaldrive"), ("about", "关于", "info.circle")]
     @ViewBuilder private var sectionContent: some View {
         switch section {
         case "hotwords": hotwordSettings
-        case "lan": MacLANSyncView(state: state)
         case "data": data
         case "about": about
         default: recording

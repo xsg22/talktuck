@@ -206,6 +206,9 @@ final class AppState: ObservableObject {
     lazy var lanSyncChannel = LANSyncChannel(role: .receiver)
     private var lanSyncRPC: LANSyncRPC?
     @Published private(set) var lanSyncError: String?
+    /// 最近一次从 iPhone 收到录音或每日回顾的时间；保存在本机偏好里供同步页展示。
+    @Published private(set) var lanLastReceivedAt: Date? = UserDefaults.standard.object(forKey: "lanSync.lastReceivedAt.v1") as? Date
+    private static let lanLastReceivedKey = "lanSync.lastReceivedAt.v1"
     let dingTalk: MCPConnectionStore
     let feishu: MCPConnectionStore
     let notion: MCPConnectionStore
@@ -522,9 +525,13 @@ final class AppState: ObservableObject {
         } catch { self.error = "读取录音资料库失败：\(error.localizedDescription)" }
     }
 
-    func startPairedLANSyncIfNeeded() { if !lanSyncChannel.trustedDevices.isEmpty { startLANSync() } }
+    func startPairedLANSyncIfNeeded() {
+        guard LANSyncPreferences.shared.receiveEnabled else { return }
+        if !lanSyncChannel.trustedDevices.isEmpty { startLANSync() }
+    }
 
     func startLANSync() {
+        guard LANSyncPreferences.shared.receiveEnabled else { return }
         do {
             if lanSyncRPC == nil {
                 lanSyncRPC = try makeLANSyncReceiver(channel: lanSyncChannel)
@@ -534,25 +541,33 @@ final class AppState: ObservableObject {
         } catch { lanSyncError = "无法准备本机接收目录，请检查存储空间。" }
     }
 
+    /// 暂停接收：停止查找与广播，已配对设备之后仍可重新连接。
+    func stopLANSync() { lanSyncChannel.stop() }
+
     func makeLANSyncReceiver(channel: LANSyncChannel) throws -> LANSyncRPC {
         guard let library else { throw MacLANSyncImporter.Failure.unavailable }
         lanSyncMessage = "等待 iPhone 发送录音。"
         let root = storage.appendingPathComponent("LANIncoming", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let importer = MacLANSyncImporter(library: library)
+        let preferences = LANSyncPreferences.shared
         return LANSyncRPC(channel: channel, stagingRoot: root, canReuse: { record in
             let started = ContinuousClock.now
-            let reusable = try await importer.canReuseAudio(record)
+            // 只按本机实际保存的内容核对原音；关闭照片后不会因为照片没落盘而反复重传原音。
+            let reusable = try await importer.canReuseAudio(preferences.filtered(record))
             let elapsed = started.duration(to: .now).components
             FeedbackDiagnostics.shared.record("lan-sync", reusable ? "audio-reuse-verified" : "audio-required", fields: ["schema": 1, "durationMs": max(0, elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)])
             return reusable
         }) { [weak self] record, files in
             guard let self, self.saveEdits() else { throw MacLANSyncImporter.Failure.unavailable }
+            // 按「同步内容」选项裁掉关闭的项目，再写入本机。
+            let incoming = preferences.filtered(record, files: files)
             FeedbackDiagnostics.shared.record("lan-sync", "receive-started", fields: ["schema": 1, "reused": files.isEmpty])
             self.lanSyncMessage = "正在保存接收的录音。"
             do {
-                try await importer.install(record, files: files)
+                try await importer.install(incoming.record, files: incoming.files)
                 self.reloadSyncProjection()
+                self.markLANSyncReceived()
                 self.lanSyncMessage = "录音已保存到本机。"
                 FeedbackDiagnostics.shared.record("lan-sync", "receive-completed")
             } catch {
@@ -563,11 +578,26 @@ final class AppState: ObservableObject {
             }
         } publishDailyReviews: { [weak self] reviews in
             guard let self else { throw MacLANSyncImporter.Failure.unavailable }
+            guard preferences.receiveDailyReviews else {
+                self.dailyReviews.removeAll()
+                self.lanSyncMessage = "每日回顾已按同步设置关闭。"
+                return
+            }
             try self.dailyReviews.merge(reviews)
+            self.markLANSyncReceived()
             self.lanSyncMessage = "每日回顾已更新。"
             FeedbackDiagnostics.shared.record("lan-sync", "daily-review-received", fields: ["schema": 1, "count": reviews.count])
         }
     }
+
+    private func markLANSyncReceived() {
+        let now = Date()
+        lanLastReceivedAt = now
+        UserDefaults.standard.set(now, forKey: Self.lanLastReceivedKey)
+    }
+
+    /// 关闭「每日回顾」同步内容时，立即清掉已从 iPhone 收到的每日回顾。
+    func dropSyncedDailyReviews() { dailyReviews.removeAll() }
 
     /// 已配对 iPhone 同步来的某天回顾；iPhone 未配对（或当天还没同步到回顾）时返回 nil，
     /// 页面回落到用本机录音推导的 `DailyReviewDigest`。

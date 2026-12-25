@@ -24,6 +24,7 @@
 │ 模型与连接                    ││                                                    │
 │  文本模型 / 语音模型           ││                                                    │
 │  连接器                        ││                                                    │
+│  iPhone 同步                   ││                                                    │
 │ ─────────────                 ││                                                    │
 │ 意见反馈 / 设置（底部固定）     ││                                                    │
 └───────────────────────────────┘└────────────────────────────────────────────────────┘
@@ -46,7 +47,7 @@
      - 转写模型：云端已启用显示「云端 · 百炼 API」等，本机显示「本地 · Qwen3-ASR」+ 已就绪 / 下载中 N% / 未下载 → 语音模型页；
      - 声纹配置：说明「识别不同说话人 · 仅本机」，状态跟随本地转写模型是否就绪 → 语音模型页；
      - 热词配置：已确认热词/替换条数（「N 个热词 · M 条替换」）或「未配置 / 识别时优先套用个人热词」→ 设置 · 个人热词；
-     - iPhone 同步：已配对设备名（多台「X 等 N 台」）或「未配对 / 配对后自动同步」→ 设置 · iPhone 同步。
+     - iPhone 同步：已配对设备名（多台「X 等 N 台」）或「未配对 / 配对后自动同步」→ 侧栏 · iPhone 同步。
 5. **默认日期**：今天有录音选今天；今天没有则选最近有录音的一天；点「今天」回今天。
 
 ### 3.1 侧栏每个菜单进去是什么
@@ -60,8 +61,9 @@
 | 文本模型 | 右侧内嵌，标题下三段胶囊 **本地模型 / 云端 API / 云端订阅**：本地为 Gemma 3 4B·12B 下载/启用/移除；云端 API 为 11 家按量计费服务商 Key 行（可展开选模型、存钥匙串、设当前文本模型）；云端订阅为 TalkTuck 账号/会员 + 8 个订阅套餐 Key 行 | `menus/text-model-local-light.png`、`text-model-api-light.png`、`text-model-api-expanded-light.png`、`text-model-subscription-light.png`、`text-model-local-dark.png` |
 | 语音模型 | 右侧内嵌，同样三段胶囊：本地为 4 个语音组件（Paraformer / Qwen3-ASR / Silero VAD / Sortformer）；云端 API 为 百炼 API、Deepgram；云端订阅为 TalkTuck 账号/会员 + 百炼 Token Plan、小米 MiMo Token Plan、MiniMax M Plan | `menus/speech-model-local-light.png`、`speech-model-api-light.png`、`speech-model-subscription-light.png` |
 | 连接器 | 右侧内嵌「连接器」：胶囊分节 **AI 访问 / 导出**。AI 访问 = 原「Agent 接入」（复制接入提示词、本机数据目录、打开数据目录 / 重新发布快照与数据边界说明）；导出 = 钉钉 / 飞书 / Notion 同步目标与连接卡（原「第三方账号」页） | `menus/connector-access-light.png`、`menus/connector-export-light.png` |
+| iPhone 同步 | 右侧内嵌「iPhone 同步」：顶部设备卡（设备名、连接状态、暂停/开始接收与解除配对、已验证码内联、已同步录音 / 每日回顾 / 最近收到统计条）；下方左侧「同步内容」三枚开关卡片（AI 总结 / 重点与照片 / 每日回顾），右侧「配对 iPhone」卡（App Store 二维码与下载说明 + 三步配对）；有记录时才显示最近从 iPhone 同步的录音 | `menus/iphone-sync-light.png`、`iphone-sync-dark.png` |
 | 意见反馈（侧栏底部） | 右侧内嵌「意见反馈」：问题描述 + 截图 + 日志开关，打开邮件 | `menus/feedback-light.png`、`feedback-dark.png` |
-| 设置（侧栏底部） | 右侧内嵌设置：顶部横向分节胶囊（录音与转录 / 个人热词 / iPhone 同步 / 本机资料 / 关于），与侧栏重复的「本地模型」「连接器」已移除 | `menus/settings-light.png`、`settings-data-light.png`、`settings-dark.png` |
+| 设置（侧栏底部） | 右侧内嵌设置：顶部横向分节胶囊（录音与转录 / 个人热词 / 本机资料 / 关于），与侧栏重复的「本地模型」「连接器」「iPhone 同步」已移除 | `menus/settings-light.png`、`settings-data-light.png`、`settings-dark.png` |
 
 ### 3.2 轻量优化（上一轮）
 
@@ -304,3 +306,13 @@
 - **设置去重**：设置页「Agent 与数据」改名「本机资料」，只保留「原始资料」目录卡，并给一行指引「让 AI 助手读取文字或把转录同步到钉钉、飞书、Notion，请在侧栏打开『连接器』」；原 Agent 提示词与数据目录卡移入连接器页，`RecordingAppConfigurationView` 不再引用 `AgentConnectionView`（录音详情的 onboarding 卡仍保留）。
 - **弹窗兼容**：`ConnectionsView` 去掉 `embedded` 分支，仅保留给同步复核弹窗（`SyncReviewView`）与预览页使用；同步说明文案抽成 `ConnectionsView.infoText(for:)` 供连接器页复用。
 - **预览与验证**：新增 `TALKTUCK_PREVIEW_CONNECTOR_TAB=access|export`；`TALKTUCK_PREVIEW_UTILITY=connectors` 直达连接器页。预览 1440×900 明/暗、1040×792 窄窗截图核对 AI 访问与导出两个分节。截图：`menus/connector-access-light.png`、`menus/connector-export-light.png`。
+
+### 3.33 侧栏新增「iPhone 同步」：配对指引、同步状态与同步内容
+
+- **信息架构**：侧栏「模型与连接」在「连接器」之后新增「iPhone 同步」（`UtilityPage.sync`，symbol `iphone`）；设置页去掉「iPhone 同步」分节（内嵌设置与独立设置窗口都只留 录音与转录 / 个人热词 / 本机资料 / 关于）。概览「模型与配置」的 iPhone 同步行与配对引导不再跳设置，直接打开侧栏同步页；该页最近同步录音点击后切回录音库打开详情。
+- **版式**：页面只保留三块内容，避免首版信息堆叠：顶部一张设备卡（左 iPhone 图标 + 设备名/状态点，右「暂停接收 / 开始接收」与「解除配对」；验证码内联在卡内；底部细分隔线后是「已同步录音 / 每日回顾 / 最近收到」三等宽统计条）；下方双栏，左「同步内容」卡（3 个等宽 tile，图标 + 标题 + 一行说明 + 开关），右「配对 iPhone」卡（App Store 二维码 + 下载说明 + 三步配对）；最近从 iPhone 同步仅在有记录时出现。窄窗（1040）由 `ViewThatFits` 退化为上下排列。
+- **同步状态**：接收开关持久化到 `LANSyncPreferences.receiveEnabled`，暂停时停止查找与广播且重启 App 后仍保持；连接状态与当前提示（查找设备 / 连接中断 / 请核对两端验证码 / 已安全连接）、配对验证码与「验证码相同」确认。最近收到时间来自持久化的 `AppState.lanLastReceivedAt`。多台已配对设备时「解除配对」变为菜单逐个解除。
+- **配对与下载**：配对卡现说明 iPhone 端如何获取 App：`CoreImage` 现场生成 App Store 页面（`https://apps.apple.com/cn/app/talktuck/id6833743118`）二维码，配「在 App Store 查看」链接与「用 iPhone 相机扫码，或在 App Store 搜索 TalkTuck」说明；下方三步：iPhone 打开 TalkTuck → 设置 → 同步到 Mac、两台设备连同一个 Wi-Fi 选择这台 Mac、核对 6 位验证码并点「验证码相同」。二维码在浅色/深色下均为白底圆角块，用 Vision 从截图解码验证得到正确 App Store 链接。
+- **同步内容**（`Sources/LANSyncPreferences.swift`）：录音与转写始终同步（作为「同步内容」卡标题右侧小注）；AI 总结（文字总结、信息图与脑图）、重点与照片、每日回顾三项各占一个 tile 可关闭。接收写入前按选项裁剪 `LANSyncRecord` 与照片文件（`AppState.makeLANSyncReceiver`），关闭照片时 `canReuseAudio` 按裁剪后的记录核对，不会因照片未落盘反复重传原音；关闭每日回顾会清掉已同步来的回顾并跳过后续批次；关闭的内容在下次同步时从本机移除，重新开启再同步即可补齐。
+- **最近从 iPhone 同步**：有记录时列出最近 5 条 `source == .iphone` 的录音（标题、日期、音频已删除 / 手机转录状态），点击打开详情；空态不再占一张卡片，由顶部统计条「0 条」承担。
+- **本地化与验证**：`Resources/Localization/en.json` 补齐本页英文翻译；`python3 Scripts/check-localization.py` PASS；`Tests/LANImportSmoke.swift` 增加同步内容裁剪、关闭照片后的原音复用、重新开启后的补回与偏好重载断言并通过；预览 1440×900 浅色/深色与 1040×792 窄窗核对版式与二维码可解码，截图见 `menus/iphone-sync-light.png`、`menus/iphone-sync-dark.png`。

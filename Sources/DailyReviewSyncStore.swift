@@ -50,4 +50,11 @@ import Combine
         try data.write(to: file, options: .atomic)
         byDay = next
     }
+
+    /// 关闭「每日回顾」同步内容时清掉从 iPhone 收到的报告，回顾页回到按本机录音整理。
+    func removeAll() {
+        guard !byDay.isEmpty else { return }
+        byDay = [:]
+        try? FileManager.default.removeItem(at: file)
+    }
 }

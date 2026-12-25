@@ -50,7 +50,8 @@ struct LANSyncRecord: Codable, Equatable {
     let durationMs: Int
     let language: String
     let paragraphs: [LANSyncParagraph]
-    let summary: String?
+    /// 本机可按「同步内容」选项在写入前清空总结字段。
+    var summary: String?
     /// Either an ordinary audio file or a final manifest plus all of its original segments.
     let audio: [LANSyncFile]
     let entryPoint: [String]

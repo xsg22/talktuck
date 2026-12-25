@@ -1,47 +1,308 @@
 import SwiftUI
+import AppKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
 
+/// 侧栏「iPhone 同步」页：设备状态、同步内容选项、配对步骤与最近收进来的录音。
 struct MacLANSyncView: View {
     @ObservedObject var state: AppState
     @ObservedObject private var channel: LANSyncChannel
-    init(state: AppState) { self.state = state; self.channel = state.lanSyncChannel }
+    @ObservedObject private var preferences = LANSyncPreferences.shared
+    @ObservedObject private var appLanguage = AppLanguage.shared
+    /// 点击最近同步的录音时，由主窗口切回录音库并打开详情。
+    var openRecord: (UUID) -> Void = { _ in }
 
-    private var idle: Bool { channel.status == "未连接" || channel.status.hasPrefix("连接中断") }
-    private var statusColor: Color { channel.ready ? TalkTuckTheme.positive : (idle ? TalkTuckTheme.warning : TalkTuckTheme.accent) }
+    init(state: AppState, openRecord: @escaping (UUID) -> Void = { _ in }) {
+        self.state = state
+        self.openRecord = openRecord
+        self.channel = state.lanSyncChannel
+    }
+
+    private var pairedIDs: [String] { channel.trustedDevices.keys.sorted() }
+    private var pairedNames: [String] { channel.trustedDevices.values.sorted() }
+    private var pairedSummary: String {
+        guard let first = pairedNames.first else { return "" }
+        return pairedNames.count > 1 ? L10n.format("{0} 等 {1} 台", first, String(pairedNames.count)) : first
+    }
+    private var deviceTitle: String { pairedNames.isEmpty ? L10n.text("尚未配对 iPhone") : pairedSummary }
+    private var statusText: String { preferences.receiveEnabled ? L10n.text(channel.status) : L10n.text("已暂停接收") }
+    private var statusColor: Color {
+        guard preferences.receiveEnabled else { return TalkTuckTheme.muted }
+        if channel.ready { return TalkTuckTheme.positive }
+        return channel.code == nil ? TalkTuckTheme.accent : TalkTuckTheme.warning
+    }
+    private var iphoneRecordings: [MeetingRecord] {
+        state.history.filter { $0.source == .iphone }.sorted { $0.created > $1.created }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            TalkTuckPageHeader(title: L10n.text("从 iPhone 同步"), subtitle: L10n.text("在 iPhone 的设置中打开“同步到 Mac”。")) { EmptyView() }
-            TalkTuckCard(spacing: 14) {
-                Text(L10n.text("录音、转录、摘要和每日回顾将复制到此 Mac；Mac 上的修改会保留。"))
-                HStack(spacing: 8) {
-                    Circle().fill(statusColor).frame(width: 7, height: 7)
-                    Text(L10n.text(channel.status)).foregroundStyle(TalkTuckTheme.muted)
-                    Spacer(minLength: 12)
-                    if idle { Button(L10n.text("开始接收")) { state.startLANSync() } }
-                }
-                if channel.ready { Text(L10n.text(state.lanSyncMessage)).foregroundStyle(TalkTuckTheme.muted) }
-                if let code = channel.code, !channel.ready {
-                    Text(code).font(.system(.title, design: .monospaced)).textSelection(.enabled)
-                    Text(L10n.text("请核对 iPhone 上的验证码，相同后在两端确认。"))
-                    Button(L10n.text("验证码相同")) { channel.confirm() }
-                }
-                if let error = state.lanSyncError { Text(L10n.text(error)).foregroundStyle(TalkTuckTheme.danger) }
-                if !channel.trustedDevices.isEmpty {
-                    Divider().overlay(TalkTuckTheme.border)
-                    Text(L10n.text("已配对设备")).font(.headline)
-                    ForEach(channel.trustedDevices.keys.sorted(), id: \.self) { id in
-                        HStack(spacing: 12) {
-                            Image(systemName: "iphone").font(.system(size: 14, weight: .medium)).foregroundStyle(TalkTuckTheme.accent)
-                                .frame(width: 34, height: 34)
-                                .background(TalkTuckTheme.highlight, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            Text(channel.trustedDevices[id] ?? "iPhone").font(AppTypography.body.weight(.medium))
-                            Spacer(minLength: 12)
-                            Button(L10n.text("解除配对")) { channel.forget(id) }
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.text("iPhone 同步")).font(.system(size: 23, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+                Text(L10n.text("在同一 Wi-Fi 下与 iPhone 配对，录音、转写、摘要与每日回顾会自动复制到这台 Mac。"))
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+            }.padding(.horizontal, 34).padding(.top, 26)
+            Divider().overlay(TalkTuckTheme.border).padding(.top, 14)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    deviceCard
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 16) {
+                            contentCard.frame(minWidth: 420, maxWidth: .infinity)
+                            pairingCard.frame(width: 344)
                         }
-                        .padding(.vertical, 2)
+                        VStack(alignment: .leading, spacing: 16) {
+                            contentCard
+                            pairingCard
+                        }
+                    }
+                    if !iphoneRecordings.isEmpty { recentCard }
+                }
+                .padding(.horizontal, 34).padding(.top, 20).padding(.bottom, 34)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }.background(TalkTuckTheme.window)
+        }
+        .background(TalkTuckTheme.window).tint(TalkTuckTheme.accent).focusEffectDisabled()
+        .onAppear { if preferences.receiveEnabled { state.startLANSync() } }
+    }
+
+    // MARK: 设备与同步状态
+
+    private var deviceCard: some View {
+        TalkTuckCard(spacing: 16) {
+            HStack(alignment: .center, spacing: 14) {
+                Image(systemName: "iphone").font(.system(size: 20, weight: .medium)).foregroundStyle(TalkTuckTheme.accent)
+                    .frame(width: 46, height: 46)
+                    .background(TalkTuckTheme.highlight, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(deviceTitle).font(.system(size: 18, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Circle().fill(statusColor).frame(width: 6, height: 6)
+                        Text(statusText).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).lineLimit(1)
                     }
                 }
+                Spacer(minLength: 12)
+                if preferences.receiveEnabled {
+                    Button(L10n.text("暂停接收")) { preferences.receiveEnabled = false; state.stopLANSync() }
+                        .accessibilityIdentifier("lan-sync-receive-toggle")
+                } else {
+                    Button(L10n.text("开始接收")) { preferences.receiveEnabled = true; state.startLANSync() }
+                        .buttonStyle(TalkTuckPrimaryButtonStyle())
+                        .accessibilityIdentifier("lan-sync-receive-toggle")
+                }
+                unpairButton
             }
-        }.onAppear { state.startLANSync() }
+            if !preferences.receiveEnabled {
+                Text(L10n.text("暂停后不会查找或接受 iPhone 的连接，已同步到本机的内容不受影响。"))
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+            } else if channel.ready {
+                Text(L10n.text(state.lanSyncMessage)).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            if preferences.receiveEnabled, let code = channel.code, !channel.ready {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.text("6 位验证码")).font(.system(size: 11, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted)
+                    HStack(alignment: .center, spacing: 12) {
+                        Text(code).font(.system(size: 28, weight: .semibold, design: .monospaced)).tracking(3).textSelection(.enabled)
+                        Spacer(minLength: 12)
+                        Button(L10n.text("验证码相同")) { channel.confirm() }.buttonStyle(TalkTuckPrimaryButtonStyle())
+                    }
+                    Text(L10n.text("请核对 iPhone 上的验证码，相同后在两端确认。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                }
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityIdentifier("lan-verification-panel")
+            }
+            if let error = state.lanSyncError { Text(L10n.text(error)).foregroundStyle(TalkTuckTheme.danger) }
+            Divider().overlay(TalkTuckTheme.border)
+            HStack(alignment: .top, spacing: 24) {
+                statColumn("\(iphoneRecordings.count)", unit: L10n.text("条"), label: L10n.text("已同步录音"))
+                statColumn("\(state.dailyReviews.byDay.count)", unit: L10n.text("天"), label: L10n.text("每日回顾"))
+                VStack(alignment: .leading, spacing: 3) {
+                    lastReceivedValue.lineLimit(1).minimumScaleFactor(0.85).frame(height: 30, alignment: .leading)
+                    Text(L10n.text("最近收到")).font(.system(size: 11, weight: .medium)).foregroundStyle(TalkTuckTheme.muted)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
+
+    @ViewBuilder private var unpairButton: some View {
+        if pairedIDs.count == 1, let id = pairedIDs.first {
+            Button(L10n.text("解除配对")) { channel.forget(id) }.accessibilityIdentifier("lan-unpair-" + id)
+        } else if pairedIDs.count > 1 {
+            Menu(L10n.text("解除配对")) {
+                ForEach(pairedIDs, id: \.self) { id in
+                    Button(channel.trustedDevices[id] ?? "iPhone") { channel.forget(id) }
+                }
+            }.menuStyle(.borderlessButton).fixedSize()
+        }
+    }
+
+    @ViewBuilder private var lastReceivedValue: some View {
+        if let date = state.lanLastReceivedAt {
+            Text(date.formatted(.dateTime.month().day().hour().minute().locale(L10n.locale)))
+                .font(.system(size: 17, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+        } else {
+            Text(L10n.text("尚未收到")).font(.system(size: 15, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted)
+        }
+    }
+
+    private func statColumn(_ value: String, unit: String, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value).font(AppTypography.displayTitle(24)).foregroundStyle(TalkTuckTheme.ink).lineLimit(1)
+                Text(unit).font(.system(size: 12, weight: .medium)).foregroundStyle(TalkTuckTheme.muted).lineLimit(1)
+            }.frame(height: 30, alignment: .leading)
+            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(TalkTuckTheme.muted)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: 同步内容
+
+    private var contentCard: some View {
+        TalkTuckCard(spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(L10n.text("同步内容")).font(AppTypography.heading)
+                Spacer(minLength: 12)
+                HStack(spacing: 4) {
+                    Image(systemName: "waveform").font(.system(size: 10, weight: .medium))
+                    Text(L10n.text("录音与转写始终同步")).font(.system(size: 11, weight: .medium))
+                }.foregroundStyle(TalkTuckTheme.muted)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3), spacing: 10) {
+                contentTile(L10n.text("AI 总结"), detail: L10n.text("文字总结、信息图与脑图"), symbol: "sparkles",
+                            isOn: $preferences.receiveSummaries, id: "lan-content-summaries")
+                contentTile(L10n.text("重点与照片"), detail: L10n.text("录音标记与拍下的照片"), symbol: "bookmark",
+                            isOn: $preferences.receiveHighlightsAndPhotos, id: "lan-content-highlights")
+                contentTile(L10n.text("每日回顾"), detail: L10n.text("关闭后按本机录音整理"), symbol: "sun.max",
+                            isOn: Binding(get: { preferences.receiveDailyReviews }, set: { next in
+                                preferences.receiveDailyReviews = next
+                                if !next { state.dropSyncedDailyReviews() }
+                            }), id: "lan-content-daily-reviews")
+            }
+            Text(L10n.text("关闭的项目会在下次同步时从这台 Mac 移除。"))
+                .font(.system(size: 11.5)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func contentTile(_ title: String, detail: String, symbol: String, isOn: Binding<Bool>, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.accent)
+                    .frame(width: 28, height: 28)
+                    .background(TalkTuckTheme.highlight, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Spacer(minLength: 8)
+                Toggle("", isOn: isOn).labelsHidden().toggleStyle(.switch).tint(TalkTuckTheme.positive).accessibilityLabel(title)
+            }
+            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+            Text(detail).font(.system(size: 11.5)).foregroundStyle(TalkTuckTheme.muted)
+                .fixedSize(horizontal: false, vertical: true).lineLimit(2, reservesSpace: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityIdentifier(id)
+    }
+
+    // MARK: 配对步骤
+
+    private var pairingCard: some View {
+        TalkTuckCard(spacing: 12) {
+            Text(pairedNames.isEmpty ? L10n.text("配对 iPhone") : L10n.text("配对另一台 iPhone")).font(AppTypography.heading)
+            HStack(alignment: .center, spacing: 14) {
+                appStoreQR
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.text("下载 TalkTuck iPhone 版")).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+                    Link(L10n.text("在 App Store 查看"), destination: AppStoreQR.url).font(.system(size: 12, weight: .semibold))
+                }
+                Spacer(minLength: 0)
+            }
+            Text(L10n.text("用 iPhone 相机扫码，或在 App Store 搜索「TalkTuck」。"))
+                .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+            Divider().overlay(TalkTuckTheme.border)
+            VStack(alignment: .leading, spacing: 10) {
+                stepRow(1, L10n.text("iPhone 打开 TalkTuck → 设置 → 同步到 Mac"))
+                stepRow(2, L10n.text("两台设备连同一个 Wi-Fi，选择这台 Mac"))
+                stepRow(3, L10n.text("核对两端 6 位验证码，点击「验证码相同」"))
+            }
+        }
+    }
+
+    @ViewBuilder private var appStoreQR: some View {
+        if let image = AppStoreQR.image {
+            Image(nsImage: image).interpolation(.none).resizable()
+                .frame(width: 88, height: 88)
+                .padding(6)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
+                .accessibilityLabel(L10n.text("TalkTuck App Store 二维码"))
+        } else {
+            Image(systemName: "qrcode").font(.system(size: 40)).foregroundStyle(TalkTuckTheme.muted)
+                .frame(width: 100, height: 100)
+                .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private func stepRow(_ number: Int, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(String(number)).font(.system(size: 11, weight: .bold)).foregroundStyle(TalkTuckTheme.ink)
+                .frame(width: 20, height: 20)
+                .background(TalkTuckTheme.quiet, in: Circle())
+                .overlay(Circle().stroke(TalkTuckTheme.border, lineWidth: 1))
+            Text(text).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.ink).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: 最近从 iPhone 同步
+
+    private var recentCard: some View {
+        TalkTuckCard(spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(L10n.text("最近从 iPhone 同步")).font(AppTypography.heading)
+                Spacer(minLength: 12)
+                Text(L10n.format("共 {0} 条", String(iphoneRecordings.count))).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(iphoneRecordings.prefix(5).enumerated()), id: \.element.id) { index, record in
+                    if index > 0 { Divider().overlay(TalkTuckTheme.border) }
+                    Button { openRecord(record.id) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "iphone").font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.accent)
+                                .frame(width: 30, height: 30)
+                                .background(TalkTuckTheme.highlight, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(record.title).font(AppTypography.body.weight(.medium)).foregroundStyle(TalkTuckTheme.ink).lineLimit(1)
+                                Text(recordSubtitle(record)).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted).lineLimit(1)
+                            }
+                            Spacer(minLength: 12)
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted.opacity(0.7))
+                        }
+                        .padding(.vertical, 8).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel(record.title + ", " + recordSubtitle(record))
+                }
+            }
+        }
+    }
+
+    private func recordSubtitle(_ record: MeetingRecord) -> String {
+        var parts = [record.created.formatted(.dateTime.month().day().hour().minute().locale(L10n.locale))]
+        if record.audioRemoved == true { parts.append(L10n.text("音频已删除")) }
+        else if let label = record.lanTranscriptionLabel { parts.append(L10n.text(label)) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// iPhone 版 TalkTuck 的 App Store 页面二维码，供 Mac 端直接扫码下载。
+private enum AppStoreQR {
+    static let url = URL(string: "https://apps.apple.com/cn/app/talktuck/id6833743118")!
+    static let image: NSImage? = {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(url.absoluteString.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let context = CIContext()
+        guard let cgImage = context.createCGImage(output, from: output.extent) else { return nil }
+        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+    }()
 }
