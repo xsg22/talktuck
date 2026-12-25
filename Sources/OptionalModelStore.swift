@@ -5,7 +5,9 @@ import SwiftUI
 @MainActor
 final class OptionalModelStore: ObservableObject {
     @Published var selectedID = OptionalModelSpec.all[0].id
-    @Published var licenseAccepted = false
+    @Published var licenseAccepted: Bool {
+        didSet { defaults.set(licenseAccepted, forKey: Self.licenseKey) }
+    }
     @Published private(set) var installed = Set<String>()
     @Published private(set) var activeID: String?
     @Published private(set) var busy = false
@@ -21,6 +23,7 @@ final class OptionalModelStore: ObservableObject {
     private var generation = UUID()
     private let defaults: UserDefaults
     private let preferenceKey = "optionalGemma.activeModel.v1"
+    private static let licenseKey = "optionalGemma.licenseAccepted.v1"
     var selected: OptionalModelSpec { OptionalModelSpec.all.first { $0.id == selectedID } ?? OptionalModelSpec.all[0] }
     var availableMemoryGB: Int { Int(ProcessInfo.processInfo.physicalMemory / 1_073_741_824) }
 
@@ -28,6 +31,7 @@ final class OptionalModelStore: ObservableObject {
         self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("TalkTuck/AuxiliaryModels", isDirectory: true)
         self.defaults = defaults
+        _licenseAccepted = Published(initialValue: defaults.bool(forKey: Self.licenseKey))
         // 不在构造期联网或读取数GB权重，设置窗口出现后再验证已有文件。
     }
     func refreshInstalled() async {

@@ -74,6 +74,10 @@ struct CloudSpeechProviderDetailView: View {
     @State private var modelDraft = ""
     @State private var concurrency = 2
     @State private var notice: String?
+    @State private var testing = false
+    @State private var probeResult: String?
+    @State private var probeSucceeded = false
+    @State private var probeTask: Task<Void, Never>?
     @State private var activeAlert: SpeechAlert?
     @FocusState private var focusedField: String?
 
@@ -129,6 +133,9 @@ struct CloudSpeechProviderDetailView: View {
         }
         .background(TalkTuckTheme.window).tint(TalkTuckTheme.accent).focusEffectDisabled()
         .onAppear(perform: load)
+        .onDisappear { resetProbe() }
+        .onChange(of: values) { _, _ in resetProbe() }
+        .onChange(of: modelDraft) { _, _ in resetProbe() }
         .alert(alertTitle, isPresented: alertPresented) {
             switch activeAlert {
             case .enable:
@@ -304,8 +311,23 @@ struct CloudSpeechProviderDetailView: View {
             HStack(spacing: 10) {
                 Button(L10n.text("保存")) { save() }
                     .buttonStyle(TalkTuckPrimaryButtonStyle())
-                    .disabled(!fieldsFilled)
+                    .disabled(!fieldsFilled || testing)
                     .accessibilityIdentifier("speech-save-key")
+                Button {
+                    focusedField = nil
+                    runTest()
+                } label: {
+                    HStack(spacing: 6) {
+                        if testing { ProgressView().controlSize(.small) }
+                        Text(L10n.text(testing ? "正在测试…" : "测试"))
+                    }
+                    .frame(minWidth: 58)
+                }
+                .buttonStyle(CloudSpeechTestButtonStyle())
+                .disabled(testing)
+                .accessibilityLabel(L10n.text(testing ? "正在测试语音识别…" : "测试语音识别"))
+                .accessibilityHint(provider.testHelp)
+                .accessibilityIdentifier("speech-connection-test")
                 if showsSavedState {
                     Button(L10n.text("删除")) { activeAlert = .delete }
                         .buttonStyle(CloudSpeechDangerButtonStyle())
@@ -317,6 +339,18 @@ struct CloudSpeechProviderDetailView: View {
                     .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("speech-key-notice")
+            }
+            if let probeResult {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: probeSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(probeSucceeded ? TalkTuckTheme.positive : TalkTuckTheme.recording)
+                    Text(probeResult)
+                        .font(.system(size: 12, weight: probeSucceeded ? .medium : .regular))
+                        .foregroundStyle(probeSucceeded ? TalkTuckTheme.positive : TalkTuckTheme.recording)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityIdentifier("speech-test-result")
             }
             if showsSavedState {
                 Toggle(L10n.text("使用此语音识别 Key"), isOn: Binding(get: { useProvider }, set: { next in
@@ -420,8 +454,51 @@ struct CloudSpeechProviderDetailView: View {
         concurrency = settings.speechConcurrency(for: provider)
     }
 
+    private func resetProbe() {
+        probeTask?.cancel()
+        probeTask = nil
+        testing = false
+        probeResult = nil
+        probeSucceeded = false
+    }
+
+    private func runTest() {
+        guard !testing else { return }
+        resetProbe()
+        testing = true
+        let target = provider
+        let targetRegion = region
+        let model = selectedModelID
+        var cleaned: [String: String] = [:]
+        for field in target.fields {
+            cleaned[field] = (values[field] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let label: String
+        switch target {
+        case .bailian: label = CloudSpeechProvider.bailianModel
+        case .deepgram: label = CloudSpeechProvider.deepgramModel
+        case .tencent: label = "16k_zh_en_2.0"
+        default: label = model
+        }
+        probeTask = Task { @MainActor in
+            do {
+                _ = try await CloudSpeechProbe.run(provider: target, values: cleaned, region: targetRegion, model: model)
+                guard !Task.isCancelled else { return }
+                probeSucceeded = true
+                probeResult = L10n.format("{0} 已成功识别测试语音。", label)
+            } catch {
+                if Task.isCancelled || error is CancellationError { return }
+                probeSucceeded = false
+                probeResult = CloudSpeechProbe.message(for: error, provider: target)
+            }
+            testing = false
+            probeTask = nil
+        }
+    }
+
     private func switchRegion(_ next: CloudASRRegion) {
         guard region != next else { return }
+        resetProbe()
         notice = nil
         focusedField = nil
         // 与 iPhone 一致：切换节点时不会把某个节点的 Key 预填到另一个节点。
@@ -432,6 +509,7 @@ struct CloudSpeechProviderDetailView: View {
 
     private func chooseModelMode(_ custom: Bool) {
         guard customModel != custom else { return }
+        resetProbe()
         customModel = custom
         notice = nil
         if custom {
@@ -441,6 +519,7 @@ struct CloudSpeechProviderDetailView: View {
 
     private func save() {
         focusedField = nil
+        resetProbe()
         var cleaned: [String: String] = [:]
         for field in provider.fields {
             let value = (values[field] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -482,6 +561,7 @@ struct CloudSpeechProviderDetailView: View {
     }
 
     private func deleteCredentials() {
+        resetProbe()
         notice = nil
         if settings.removeSpeechCredentials(provider) {
             values = [:]
@@ -496,6 +576,18 @@ struct CloudSpeechProviderDetailView: View {
         } else {
             notice = L10n.text("删除失败，请重试")
         }
+    }
+}
+
+private struct CloudSpeechTestButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .foregroundStyle(TalkTuckTheme.accent.opacity(enabled ? 1 : 0.5))
+            .background(TalkTuckTheme.accent.opacity(configuration.isPressed ? 0.16 : 0.08), in: Capsule())
+            .overlay(Capsule().stroke(TalkTuckTheme.accent.opacity(0.22), lineWidth: 1))
+            .contentShape(Capsule())
     }
 }
 

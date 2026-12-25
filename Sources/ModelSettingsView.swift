@@ -191,13 +191,29 @@ struct LocalTextModelSection: View {
             modelCard(spec)
         }
         TalkTuckCard(spacing: 12) {
-            Toggle(L10n.text("我已阅读并同意 Gemma 模型许可条款"), isOn: Binding(get: { store.licenseAccepted }, set: { store.licenseAccepted = $0 }))
-                .toggleStyle(.checkbox).font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.ink)
-            HStack(spacing: 12) {
-                Link(L10n.text("查看许可条款"), destination: URL(string: "https://ai.google.dev/gemma/terms")!)
-                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.accent).underline()
-                Spacer(minLength: 0)
-                Button(L10n.text("打开模型目录")) { store.revealFiles() }
+            if store.licenseAccepted {
+                // 同意后只保留紧凑的「已同意」状态，不再一直显示许可勾选框。
+                HStack(spacing: 10) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(TalkTuckTheme.positive)
+                        Text(L10n.text("已同意 Gemma 模型许可条款"))
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.ink)
+                    }
+                    Spacer(minLength: 8)
+                    Link(L10n.text("查看许可条款"), destination: URL(string: "https://ai.google.dev/gemma/terms")!)
+                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.accent).underline()
+                    Button(L10n.text("打开模型目录")) { store.revealFiles() }
+                }
+            } else {
+                Toggle(L10n.text("我已阅读并同意 Gemma 模型许可条款"), isOn: Binding(get: { store.licenseAccepted }, set: { store.licenseAccepted = $0 }))
+                    .toggleStyle(.checkbox).font(.system(size: 13, weight: .medium)).foregroundStyle(TalkTuckTheme.ink)
+                HStack(spacing: 12) {
+                    Link(L10n.text("查看许可条款"), destination: URL(string: "https://ai.google.dev/gemma/terms")!)
+                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.accent).underline()
+                    Spacer(minLength: 0)
+                    Button(L10n.text("打开模型目录")) { store.revealFiles() }
+                }
             }
             if let error = store.error {
                 Text(L10n.text(error)).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.recording).fixedSize(horizontal: false, vertical: true)

@@ -4,6 +4,7 @@ cd "${0:A:h:h}"
 mkdir -p .build/TalkTuckAgentPreview.app/Contents/MacOS
 mkdir -p .build/TalkTuckAgentPreview.app/Contents/Resources
 cp Resources/ASRModels.json .build/TalkTuckAgentPreview.app/Contents/Resources/
+cp Resources/ASRTestSpeech.m4a .build/TalkTuckAgentPreview.app/Contents/Resources/
 cp Docs/design-v2/manifest.json .build/TalkTuckAgentPreview.app/Contents/Resources/UIPages.json
 ditto Resources/AgentSkill .build/TalkTuckAgentPreview.app/Contents/Resources/AgentSkill
 ditto Resources/Localization .build/TalkTuckAgentPreview.app/Contents/Resources/Localization
