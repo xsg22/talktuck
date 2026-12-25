@@ -10,12 +10,12 @@
 python3 Scripts/mac-appstore-package.py \
   --version 1.0 --build 3 \
   --python /path/to/python3.12 \
-  --output-root '/Volumes/外接硬盘/Codex/talktuck/mas-build-1.0-3' \
+  --output-root '/Volumes/<Volume>/Codex/mas-build-1.0-3' \
   --app-identity 'Apple Distribution: TEAM NAME (TEAMID)' \
   --installer-identity '3rd Party Mac Developer Installer: TEAM NAME (TEAMID)'
 ```
 
-版本和构建号须自行确认 App Store Connect 尚未使用；输出目录必须是外接盘 `Codex` 下尚不存在的目录，不覆盖旧包。源码采用当前 Git 提交的快照，已跟踪文件有未提交改动时停止；未跟踪文件不会打进构建。如需在工作区存在其他任务的未提交改动时明确只构建 HEAD，可加 `--use-committed-head`；这些改动不会进入包，清单与摘要会记录排除情况。依赖缓存在外接盘的 `Codex/talktuck/mas-dependency-cache/`，可用 `--cache-root` 指定专用外接盘目录。脚本对缓存加锁，同一缓存的并发打包会安全退出。Qwen 运行时按输入摘要复用；依赖有变化时重新构建。Swift 编译子进程因本机外接盘临时目录不兼容使用系统临时目录，其余可指定的构建和缓存仍使用外接盘。
+版本和构建号须自行确认 App Store Connect 尚未使用；输出目录必须是外接盘 `Codex` 下尚不存在的目录，不覆盖旧包。源码采用当前 Git 提交的快照，已跟踪文件有未提交改动时停止；未跟踪文件不会打进构建。如需在工作区存在其他任务的未提交改动时明确只构建 HEAD，可加 `--use-committed-head`；这些改动不会进入包，清单与摘要会记录排除情况。依赖缓存默认位于外接盘的 `Codex/talktuck/mas-dependency-cache/`，可用 `--cache-root` 指定专用外接盘目录。脚本对缓存加锁，同一缓存的并发打包会安全退出。Qwen 运行时按输入摘要复用；依赖有变化时重新构建。Swift 编译子进程因外接盘临时目录不兼容使用系统临时目录，其余可指定的构建和缓存仍使用外接盘。
 
 控制台只显示摘要；完整日志、来源和 SHA-256 在任务目录的 `evidence/`，安装包及校验文件在 `deliverables/`。成功后自动清理本次 `build/`、`tmp/` 并记录路径；`--keep-build` 可保留中间文件用于排查。失败时保留现场供检查。日志、交付包及依赖缓存保留；其他历史包按项目约定单独核对。
 
@@ -33,7 +33,7 @@ python3 Scripts/mac-appstore-package.py \
 export ASC_API_KEY_ID='KEY_ID'
 export ASC_API_ISSUER_ID='ISSUER_UUID'
 export API_PRIVATE_KEYS_DIR='/path/to/private_keys'
-python3 Scripts/mac-appstore-upload.py '/Volumes/外接硬盘/Codex/talktuck/mas-build-1.0-3/deliverables/TalkTuck-MacAppStore-1.0-3.pkg'
+python3 Scripts/mac-appstore-upload.py '/Volumes/<Volume>/Codex/mas-build-1.0-3/deliverables/TalkTuck-MacAppStore-1.0-3.pkg'
 ```
 
 将 Apple 签发的 `AuthKey_KEY_ID.p8` 放在该私钥目录，限制目录及文件访问；不要把密钥放进源码仓库或聊天。脚本验证包和 SHA-256，然后调用 Apple `altool`，仅在显式执行时上传，日志放在该任务的 `evidence/`。上传成功不等于处理完成或已提交审核；需要在 App Store Connect 完成剩余流程。尚未配置 API 密钥时可继续使用 Transporter，此脚本不会创建密钥。

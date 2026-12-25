@@ -34,10 +34,10 @@ enum ASRResources {
         precondition(!mixed.extracting && names.contains("张三") && names.contains("李四"))
         precondition(names.isDisjoint(with: ["万物", "系统", "暂停", "继续", "正式", "文字", "同步"]))
         let entities = PersonalHotwords(root: root.appendingPathComponent("entities"))
-        entities.extract(from:"今天薛圣国与张三在杭州，和阿里巴巴的李四讨论星光项目和 TalkTuck 产品。")
+        entities.extract(from:"今天陈默与张三在杭州，和阿里巴巴的李四讨论星光项目和 TalkTuck 产品。")
         for _ in 0..<600 where entities.extracting { try await Task.sleep(nanoseconds:100_000_000) }
         let named = Set(entities.candidates.map(\.word))
-        precondition(!entities.extracting && named.isSuperset(of: ["薛圣国", "杭州", "阿里巴巴", "TalkTuck"]))
+        precondition(!entities.extracting && named.isSuperset(of: ["陈默", "杭州", "阿里巴巴", "TalkTuck"]))
         print("PASS: real local model extracted candidates offline; confirmed word persisted")
     }
 }

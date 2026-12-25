@@ -11,6 +11,7 @@ Docs/rea/providers.json
 Docs/rea/cli-help.txt
 
 # Local runtime data and generated research artifacts
+/AGENTS.md
 __pycache__/
 *.py[cod]
 .env
