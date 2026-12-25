@@ -241,8 +241,8 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
             // 与每日回顾页同一张像素场景（不显影，只播放云、鸟、行人等动态）。
-            // 标准尺寸 400×200：窗口小于标准宽度时整张场景等比缩小（2:1，不变形）；
-            // 窗口大于标准宽度时高度保持 200pt、宽度随卡片横向拉伸铺满。
+            // 标准尺寸 480×160（3:1 横幅）：窗口小于标准宽度时整张场景等比缩小（保持 3:1）；
+            // 窗口大于标准宽度时高度保持 160pt、宽度随卡片横向拉伸铺满。
             ReviewSceneBanner(scene: digest.scene,
                               seed: key, hasContent: hasContent)
                 .overlay(alignment: .topLeading) {
@@ -528,32 +528,33 @@ struct OverviewView: View {
     }
 }
 
-/// 回顾卡像素场景：标准 400×200（2:1）。
-/// 可用宽度 < 400 时按比例整体缩小（宽高等比，保持 2:1）；>= 400 时高度固定 200，宽度横向拉伸铺满。
+/// 回顾卡像素场景：标准 480×160（3:1 横幅取景）。
+/// 可用宽度 < 480 时整张场景等比例整体缩小（保持 3:1）；>= 480 时高度固定 160，宽度横向拉伸铺满。
 /// 宽度完全弹性（maxWidth 撑满 + background 测量），不产生最小宽度，窗口可自由放大缩小。
 private struct ReviewSceneBanner: View {
     let scene: LittleTDailyScene
     let seed: String
     let hasContent: Bool
-    private let baseWidth: CGFloat = 400
-    private let baseHeight: CGFloat = 200
+    private let baseWidth: CGFloat = 480
+    private let baseHeight: CGFloat = 160
+    private let contentWidth: CGFloat = 320
+    private let contentHeight: CGFloat = 160
     @State private var availableWidth: CGFloat = 0
 
     var body: some View {
         let width = availableWidth > 0 ? availableWidth : baseWidth
         let uniform = min(1, width / baseWidth)
-        let stretch = max(1, width / baseWidth)
         let height = baseHeight * uniform
         // 外层用无固有宽度的 Color.clear 占位，像素场景放到 overlay 里再缩放：
-        // 否则 fixed 400×200 的场景会反过来把左列顶到至少 400 宽，窗口再缩小也缩不动。
+        // 否则固定尺寸的场景会反过来把左列顶宽，窗口再缩小也缩不动。
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .overlay(alignment: .topLeading) {
                 DailySceneView(scene: scene, seed: seed, detail: false, hasContent: hasContent, cropRatio: 2)
                     .aspectRatio(2, contentMode: .fit)
-                    .frame(width: baseWidth, height: baseHeight)
-                    .scaleEffect(x: uniform * stretch, y: uniform, anchor: .topLeading)
+                    .frame(width: contentWidth, height: contentHeight)
+                    .scaleEffect(x: width / contentWidth, y: height / contentHeight, anchor: .topLeading)
             }
             .clipped()
             .background(GeometryReader { proxy in
