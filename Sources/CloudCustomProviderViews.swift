@@ -25,7 +25,7 @@ struct CloudCustomProviderEntryRow: View {
                 Spacer(minLength: 12)
                 // 与 iPhone 一致：只有当前选中的自定义提供商显示「已启用」，其余不显示状态徽标。
                 if active {
-                    badge(L10n.text("已启用"), color: TalkTuckTheme.accent)
+                    badge(L10n.text("已启用"), color: TalkTuckTheme.onActiveBadge, background: TalkTuckTheme.activeBadge)
                 }
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted)
             }
@@ -38,9 +38,9 @@ struct CloudCustomProviderEntryRow: View {
         }
     }
 
-    private func badge(_ text: String, color: Color) -> some View {
+    private func badge(_ text: String, color: Color, background: Color? = nil) -> some View {
         Text(text).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
-            .padding(.horizontal, 8).padding(.vertical, 4).background(color.opacity(0.1), in: Capsule())
+            .padding(.horizontal, 8).padding(.vertical, 4).background(background ?? color.opacity(0.1), in: Capsule())
     }
 }
 
@@ -147,9 +147,10 @@ struct CloudCustomProviderListView: View {
                 Spacer(minLength: 12)
                 // 与 iPhone 一致：已保存的自定义提供商在列表中显示「已启用 / 已配置」（是否同意发送在详情页处理）。
                 let label = active ? L10n.text("已启用") : L10n.text("已配置")
-                let color: Color = active ? TalkTuckTheme.accent : TalkTuckTheme.positive
+                let color: Color = active ? TalkTuckTheme.onActiveBadge : TalkTuckTheme.positive
+                let background: Color = active ? TalkTuckTheme.activeBadge : TalkTuckTheme.positive.opacity(0.1)
                 Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
-                    .padding(.horizontal, 8).padding(.vertical, 4).background(color.opacity(0.1), in: Capsule())
+                    .padding(.horizontal, 8).padding(.vertical, 4).background(background, in: Capsule())
                 Button { pendingDelete = provider } label: {
                     Image(systemName: "trash").font(.system(size: 12, weight: .medium)).foregroundStyle(TalkTuckTheme.muted)
                         .frame(width: 28, height: 28).background(TalkTuckTheme.quiet, in: Circle())

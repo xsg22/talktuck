@@ -22,6 +22,9 @@ enum TalkTuckTheme {
     static let highlight = adaptive(light: 0xe8f0ea, dark: 0x26332e)
     static let highlightInk = adaptive(light: 0x2a5a41, dark: 0xb8d8c4)
     static let positive = adaptive(light: 0x2a5a41, dark: 0xb8d8c4)
+    /// 「已启用」徽标：实心高饱和绿，确保在列表中一眼可见。
+    static let activeBadge = adaptive(light: 0x15804a, dark: 0x4ed08d)
+    static let onActiveBadge = adaptive(light: 0xffffff, dark: 0x0d2017)
     static let warning = adaptive(light: 0x8a5a17, dark: 0xe0b370)
     static let recording = adaptive(light: 0xbd2637, dark: 0xee8b8f)
     static let waveformRest = adaptive(light: 0xd9d5cd, dark: 0x3a3e3b)

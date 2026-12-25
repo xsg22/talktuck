@@ -45,10 +45,12 @@ struct CloudSpeechListRow: View {
     }
 
     private var badge: some View {
-        let color: Color = configured && enabled ? TalkTuckTheme.accent : TalkTuckTheme.muted
-        return Text(statusText).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
+        let isActive = configured && enabled
+        let color: Color = isActive ? TalkTuckTheme.onActiveBadge : TalkTuckTheme.muted
+        let background: Color = isActive ? TalkTuckTheme.activeBadge : TalkTuckTheme.muted.opacity(0.1)
+        return Text(statusText).font(.system(size: 11, weight: isActive ? .bold : .semibold)).foregroundStyle(color)
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(color.opacity(0.1), in: Capsule())
+            .background(background, in: Capsule())
     }
 }
 

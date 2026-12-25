@@ -46,10 +46,10 @@ struct ModelSettingsPage<Content: View>: View {
                             Text(item.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
                             if hasActive {
                                 Text(L10n.text("已启用"))
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(TalkTuckTheme.accent)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(TalkTuckTheme.accent.opacity(0.1), in: Capsule())
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(TalkTuckTheme.onActiveBadge)
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .background(TalkTuckTheme.activeBadge, in: Capsule())
                                     .accessibilityIdentifier("model-tab-active-" + item.rawValue)
                             }
                         }

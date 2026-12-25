@@ -135,7 +135,7 @@ struct CloudProviderListRow: View {
     @ViewBuilder private var statusBadge: some View {
         // 与 iPhone providerRow 一致：只显示「已启用 / 已配置」；可一键启用时只显示「启用」按钮，未配置时不显示徽标。
         if active {
-            badge(L10n.text("已启用"), color: TalkTuckTheme.accent, background: TalkTuckTheme.accent.opacity(0.1))
+            badge(L10n.text("已启用"), color: TalkTuckTheme.onActiveBadge, background: TalkTuckTheme.activeBadge)
         } else if configured && !canEnable {
             badge(L10n.text("已配置"), color: TalkTuckTheme.positive, background: TalkTuckTheme.positive.opacity(0.1))
         }
