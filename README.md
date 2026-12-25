@@ -35,7 +35,7 @@
 
 ![TalkTuck 录音与转录设置](Docs/images/talktuck-macos/settings-0173.jpg)
 
-界面支持简体中文和 English，与转录语言分别设置。TalkTuck 账号、第三方账号、个人热词与 Agent 接入在设置中分别管理。
+界面支持简体中文和 English，与转录语言分别设置。TalkTuck 账号在右上角管理；AI 访问（原 Agent 接入）与导出（钉钉 / 飞书 / Notion）收在侧栏的「连接器」；个人热词与本机资料在设置中管理。
 
 主窗口右上角可直接打开 TalkTuck 账号设置。以下为 2120 版客户端的账号页面，使用隔离演示资料截图：
 

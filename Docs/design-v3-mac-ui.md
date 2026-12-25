@@ -23,7 +23,7 @@
 │ ─────────────                 ││                                                    │
 │ 模型与连接                    ││                                                    │
 │  文本模型 / 语音模型           ││                                                    │
-│  第三方账号                    ││                                                    │
+│  连接器                        ││                                                    │
 │ ─────────────                 ││                                                    │
 │ 意见反馈 / 设置（底部固定）     ││                                                    │
 └───────────────────────────────┘└────────────────────────────────────────────────────┘
@@ -59,9 +59,9 @@
 | 回收站 | 全宽回收站：恢复录音 / 永久删除 | `menus/trash-light.png` |
 | 文本模型 | 右侧内嵌，标题下三段胶囊 **本地模型 / 云端 API / 云端订阅**：本地为 Gemma 3 4B·12B 下载/启用/移除；云端 API 为 11 家按量计费服务商 Key 行（可展开选模型、存钥匙串、设当前文本模型）；云端订阅为 TalkTuck 账号/会员 + 8 个订阅套餐 Key 行 | `menus/text-model-local-light.png`、`text-model-api-light.png`、`text-model-api-expanded-light.png`、`text-model-subscription-light.png`、`text-model-local-dark.png` |
 | 语音模型 | 右侧内嵌，同样三段胶囊：本地为 4 个语音组件（Paraformer / Qwen3-ASR / Silero VAD / Sortformer）；云端 API 为 百炼 API、Deepgram；云端订阅为 TalkTuck 账号/会员 + 百炼 Token Plan、小米 MiMo Token Plan、MiniMax M Plan | `menus/speech-model-local-light.png`、`speech-model-api-light.png`、`speech-model-subscription-light.png` |
-| 第三方账号 | 右侧内嵌「第三方账号」：钉钉 / 飞书 / Notion 分段，连接与同步提醒开关 | `menus/accounts-light.png` |
+| 连接器 | 右侧内嵌「连接器」：胶囊分节 **AI 访问 / 导出**。AI 访问 = 原「Agent 接入」（复制接入提示词、本机数据目录、打开数据目录 / 重新发布快照与数据边界说明）；导出 = 钉钉 / 飞书 / Notion 同步目标与连接卡（原「第三方账号」页） | `menus/connector-access-light.png`、`menus/connector-export-light.png` |
 | 意见反馈（侧栏底部） | 右侧内嵌「意见反馈」：问题描述 + 截图 + 日志开关，打开邮件 | `menus/feedback-light.png`、`feedback-dark.png` |
-| 设置（侧栏底部） | 右侧内嵌设置：顶部横向分节胶囊（录音与转录 / 个人热词 / iPhone 同步 / Agent 与数据 / 关于），与侧栏重复的「本地模型」「第三方账号」已移除 | `menus/settings-light.png`、`settings-data-light.png`、`settings-dark.png` |
+| 设置（侧栏底部） | 右侧内嵌设置：顶部横向分节胶囊（录音与转录 / 个人热词 / iPhone 同步 / 本机资料 / 关于），与侧栏重复的「本地模型」「连接器」已移除 | `menus/settings-light.png`、`settings-data-light.png`、`settings-dark.png` |
 
 ### 3.2 轻量优化（上一轮）
 
@@ -113,16 +113,16 @@
 
 ### 3.4 第四轮迭代：自适应宽度、模型页对齐 iPhone、设置去重
 
-- **自适应宽度**：文本模型 / 语音模型 / 第三方账号 / 意见反馈 / 设置五个内嵌页都去掉了固定 `maxWidth`（原 760 / 720 / 640 / 860），标题、胶囊分节、卡片和分隔线一律按右侧面板宽度铺满，只保留 34pt 左右边距；窗口拉宽或进入全屏时内容跟着拉伸。
-- **侧栏「模型与连接」**：入口变为 文本模型 / 语音模型 / 第三方账号 / 意见反馈 / 设置；文本模型与语音模型各带状态点（本机模型已就绪或已启用云端模型时不显示点）。
+- **自适应宽度**：文本模型 / 语音模型 / 连接器 / 意见反馈 / 设置五个内嵌页都去掉了固定 `maxWidth`（原 760 / 720 / 640 / 860），标题、胶囊分节、卡片和分隔线一律按右侧面板宽度铺满，只保留 34pt 左右边距；窗口拉宽或进入全屏时内容跟着拉伸。
+- **侧栏「模型与连接」**：入口变为 文本模型 / 语音模型 / 连接器 / 意见反馈 / 设置；文本模型与语音模型各带状态点（本机模型已就绪或已启用云端模型时不显示点）。
 - **文本模型页**（`Sources/ModelSettingsView.swift` + `Sources/CloudModelCatalog.swift`）：
   - 本地模型：接入 `OptionalModelStore` 的真实下载（Gemma 3 4B / 12B，Hugging Face → ModelScope 回退、逐文件校验、进度与取消、启用/停用/移除、打开模型目录、Gemma 许可勾选）。
   - 云端 API：移植 iPhone 端 BYOK 清单的 11 家按量计费服务商（DeepSeek、阿里云百炼、智谱 GLM、MiniMax、Kimi、豆包、小米 MiMo、OpenAI、Anthropic、Meta、Gemini），每行可展开：模型下拉、API Key 输入（存到这台的登录钥匙串，身份与 iPhone `BYOKKey` 一致）、Key 前缀校验提示、设为当前文本模型 / 停用、前往服务商获取 Key。
   - 云端订阅：TalkTuck 账号/会员卡片（未登录先手机号登录，登录后显示会员状态、AI 点数、点数明细、月度/年度会员与点数包购买、恢复购买）+ 8 个订阅套餐专属 Key（百炼 Coding Plan / Token Plan、智谱 Coding Plan、MiniMax M Plan、Kimi Code、火山方舟 Coding Plan、小米 MiMo Token Plan、OpenCode Go）。
 - **语音模型页**：同样三段胶囊。本地模型保留原 4 个组件的下载面板；云端 API 为百炼 API、Deepgram；云端订阅为 TalkTuck 账号/会员 + 百炼 Token Plan、小米 MiMo Token Plan、MiniMax M Plan（Key 存在 `com.xsg.talktuck.cloud-asr.<provider>`，与 iPhone `CloudASRCredentials` 同一身份，并按 iPhone 的前缀规则校验）。
 - **云端订阅基础设施**：从 `codex/talktuck-membership-mac-20261116` 引入 `TalkTuckCloudClient`、`TalkTuckMembershipTransport`、`TalkTuckPurchaseClient`（StoreKit 2），并按 v3 主题重写 `TalkTuckMembershipPanel`。
-- **设置去重**：内嵌设置只保留 录音与转录 / 个人热词 / iPhone 同步 / Agent 与数据 / 关于；「本地模型」由语音模型页的本地分节替代，「第三方账号」由侧栏同页替代。独立设置窗口（⌘,）同步使用这 5 个分节。
-- **预览环境变量**：新增 `TALKTUCK_PREVIEW_UTILITY=textModels|speechModels|accounts|feedback|settings`、`TALKTUCK_PREVIEW_MODEL_TAB=local|api|subscription`、`TALKTUCK_PREVIEW_EXPAND_PROVIDER=<provider id>`；预览进程里钥匙串读写自动切到内存存储，不会触发系统授权弹窗。
+- **设置去重**：内嵌设置只保留 录音与转录 / 个人热词 / iPhone 同步 / 本机资料 / 关于；「本地模型」由语音模型页的本地分节替代，「连接器」（AI 访问 + 导出）由侧栏同页替代。独立设置窗口（⌘,）同步使用这 5 个分节。
+- **预览环境变量**：新增 `TALKTUCK_PREVIEW_UTILITY=textModels|speechModels|connectors|feedback|settings`、`TALKTUCK_PREVIEW_CONNECTOR_TAB=access|export`、`TALKTUCK_PREVIEW_MODEL_TAB=local|api|subscription`、`TALKTUCK_PREVIEW_EXPAND_PROVIDER=<provider id>`；预览进程里钥匙串读写自动切到内存存储，不会触发系统授权弹窗。
 
 ### 3.5 第五轮迭代（v3.3）：每日回顾页与 iPhone 同款像素场景
 
@@ -143,7 +143,7 @@
 
 ### 3.7 第七轮迭代（v3.5）：侧栏底部收纳意见反馈 / 设置，去掉「本地录音」服务卡
 
-- `sidebarRail`：可滚动区只保留「资料库」（概览 / 录音 / 收藏 / 回收站）与「模型与连接」（文本模型 / 语音模型 / 第三方账号）；「意见反馈」「设置」移到 rail 底部固定区（分隔线之下），不在滚动区里。
+- `sidebarRail`：可滚动区只保留「资料库」（概览 / 录音 / 收藏 / 回收站）与「模型与连接」（文本模型 / 语音模型 / 连接器）；「意见反馈」「设置」移到 rail 底部固定区（分隔线之下），不在滚动区里。
 - 去掉 rail 底部的 `recordServiceCard`（原「本地录音 · 就绪 · 开始新录音 / 正在录音 / 返回正在录音」卡片）；开始新录音仍可从概览页右上角「开始新录音」以及录音库页的「开始新录音」进入；录音进行中主窗口仍显示悬浮录音条 `MiniRecordingView(inline: true)`。
 
 ### 3.8 第八轮迭代（v3.6）：回顾标题 HTML 清洗加固与整卡点击
@@ -294,3 +294,13 @@
 
 - 概览「今日回顾」标题字号 26 → 22pt，与下方「今天的足迹」20pt 更协调；标题区纵向间距 8 → 6、上内边距 16 → 14、下内边距 14 → 12。
 - 配合 200pt 场景，整卡高度约 298pt，比早期约 350pt 明显更低，首屏能露出更多足迹内容。
+
+### 3.32 侧栏「第三方账号」改为「连接器」：AI 访问 + 导出
+
+- **统一页签规范（`TalkTuckPageTabs`）**：`Sources/DesignSystem.swift` 新增页面级页签组件——等宽铺满面板、`tabs` 浅底 + 1pt 描边、选中项为墨黑（暗色骨白）实心胶囊 + 反白文字 + 轻微投影，未选中墨色 72% 透明、hover 加深；支持绿色状态徽标（「已启用」「已连接」）。`ModelSettingsPage`（文本模型 / 语音模型）与 `ConnectorsView` 共用，取代原来的小号浅底胶囊行。规范见 `Docs/mac-ui-guidelines.md`（AGENTS.md 已链接）；卡片内二级选择（钉钉 / 飞书 / Notion）仍用 `TalkTuckSegmentedPicker`。
+- **信息架构**：侧栏「模型与连接」第三项由「第三方账号」改名「连接器」（symbol 仍为 `puzzlepiece.extension`，`UtilityPage.connectors`）。右侧内嵌页 `ConnectorsView`（新增 `Sources/ConnectorsView.swift`）沿用模型页外壳：标题 + 副标题 + `TalkTuckPageTabs` + 分隔线 + 滚动内容，内容占满面板宽度；分节为 **AI 访问**（原 Agent 接入）与 **导出**（原第三方账号同步），`MainView.connectorTab` 记住上次停留的分节。
+- **AI 访问**：主卡「连接你的 AI 助手」= `sparkles` 图标块 + 说明 + 主按钮「复制接入提示词」（已复制状态与 `agentSetupIssue` 提示随行）；「本机数据目录」卡 = 路径等宽框 +「打开数据目录 / 重新发布快照」+ 读取范围说明 + `agentPublicationError`；底部 `TalkTuckInfo` 说明只读接入、不会自动录音、文字交给外部助手处理、原始音频保留在本机。
+- **导出**：「同步到个人工作区」quiet 卡 = 说明 + 钉钉 / 飞书 / Notion 分段（`state.syncDestination`，限宽 360 左对齐）；下方沿用 `AccountConnectionPanel` 连接卡与「只在你点击同步后发送选定文字」说明。页头副标题统一为「把 TalkTuck 接到你的 AI 助手和常用工具，按需读取或导出文字内容。」；任一目标已连接时「导出」页签显示绿色「已连接」徽标。
+- **设置去重**：设置页「Agent 与数据」改名「本机资料」，只保留「原始资料」目录卡，并给一行指引「让 AI 助手读取文字或把转录同步到钉钉、飞书、Notion，请在侧栏打开『连接器』」；原 Agent 提示词与数据目录卡移入连接器页，`RecordingAppConfigurationView` 不再引用 `AgentConnectionView`（录音详情的 onboarding 卡仍保留）。
+- **弹窗兼容**：`ConnectionsView` 去掉 `embedded` 分支，仅保留给同步复核弹窗（`SyncReviewView`）与预览页使用；同步说明文案抽成 `ConnectionsView.infoText(for:)` 供连接器页复用。
+- **预览与验证**：新增 `TALKTUCK_PREVIEW_CONNECTOR_TAB=access|export`；`TALKTUCK_PREVIEW_UTILITY=connectors` 直达连接器页。预览 1440×900 明/暗、1040×792 窄窗截图核对 AI 访问与导出两个分节。截图：`menus/connector-access-light.png`、`menus/connector-export-light.png`。

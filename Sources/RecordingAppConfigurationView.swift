@@ -14,8 +14,8 @@ struct RecordingAppConfigurationView: View {
     init(state: AppState, initialSection: String = "recording", embedded: Bool = false) {
         self.state = state; self.embedded = embedded; _section = State(initialValue: initialSection)
     }
-    /// 「本地模型」「第三方账号」已分别收进侧栏的「语音模型」「第三方账号」页，这里不再重复。
-    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.badge.plus"), ("lan", "iPhone 同步", "iphone"), ("data", "Agent 与数据", "externaldrive"), ("about", "关于", "info.circle")]
+    /// 「本地模型」「连接器」已分别收进侧栏的「语音模型」「连接器」页，这里不再重复。
+    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.badge.plus"), ("lan", "iPhone 同步", "iphone"), ("data", "本机资料", "externaldrive"), ("about", "关于", "info.circle")]
     @ViewBuilder private var sectionContent: some View {
         switch section {
         case "hotwords": hotwordSettings
@@ -213,21 +213,7 @@ struct RecordingAppConfigurationView: View {
 
     private var data: some View {
         Group {
-            TalkTuckPageHeader(title: L10n.text("Agent 与本机资料"), subtitle: L10n.text("管理录音存储和其他本机工具的读取入口。")) { EmptyView() }
-            TalkTuckCard(quiet: true) { AgentConnectionView(state: state) }
-            TalkTuckCard {
-                Label(L10n.text("本机 Agent"), systemImage: "externaldrive").font(AppTypography.heading)
-                Text(state.agentDataURL.path).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(TalkTuckTheme.border, lineWidth: 1))
-                ViewThatFits {
-                    HStack { agentActions }
-                    VStack(alignment: .leading, spacing: 10) { agentActions }
-                }
-                Text(L10n.text("默认读取定稿。外部工具可通过文件、CLI 或 MCP 消费；实时草稿须显式请求。"))
-                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
-                if let issue = state.agentPublicationError { TalkTuckInfo(text: L10n.text(issue), warning: true) }
-            }
+            TalkTuckPageHeader(title: L10n.text("本机资料"), subtitle: L10n.text("查看 TalkTuck 在本机保存原始资料的位置。")) { EmptyView() }
             TalkTuckCard {
                 Text(L10n.text("原始资料")).font(AppTypography.heading)
                 Text(state.dataRootURL.path).font(AppTypography.secondary).textSelection(.enabled)
@@ -238,6 +224,8 @@ struct RecordingAppConfigurationView: View {
                 Text(L10n.text("原始音频和历史内容保留在本机。卸载应用不会自动删除资料。"))
                     .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
+            Text(L10n.text("让 AI 助手读取文字或把转录同步到钉钉、飞书、Notion，请在侧栏打开「连接器」。"))
+                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
     private var about: some View {
@@ -278,11 +266,6 @@ struct RecordingAppConfigurationView: View {
         case .available(let release): return L10n.format("有新版本 {0} 可用。", release.displayVersion)
         case .failed: return L10n.text("检查更新失败，请稍后再试。")
         }
-    }
-
-    @ViewBuilder private var agentActions: some View {
-        Button(L10n.text("打开数据目录")) { state.revealAgentData() }
-        Button(L10n.text("重新发布快照")) { state.republishAgentData() }.disabled(state.locked)
     }
 }
 

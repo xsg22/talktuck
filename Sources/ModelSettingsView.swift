@@ -20,7 +20,7 @@ enum ModelSettingsTab: String, CaseIterable {
     }
 }
 
-/// 内嵌模型页外壳：标题 + 说明 + 胶囊分节（本地模型 / 云端 API / 云端订阅），内容占满右侧面板宽度。
+/// 内嵌模型页外壳：标题 + 说明 + 页面级页签（本地模型 / 云端 API / 云端订阅），内容占满右侧面板宽度。
 struct ModelSettingsPage<Content: View>: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     let title: String
@@ -36,34 +36,11 @@ struct ModelSettingsPage<Content: View>: View {
                 Text(title).font(.system(size: 23, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
                 Text(subtitle).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
             }.padding(.horizontal, 34).padding(.top, 26)
-            HStack(spacing: 4) {
-                ForEach(tabs, id: \.self) { item in
-                    let selected = tab == item
-                    let hasActive = activeTabs.contains(item)
-                    Button { tab = item } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: item.symbol).font(.system(size: 11, weight: .semibold))
-                            Text(item.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
-                            if hasActive {
-                                Text(L10n.text("已启用"))
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(TalkTuckTheme.onActiveBadge)
-                                    .padding(.horizontal, 7).padding(.vertical, 2)
-                                    .background(TalkTuckTheme.activeBadge, in: Capsule())
-                                    .accessibilityIdentifier("model-tab-active-" + item.rawValue)
-                            }
-                        }
-                        .foregroundStyle(selected ? TalkTuckTheme.ink : TalkTuckTheme.muted)
-                        .padding(.horizontal, 13).padding(.vertical, 7)
-                        .background(selected ? TalkTuckTheme.selection : .clear, in: Capsule())
-                        .contentShape(Capsule())
-                    }.buttonStyle(.plain).focusEffectDisabled()
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .accessibilityLabel(hasActive ? L10n.format("{0}，{1}", item.title, L10n.text("已启用")) : item.title)
-                        .accessibilityIdentifier("model-tab-" + item.rawValue)
-                }
-                Spacer(minLength: 0)
-            }.padding(.horizontal, 30).padding(.top, 14).padding(.bottom, 14)
+            TalkTuckPageTabs(tabs: tabs.map { item in
+                TalkTuckPageTab(id: "model-tab-" + item.rawValue, value: item, title: item.title, symbol: item.symbol,
+                                badge: activeTabs.contains(item) ? L10n.text("已启用") : nil)
+            }, selection: $tab)
+                .padding(.horizontal, 34).padding(.top, 16).padding(.bottom, 16)
             Divider().overlay(TalkTuckTheme.border)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { content() }

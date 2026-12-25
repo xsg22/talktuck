@@ -94,7 +94,7 @@ struct TalkTuckApp: App {
 struct MainView: View {
     enum LibrarySection: String { case overview, recordings, starred, trash }
     /// 侧栏「模型与连接」下的页面：点击后直接显示在右侧面板内，不再弹窗。
-    enum UtilityPage: String { case textModels, speechModels, accounts, feedback, settings }
+    enum UtilityPage: String { case textModels, speechModels, connectors, feedback, settings }
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
     @Environment(\.openWindow) private var openWindow
@@ -115,6 +115,7 @@ struct MainView: View {
     @State private var utility: UtilityPage?
     @State private var settingsSection = "recording"
     @State private var modelTab: ModelSettingsTab = .local
+    @State private var connectorTab: ConnectorTab = .access
     @State private var reviewDay: Date?
     @State private var overviewDay = Calendar.current.startOfDay(for: Date())
     @State private var statusFilter = "全部"
@@ -123,7 +124,7 @@ struct MainView: View {
     @State private var windowWidth: CGFloat = 1440
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var dismissedUpdateTag: String?
-    init(state: AppState, initialFilter: String = "概览", initialUtility: String = "", initialSettingsSection: String = "recording", initialModelTab: String = "local", initialReview: Bool = false) {
+    init(state: AppState, initialFilter: String = "概览", initialUtility: String = "", initialSettingsSection: String = "recording", initialModelTab: String = "local", initialConnectorTab: String = "access", initialReview: Bool = false) {
         self.state = state
         _reviewDay = State(initialValue: initialReview ? Calendar.current.startOfDay(for: Date()) : nil)
         let initial: LibrarySection
@@ -137,6 +138,7 @@ struct MainView: View {
         _utility = State(initialValue: UtilityPage(rawValue: initialUtility))
         _settingsSection = State(initialValue: initialSettingsSection)
         _modelTab = State(initialValue: ModelSettingsTab(rawValue: initialModelTab) ?? .local)
+        _connectorTab = State(initialValue: ConnectorTab(rawValue: initialConnectorTab) ?? .access)
         if initialFilter == "已完成" || initialFilter == "待处理" { _statusFilter = State(initialValue: initialFilter) }
     }
     /// 侧栏的「模型与连接」入口：内嵌到右侧面板后，这些 state 标记不再弹 sheet。
@@ -322,8 +324,8 @@ struct MainView: View {
             TextModelSettingsView(state: state, initialTab: modelTab)
         case .speechModels:
             SpeechModelSettingsView(state: state, initialTab: modelTab)
-        case .accounts:
-            utilityScroll { ConnectionsView(state: state, embedded: true) }
+        case .connectors:
+            ConnectorsView(state: state, tab: $connectorTab)
         case .feedback:
             utilityScroll { FeedbackMailView(embedded: true) }
         case .settings:
@@ -399,7 +401,7 @@ struct MainView: View {
                                dot: (localModels.activeID != nil || cloudModels.enabledTextProvider != nil || cloudModels.enabledCustomTextProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .textModels }
                     railButton("语音模型", symbol: "waveform", active: utility == .speechModels,
                                dot: (state.speechModels.ready || cloudModels.enabledSpeechProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .speechModels }
-                    railButton("第三方账号", symbol: "puzzlepiece.extension", active: utility == .accounts) { utility = .accounts }
+                    railButton("连接器", symbol: "puzzlepiece.extension", active: utility == .connectors) { utility = .connectors }
                 }
             }
             Spacer(minLength: 8)
@@ -408,7 +410,7 @@ struct MainView: View {
                 Divider().overlay(TalkTuckTheme.border).padding(.horizontal, 4).padding(.bottom, 8)
                 railButton("意见反馈", symbol: "bubble.left.and.bubble.right", active: utility == .feedback) { utility = .feedback }
                 railButton("设置", symbol: "gearshape", active: utility == .settings) { utility = .settings }
-                    .help(L10n.text("录音、第三方账号与 Agent"))
+                    .help(L10n.text("录音、个人热词、iPhone 同步与本机资料"))
             }
         }
         .padding(.horizontal, 14).padding(.bottom, 14)
@@ -1057,34 +1059,21 @@ struct ConnectionsView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
     @Environment(\.dismiss) private var dismiss
-    /// 内嵌在主窗口右侧面板时：不加外框与固定尺寸，也不显示「完成」关闭按钮。
-    var embedded = false
-    private var accountInfoText: String {
+    static func infoText(for state: AppState) -> String {
         L10n.text(state.syncDestination == .feishu && state.feishuAccount.hasPendingAuthorization ? "已有待处理授权时优先继续，不重复申请。重新申请前需确认旧申请已失效。" : "只在你点击同步后发送选定文字。原始音频保留在本机。")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             TalkTuckPageHeader(title: L10n.text("第三方账号"), subtitle: L10n.text("连接钉钉、飞书或 Notion，按需发送选定的转录内容。")) {
-                if !embedded { Button(L10n.text("完成")) { dismiss() }.keyboardShortcut(.cancelAction) }
+                Button(L10n.text("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            if embedded {
-                // 内嵌页：页签、连接卡和说明收在同一列 860pt 内左对齐，避免整行横铺后文字和按钮离得太远。
-                VStack(alignment: .leading, spacing: 16) {
-                    TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { ($0.rawValue, $0) }, selection: $state.syncDestination)
-                        .frame(maxWidth: 520, alignment: .leading)
-                    AccountConnectionPanel(state: state)
-                    TalkTuckInfo(text: accountInfoText)
-                }.frame(maxWidth: 860, alignment: .leading)
-                Spacer(minLength: 0)
-            } else {
-                TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { ($0.rawValue, $0) }, selection: $state.syncDestination)
-                AccountConnectionPanel(state: state)
-                TalkTuckInfo(text: accountInfoText)
-            }
+            TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { ($0.rawValue, $0) }, selection: $state.syncDestination)
+            AccountConnectionPanel(state: state)
+            TalkTuckInfo(text: ConnectionsView.infoText(for: state))
         }
-        .padding(embedded ? 0 : 28)
-        .frame(width: embedded ? nil : 720, alignment: .leading)
-        .frame(height: embedded ? nil : (state.syncDestination == .dingtalk ? 530 : 494), alignment: .topLeading)
+        .padding(28)
+        .frame(width: 720, alignment: .leading)
+        .frame(height: state.syncDestination == .dingtalk ? 530 : 494, alignment: .topLeading)
         .font(AppTypography.body).buttonStyle(TalkTuckSecondaryButtonStyle()).controlSize(.extraLarge)
         .tint(TalkTuckTheme.accent)
     }

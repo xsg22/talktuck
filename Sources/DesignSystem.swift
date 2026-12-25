@@ -213,6 +213,78 @@ struct TalkTuckSegmentedPicker<Value: Hashable>: View {
     }
 }
 
+/// 页面级页签：等宽铺满面板，选中项为墨黑（暗色为骨白）实心胶囊 + 反白文字，一眼可见；
+/// 与 TalkTuck iOS 的黑色胶囊主按钮同一套语言。文本模型 / 语音模型 / 连接器的分节共用此组件。
+struct TalkTuckPageTab<Value: Hashable>: Identifiable {
+    let id: String
+    let value: Value
+    let title: String
+    let symbol: String
+    /// 分节状态徽标（如「已启用」「已连接」），用实心高饱和绿色，不依赖颜色单独表意。
+    var badge: String? = nil
+}
+
+struct TalkTuckPageTabs<Value: Hashable>: View {
+    @ObservedObject private var appLanguage = AppLanguage.shared
+    let tabs: [TalkTuckPageTab<Value>]
+    @Binding var selection: Value
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(tabs) { tab in
+                TalkTuckPageTabButton(tab: tab, selected: selection == tab.value) { selection = tab.value }
+            }
+        }
+        .padding(4)
+        .background(TalkTuckTheme.tabs, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
+    }
+}
+
+private struct TalkTuckPageTabButton<Value: Hashable>: View {
+    @ObservedObject private var appLanguage = AppLanguage.shared
+    @Environment(\.colorScheme) private var colorScheme
+    let tab: TalkTuckPageTab<Value>
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: tab.symbol).font(.system(size: 13, weight: .semibold))
+                Text(tab.title).font(.system(size: 14, weight: selected ? .semibold : .medium))
+                if let badge = tab.badge {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(TalkTuckTheme.onActiveBadge)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(TalkTuckTheme.activeBadge, in: Capsule())
+                        .fixedSize()
+                        .accessibilityIdentifier(tab.id + "-active-badge")
+                }
+            }
+            .foregroundStyle(selected ? TalkTuckTheme.onPrimary : TalkTuckTheme.ink.opacity(hovered ? 0.95 : 0.72))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(TalkTuckTheme.primaryFill)
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.16), radius: 4, y: 2)
+                } else if hovered {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(TalkTuckTheme.selection.opacity(0.6))
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain).focusEffectDisabled()
+        .onHover { inside in hovered = inside }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(tab.badge.map { L10n.format("{0}，{1}", tab.title, $0) } ?? tab.title)
+        .accessibilityIdentifier(tab.id)
+    }
+}
+
 /// A menu keeps native keyboard navigation while matching the design's field surface.
 struct TalkTuckChoicePicker<Value: Hashable>: View {
     @ObservedObject private var appLanguage = AppLanguage.shared

@@ -1,0 +1,119 @@
+import SwiftUI
+
+/// 侧栏「连接器」页的两个分节：AI 访问（原 Agent 接入）与导出（同步到第三方应用）。
+enum ConnectorTab: String, CaseIterable {
+    case access, export
+    var title: String {
+        switch self {
+        case .access: return L10n.text("AI 访问")
+        case .export: return L10n.text("导出")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .access: return "sparkles"
+        case .export: return "square.and.arrow.up"
+        }
+    }
+}
+
+/// 内嵌在右侧面板的「连接器」页：标题 + 说明 + 胶囊分节（AI 访问 / 导出），内容占满面板宽度。
+struct ConnectorsView: View {
+    @ObservedObject private var appLanguage = AppLanguage.shared
+    @ObservedObject var state: AppState
+    @Binding var tab: ConnectorTab
+    @State private var copied = false
+
+    private var connectedDestinations: Int {
+        [state.dingTalkAccount.connected, state.feishuAccount.connected, state.notionAccount.connected].filter { $0 }.count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(L10n.text("连接器")).font(.system(size: 23, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+                Text(L10n.text("把 TalkTuck 接到你的 AI 助手和常用工具，按需读取或导出文字内容。"))
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+            }.padding(.horizontal, 34).padding(.top, 26)
+            TalkTuckPageTabs(tabs: ConnectorTab.allCases.map { item in
+                TalkTuckPageTab(id: "connector-tab-" + item.rawValue, value: item, title: item.title, symbol: item.symbol,
+                                badge: item == .export && connectedDestinations > 0 ? L10n.text("已连接") : nil)
+            }, selection: $tab)
+                .padding(.horizontal, 34).padding(.top, 16).padding(.bottom, 16)
+            Divider().overlay(TalkTuckTheme.border)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    switch tab {
+                    case .access: accessContent
+                    case .export: exportContent
+                    }
+                }
+                .padding(.horizontal, 34).padding(.top, 22).padding(.bottom, 34)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }.background(TalkTuckTheme.window)
+        }
+        .background(TalkTuckTheme.window).tint(TalkTuckTheme.accent).focusEffectDisabled()
+    }
+
+    // MARK: AI 访问
+
+    @ViewBuilder private var accessContent: some View {
+        TalkTuckCard(spacing: 16) {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: "sparkles").font(.system(size: 19)).foregroundStyle(TalkTuckTheme.accent)
+                    .frame(width: 44, height: 44)
+                    .background(TalkTuckTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L10n.text("连接你的 AI 助手")).font(AppTypography.heading)
+                    Text(L10n.text("复制提示词，发给 Codex、Claude Code、WorkBuddy、豆包等助手。由助手安装 TalkTuck Skill（talktuck），并验证转录查询。"))
+                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack(spacing: 12) {
+                Button(L10n.text(copied ? "再次复制接入提示词" : "复制接入提示词")) { copied = state.copyAgentPrompt() }
+                    .buttonStyle(TalkTuckPrimaryButtonStyle())
+                if copied {
+                    Label(L10n.text("已复制，粘贴到你使用的 AI 助手中"), systemImage: "checkmark.circle")
+                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.positive)
+                }
+            }
+            if let issue = state.agentSetupIssue {
+                Text(L10n.text(issue)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.warning)
+            }
+        }
+        TalkTuckCard(spacing: 12) {
+            Text(L10n.text("本机数据目录")).font(AppTypography.heading)
+            Text(state.agentDataURL.path).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(TalkTuckTheme.border, lineWidth: 1))
+            ViewThatFits {
+                HStack(spacing: 12) { agentActions }
+                VStack(alignment: .leading, spacing: 10) { agentActions }
+            }
+            Text(L10n.text("默认读取定稿。外部工具可通过文件、CLI 或 MCP 消费；实时草稿须显式请求。"))
+                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+            if let issue = state.agentPublicationError { TalkTuckInfo(text: L10n.text(issue), warning: true) }
+        }
+        TalkTuckInfo(text: L10n.text("需要助手支持本机文件或命令访问。只读接入，无需登录；接入时不会自动录音，使用外部助手查询时相关文字会交给该助手处理，原始音频保留在本机。"))
+    }
+
+    @ViewBuilder private var agentActions: some View {
+        Button(L10n.text("打开数据目录")) { state.revealAgentData() }
+        Button(L10n.text("重新发布快照")) { state.republishAgentData() }.disabled(state.locked)
+    }
+
+    // MARK: 导出
+
+    @ViewBuilder private var exportContent: some View {
+        TalkTuckCard(quiet: true, spacing: 12) {
+            Text(L10n.text("同步到个人工作区")).font(AppTypography.heading)
+            Text(L10n.text("连接钉钉、飞书或 Notion 后，在录音详情的「导出与交付」里预览并发送选定的转录文字。"))
+                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+            TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { ($0.rawValue, $0) }, selection: $state.syncDestination)
+                .frame(maxWidth: 360, alignment: .leading)
+        }
+        AccountConnectionPanel(state: state)
+        TalkTuckInfo(text: ConnectionsView.infoText(for: state))
+    }
+}

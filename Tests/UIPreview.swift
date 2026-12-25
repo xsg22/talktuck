@@ -15,6 +15,8 @@ import CryptoKit
     /// 预览「有数据的概览」：TALKTUCK_PREVIEW_WARM_OVERVIEW=1 时 01 页用已种入演示录音的状态。
     private let envWarmOverview = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_WARM_OVERVIEW"] == "1"
     private let envModelTab = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_MODEL_TAB"] ?? "local"
+    /// 预览连接器页内的分节：TALKTUCK_PREVIEW_CONNECTOR_TAB=access|export。
+    private let envConnectorTab = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_CONNECTOR_TAB"] ?? "access"
     /// 预览每日回顾页：TALKTUCK_PREVIEW_REVIEW=1。
     private let envReview = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_REVIEW"] == "1"
     /// 指定预览窗口尺寸（验收窄窗/宽屏自适应）：TALKTUCK_PREVIEW_SIZE=1040x760。
@@ -286,7 +288,7 @@ import CryptoKit
     }
     var body: some Scene {
         WindowGroup("TalkTuck · Agent 接入验收") {
-            MainView(state: mainState, initialFilter: mainFilter, initialUtility: envUtility, initialSettingsSection: envSettingsSection, initialModelTab: envModelTab, initialReview: envReview)
+            MainView(state: mainState, initialFilter: mainFilter, initialUtility: envUtility, initialSettingsSection: envSettingsSection, initialModelTab: envModelTab, initialConnectorTab: envConnectorTab, initialReview: envReview)
                 .id(page).background(RecordingWindowObserver(state: mainState).frame(width: 0, height: 0)).frame(minWidth: 1040, minHeight: 760).font(AppTypography.body).controlSize(.extraLarge)
                 .preferredColorScheme(envAppearance ?? (page == 40 ? .dark : .light))
                 .sheet(isPresented: Binding(get: { presented != 0 }, set: { if !$0 { presented = 0 } })) { previewSheet.id(presented) }
