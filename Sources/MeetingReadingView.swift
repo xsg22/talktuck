@@ -98,7 +98,7 @@ struct MeetingReadingView: View {
                     .foregroundStyle(selected ? TalkTuckTheme.ink : TalkTuckTheme.quietInk)
                 if showsSourceBadge {
                     let cloud = isCloudTranscript
-                    let badgeTint = cloud ? Color(red: 0.12, green: 0.55, blue: 0.32) : TalkTuckTheme.muted
+                    let badgeTint = cloud ? TalkTuckTheme.positive : TalkTuckTheme.muted
                     Text(cloud ? L10n.text("云端") : L10n.text("本机"))
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(badgeTint)
@@ -108,7 +108,7 @@ struct MeetingReadingView: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 34)
-            .background(selected ? TalkTuckTheme.surface : Color.clear, in: Capsule())
+            .background(selected ? TalkTuckTheme.raised : Color.clear, in: Capsule())
             .overlay {
                 if selected { Capsule().strokeBorder(TalkTuckTheme.border).allowsHitTesting(false) }
             }
@@ -122,11 +122,16 @@ struct MeetingReadingView: View {
     }
 }
 
-/// AI 总结页：优先展示从 iPhone 同步来的信息图/脑图与结构化正文；旧版只有文字摘要时按富文本块展示；都没有时给出空白说明。
+/// AI 总结页：优先展示信息图/脑图与结构化正文；没有总结时可直接用当前启用的文本模型生成。
 struct SummaryReadingView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
     let initialVisualTab: VisualTab
+    @State private var generating = false
+    @State private var generationNotice = ""
+    @State private var generationError: String?
+    @State private var generationTask: Task<Void, Never>?
+    @State private var generationToken: UUID?
 
     var body: some View {
         ScrollView {
@@ -146,26 +151,160 @@ struct SummaryReadingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityIdentifier("summary-tab")
+        .onChange(of: state.selection) { _, _ in cancelGeneration() }
+        .onDisappear { cancelGeneration() }
     }
 
     @ViewBuilder private func content(for record: MeetingRecord) -> some View {
         if let visual = record.visualSummary {
+            summaryToolbar(for: record)
             SummaryVisualPanelMac(template: visual.template, summary: visual,
                                   heading: SyncedSummaryLabel.heading(model: record.summaryModel ?? visual.model,
                                                                       onDevice: record.summaryFormat == "markdown"),
                                   source: SyncedSummaryLabel.sourceName(record.summarySource ?? visual.source),
                                   initialVisualTab: initialVisualTab)
         } else if let summary = record.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            summaryToolbar(for: record)
             LegacySummaryReaderMac(record: record, summary: summary)
         } else if record.status == .transcribing || (state.busy && state.selection == state.transcriptionRecordingID) {
             emptyState(icon: "sparkles", title: L10n.text("转写完成后可生成 AI 总结"),
-                       detail: L10n.text("在 iPhone 上完成转写并生成 AI 总结后，信息图、脑图会随录音一起同步到这里。"),
+                       detail: L10n.text("转写完成后，可用当前启用的文本模型为这条录音生成信息图、脑图和结构化总结。"),
                        showsProgress: true)
-        } else {
+        } else if record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             emptyState(icon: "sparkles", title: L10n.text("暂无 AI 总结"),
-                       detail: L10n.text("在 iPhone 上为这条录音生成 AI 总结后，信息图和脑图会自动同步到这里。"),
+                       detail: L10n.text("先完成录音转写，再用当前启用的文本模型生成 AI 总结。"),
                        showsProgress: false)
+        } else if generating {
+            generatingState
+        } else {
+            summaryPrompt
         }
+    }
+
+    @ViewBuilder private var summaryPrompt: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(TalkTuckTheme.highlightInk)
+                .frame(width: 62, height: 62)
+                .background(TalkTuckTheme.highlight, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            Text(L10n.text("还没有 AI 总结")).font(.system(size: 16, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
+            if let active = TextModelSummaryRunner.activeModel() {
+                Text(L10n.format("使用当前文本模型 {0} 为这条录音生成一页核心纪要和脑图。", active.displayName))
+                    .font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted)
+                    .multilineTextAlignment(.center).lineSpacing(3).frame(maxWidth: 380)
+            } else {
+                Text(L10n.text("尚未启用文本模型，请先在「设置 → 文本模型」中启用一个可用模型。"))
+                    .font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted)
+                    .multilineTextAlignment(.center).lineSpacing(3).frame(maxWidth: 380)
+            }
+            Button(L10n.text("生成 AI 总结")) {
+                if let record = state.current { generate(record) }
+            }
+            .buttonStyle(TalkTuckPrimaryButtonStyle())
+            .disabled(TextModelSummaryRunner.activeModel() == nil)
+            .accessibilityIdentifier("summary-generate")
+            if let generationError {
+                Text(generationError)
+                    .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.recording)
+                    .multilineTextAlignment(.center).frame(maxWidth: 420)
+                    .accessibilityIdentifier("summary-error")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 100)
+        .accessibilityIdentifier("summary-empty-state")
+    }
+
+    private var generatingState: some View {
+        VStack(spacing: 14) {
+            ProgressView().controlSize(.regular)
+            Text(generationNotice.isEmpty ? L10n.text("正在生成 AI 总结…") : generationNotice)
+                .font(.system(size: 14, weight: .medium)).foregroundStyle(TalkTuckTheme.ink)
+            Text(L10n.text("正在读取逐字稿并生成信息图、脑图与正文。"))
+                .font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted)
+            Button(L10n.text("取消")) { cancelGeneration() }
+                .buttonStyle(TalkTuckSecondaryButtonStyle())
+                .accessibilityIdentifier("summary-cancel")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 110)
+        .accessibilityIdentifier("summary-progress")
+    }
+
+    @ViewBuilder private func summaryToolbar(for record: MeetingRecord) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                if generating {
+                    ProgressView().controlSize(.small)
+                    Text(generationNotice.isEmpty ? L10n.text("正在重新生成 AI 总结…") : generationNotice)
+                        .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Button(L10n.text("取消")) { cancelGeneration() }
+                        .buttonStyle(TalkTuckSecondaryButtonStyle())
+                        .accessibilityIdentifier("summary-cancel")
+                } else {
+                    if let active = TextModelSummaryRunner.activeModel() {
+                        Text(L10n.format("当前文本模型：{0}", active.displayName))
+                            .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Button(L10n.text("重新生成")) {
+                        if let current = state.current, current.id == record.id { generate(current) }
+                    }
+                    .buttonStyle(TalkTuckSecondaryButtonStyle())
+                    .disabled(TextModelSummaryRunner.activeModel() == nil)
+                    .accessibilityIdentifier("summary-regenerate")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let generationError {
+                Text(generationError)
+                    .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.recording)
+                    .accessibilityIdentifier("summary-error")
+            }
+        }
+    }
+
+    private func generate(_ record: MeetingRecord) {
+        guard !generating else { return }
+        let targetID = record.id
+        let expectedText = record.text
+        let token = UUID()
+        generationToken = token
+        generationError = nil
+        generationNotice = "正在生成 AI 总结…"
+        generating = true
+        generationTask = Task { @MainActor in
+            defer {
+                if generationToken == token {
+                    generating = false
+                    generationTask = nil
+                }
+            }
+            do {
+                let result = try await TextModelSummaryRunner.generate(record: record) { message in
+                    guard generationToken == token else { return }
+                    generationNotice = message
+                }
+                try Task.checkCancellation()
+                guard generationToken == token else { return }
+                try state.saveGeneratedSummary(recordingID: targetID, result: result, expectedText: expectedText)
+                generationNotice = ""
+            } catch is CancellationError {
+                if generationToken == token { generationNotice = "" }
+            } catch {
+                if generationToken == token { generationError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func cancelGeneration() {
+        generationTask?.cancel()
+        generationTask = nil
+        generationToken = nil
+        generating = false
+        generationNotice = ""
     }
 
     private func emptyState(icon: String, title: String, detail: String, showsProgress: Bool) -> some View {

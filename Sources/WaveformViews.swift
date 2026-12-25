@@ -69,8 +69,8 @@ struct PlaybackWaveformView: View {
                         .accessibilityHidden(true)
                 }
             }.frame(height: 78).overlay(RoundedRectangle(cornerRadius: 6).stroke(seeking ? accent : .clear, lineWidth: 2))
-            if loading { Text(L10n.text("声波正在生成，可直接播放")).font(AppTypography.secondary).foregroundStyle(.secondary) }
-            if let issue { Text(L10n.text(issue)).font(AppTypography.secondary).foregroundStyle(.secondary).lineLimit(2) }
+            if loading { Text(L10n.text("声波正在生成，可直接播放")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
+            if let issue { Text(L10n.text(issue)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).lineLimit(2) }
         }
         .task(id: audio, priority: .utility) {
             waveform = nil; issue = nil; loading = true

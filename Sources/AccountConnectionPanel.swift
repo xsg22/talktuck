@@ -14,7 +14,7 @@ private struct AccountCardHeader: View {
                 .background(TalkTuckTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 8) {
                 Text(L10n.text(title)).font(AppTypography.heading)
-                Text(status).font(AppTypography.secondary).foregroundStyle(connected ? Color.green : TalkTuckTheme.muted)
+                Text(status).font(AppTypography.secondary).foregroundStyle(connected ? TalkTuckTheme.positive : TalkTuckTheme.muted)
             }
         }
     }
@@ -40,7 +40,7 @@ struct AccountConnectionPanel: View {
                 Text(L10n.text(state.syncDestination.rawValue) + " · " + identity).font(.system(size: 14, weight: .semibold))
                 Spacer()
                 Label(L10n.text(connected ? "已连接" : "尚未连接"), systemImage: connected ? "checkmark" : "link")
-                    .font(AppTypography.secondary).foregroundStyle(connected ? Color.green : TalkTuckTheme.muted)
+                    .font(AppTypography.secondary).foregroundStyle(connected ? TalkTuckTheme.positive : TalkTuckTheme.muted)
             }.padding(.vertical, 18)
             Text(L10n.text("发送：录音名称、时间、时长和转录正文。原始音频不会发送。"))
                 .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
@@ -66,7 +66,7 @@ struct DingTalkConnectionCard: View {
             AccountCardHeader(title: "钉钉 · 我的文档", status: L10n.text(account.status) + (account.connected && !account.accountDisplay.isEmpty ? " · " + account.accountDisplay : ""), connected: account.connected)
             if !compact {
                 Text(L10n.text("通过官方授权页面连接个人工作区。同步前会显示发送范围，原始音频保留在本机。"))
-                    .font(AppTypography.secondary).lineSpacing(6).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(AppTypography.secondary).lineSpacing(6).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
                 Toggle(L10n.text("同步后向钉钉“我”发送完成提醒"), isOn: $account.notifySelf).disabled(account.busy)
                 if account.identities.count > 1 {
                     Picker(L10n.text("保存账号"), selection: Binding(get: { account.selectedProfile }, set: { account.selectAccount($0) })) {
@@ -101,7 +101,7 @@ struct FeishuConnectionCard: View {
             AccountCardHeader(title: "飞书 · 我的文档", status: L10n.text(account.status) + (account.connected && !account.accountDisplay.isEmpty ? " · " + account.accountDisplay : ""), connected: account.connected)
             if !compact {
                 Text(L10n.text("首次连接会在官方浏览器引导中初始化应用，再授权个人文档权限。无需手填 App ID 或密钥；企业可能要求管理员批准。"))
-                    .font(AppTypography.secondary).lineSpacing(6).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(AppTypography.secondary).lineSpacing(6).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     if account.busy { ProgressView().controlSize(.small) }
                     Button(L10n.text("检查授权状态")) { Task { await account.checkAuthorization() } }
@@ -147,7 +147,7 @@ struct NotionConnectionCard: View {
             AccountCardHeader(title: "Notion · 私人录音页面", status: L10n.text(account.status) + (account.connected && !account.accountDisplay.isEmpty ? " · " + account.accountDisplay : ""), connected: account.connected, notion: true)
             if !compact {
                 Text(L10n.text("使用 Notion 官方授权页面连接工作区，录音保存为私人页面。同步前可预览正文，原始音频保留在本机。"))
-                    .font(AppTypography.secondary).lineSpacing(6).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(AppTypography.secondary).lineSpacing(6).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     if account.busy { ProgressView().controlSize(.small) }
                     Button(L10n.text(account.connected ? "检查 Notion 连接" : "连接 Notion 账号")) { account.startConnection() }

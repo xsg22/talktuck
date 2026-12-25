@@ -626,7 +626,7 @@ struct DailyReviewPage: View {
                 Text(timeText).font(.system(size: 12, weight: .medium)).monospacedDigit()
                 if let label {
                     Text(label).font(.system(size: 12))
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
                 }
             }
             .foregroundStyle(TalkTuckTheme.accent)

@@ -11,14 +11,14 @@ struct SyncContentPreview: View {
                     HStack {
                         Text(record.created, format: .dateTime.year().month().day().hour().minute())
                         Text("· \(Int(record.duration)) 秒")
-                    }.font(AppTypography.secondary).foregroundStyle(.secondary)
+                    }.font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 }
                 if let record = state.current, record.hasCurrentParagraphs, record.text == state.text {
                     ForEach(record.transcriptParagraphs) { paragraph in
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
                                 Text(record.paragraphSpeaker(paragraph)).fontWeight(.semibold)
-                                if let start = paragraph.start { Text("\(Int(start)) 秒").foregroundStyle(.secondary) }
+                                if let start = paragraph.start { Text("\(Int(start)) 秒").foregroundStyle(TalkTuckTheme.muted) }
                             }.font(AppTypography.secondary)
                             Text(paragraph.text).font(AppTypography.body).lineSpacing(6)
                         }

@@ -9,7 +9,7 @@ struct QuitConfirmationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(L10n.text(activity.title)).font(.system(size: 24, weight: .semibold))
-            Text(L10n.text(activity.detail)).font(AppTypography.secondary).foregroundStyle(.secondary).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+            Text(L10n.text(activity.detail)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button(L10n.text(activity == .recording ? "返回录音" : "返回应用"), action: cancel).keyboardShortcut(.cancelAction)
                 Spacer()

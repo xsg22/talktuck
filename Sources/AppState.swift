@@ -258,6 +258,8 @@ final class AppState: ObservableObject {
     private let storage: URL
     private let liveCacheBaseURL: URL?
     var model: URL? { speechModels.ready ? ASRResources.qwen : nil }
+    var activeCloudSpeechProvider: CloudSpeechProvider? { CloudModelSettings.shared.enabledSpeechProvider }
+    var hasTranscriptionBackend: Bool { activeCloudSpeechProvider != nil || model != nil }
 
     // A process launch and pipe read must never be on the capture path. The
     // result is shared for this app process, including concurrent requests.
@@ -630,6 +632,21 @@ final class AppState: ObservableObject {
         publishStoredRecord(saved)
     }
 
+    func saveGeneratedSummary(recordingID: UUID, result: TextModelSummaryResult, expectedText: String) throws {
+        guard let library else { throw TextModelSummaryError.noTranscript }
+        var latest = try library.load(recordingID)
+        guard !latest.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TextModelSummaryError.noTranscript }
+        guard latest.text == expectedText else {
+            throw TextModelSummaryError.message(L10n.text("逐字稿已变化，请重新生成总结。"))
+        }
+        latest.summary = result.text
+        latest.visualSummary = result.visual
+        latest.summaryModel = result.model
+        latest.summarySource = result.source
+        latest.summaryFormat = result.format
+        try update(latest)
+    }
+
     private func publishStoredRecord(_ saved: MeetingRecord) {
         if let index = history.firstIndex(where: { $0.id == saved.id }) { history[index] = saved }
         else { history.insert(saved, at: 0) }
@@ -851,26 +868,49 @@ final class AppState: ObservableObject {
     /// Tests and graceful shutdown can wait for all imports accepted so far.
     func waitForAudioImports() async { await importTail?.value }
 
+    /// 云端转写需要真实音频文件；分段归档先导出为缓存 m4a，普通录音直接上传原文件。
+    private static func prepareCloudAudio(url: URL, recordingID: UUID) async throws -> URL {
+        guard url.lastPathComponent == "final.manifest.json" else { return url }
+        let manifest = try JSONDecoder().decode(BalancedRecordingManifest.self, from: Data(contentsOf: url))
+        guard manifest.recordingID == recordingID || FileManager.default.fileExists(atPath: url.path) else {
+            throw MeetingLibraryError.missingAudio
+        }
+        let cacheRoot = try CanonicalAudioExport.defaultCacheRoot()
+        return try await Task.detached(priority: .utility) {
+            try CanonicalAudioExport.prepare(manifestURL: url, recordingID: manifest.recordingID,
+                                             cacheRoot: cacheRoot, isCancelled: { false }, progress: { _ in })
+        }.value
+    }
+
     func transcribe(recordingID targetID: UUID? = nil) {
         let target = targetID.flatMap { id in history.first { $0.id == id } } ?? (targetID == nil ? current : nil)
         speechModels.refresh()
-        guard model != nil else {
+        let cloudSpeech = CloudSpeechTranscriber.activeProvider()
+        guard cloudSpeech != nil || model != nil else {
             if let target { queueEvent("transcription-blocked", id: target.id, phase: "preflight", outcome: "model-unavailable") }
             showModelDownload = true; return
         }
-        guard let model, !locked, var record = target, let library else { return }
-        guard let executable = ASRResources.executable("qwen-asr") else {
-            queueEvent("transcription-blocked", id: record.id, phase: "preflight", outcome: "engine-unavailable")
-            error = "安装包缺少转录引擎。"; return
-        }
-        guard runtimeChecked else {
-            pendingRequest = record.id
-            checkRuntime()
-            return
-        }
-        if let issue = runtimeIssue {
-            queueEvent("transcription-blocked", id: record.id, phase: "preflight", outcome: "engine-incompatible")
-            error = issue; return
+        guard !locked, var record = target, let library else { return }
+        let localModel = cloudSpeech == nil ? model : nil
+        let localExecutable = cloudSpeech == nil ? ASRResources.executable("qwen-asr") : nil
+        if cloudSpeech == nil {
+            guard localModel != nil else {
+                queueEvent("transcription-blocked", id: record.id, phase: "preflight", outcome: "model-unavailable")
+                showModelDownload = true; return
+            }
+            guard localExecutable != nil else {
+                queueEvent("transcription-blocked", id: record.id, phase: "preflight", outcome: "engine-unavailable")
+                error = "安装包缺少转录引擎。"; return
+            }
+            guard runtimeChecked else {
+                pendingRequest = record.id
+                checkRuntime()
+                return
+            }
+            if let issue = runtimeIssue {
+                queueEvent("transcription-blocked", id: record.id, phase: "preflight", outcome: "engine-incompatible")
+                error = issue; return
+            }
         }
         guard saveEdits() else { queueEvent("transcription-blocked", id: record.id, phase: "save", outcome: "save-failed"); return }
         if selection == record.id { stopPlayback() }
@@ -916,7 +956,7 @@ final class AppState: ObservableObject {
         busy = true; elapsed = 0; transcriptPhase = .recognizing
         let generation = UUID(); transcriptionGeneration = generation
         offlineRecognitionProgress = nil; offlineProgressFileIndex = nil; offlineProgressMilestone = 0
-        status = "正在本地识别…"
+        status = cloudSpeech == nil ? "正在本地识别…" : "正在\(cloudSpeech!.provider.title)云端识别…"
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in if let self, self.busy && !self.recording && !self.preparing { self.elapsed += 1 } }
         }
@@ -940,31 +980,56 @@ final class AppState: ObservableObject {
                 for (index, url) in urls.enumerated() {
                     try Task.checkCancellation()
                     offlineRecognitionProgress = nil; offlineProgressFileIndex = index; offlineProgressMilestone = 0
-                    status = "正在本地识别第 \(index + 1)/\(urls.count) 段录音…"
-                    let duration = try await Task.detached(priority: .utility) { try CaptureRecovery.audioDuration(url) }.value
-                    guard duration.isFinite, duration >= 0 else { throw TranscriptionError.message("录音时长无效。") }
-                    let output = try await withTaskCancellationHandler {
-                        try await Task.detached(priority: .userInitiated) {
-                            let checkpoint = library.root.appendingPathComponent("TranscriptionCheckpoints", isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true).appendingPathComponent(String(index), isDirectory: true)
-                            let relevant = ConfirmedVocabulary.hints(selectedHotwords, title: meetingTitle, prior: priorText,
-                                                                     preview: preview, language: selectedLanguage, corrections: selectedCorrections)
-                            return try engine.transcribeBatch(audio: url, model: model, executable: executable, language: selectedLanguage, hotwords: relevant, context: initialHotwordContext, windowSeconds: ASRWindowPolicy.alignableRecognitionSeconds(ASRWindowPolicy.load(language: selectedLanguage).offlineSeconds), initialOverlapSeconds: ASRWindowPolicy.load(language: selectedLanguage).overlapSeconds, recoverRepeatedOutput: true, checkpointDirectory: checkpoint, allowParaformerFallback: allowParaformerFallback, onProgress: { [weak self] progress in
-                                DispatchQueue.main.async {
-                                    guard let self, self.transcriptionGeneration == generation, self.offlineProgressFileIndex == index, self.busy, self.transcriptPhase == .recognizing else { return }
-                                    self.offlineRecognitionProgress = progress
-                                    if progress.totalSeconds == 0 { self.offlineProgressMilestone = 0 }
-                                    else if !progress.unavailable {
-                                        let milestone = min(4, Int(progress.processedSeconds / progress.totalSeconds * 4))
-                                        if milestone > self.offlineProgressMilestone {
-                                            self.offlineProgressMilestone = milestone
-                                            self.queueEvent("recognition-progress", id: id, phase: "recognition", outcome: "audio-\(milestone * 25)-percent", elapsed: self.transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
-                                        }
-                                    }
+                    if let cloud = cloudSpeech {
+                        status = "正在准备第 \(index + 1)/\(urls.count) 段录音的云端识别…"
+                        let prepared = try await Self.prepareCloudAudio(url: url, recordingID: id)
+                        let duration = try await Task.detached(priority: .utility) { try CaptureRecovery.audioDuration(prepared) }.value
+                        guard duration.isFinite, duration >= 0 else { throw TranscriptionError.message("录音时长无效。") }
+                        let channels = try await Task.detached(priority: .utility) {
+                            (try? Int(AVAudioFile(forReading: prepared).fileFormat.channelCount)) ?? 1
+                        }.value
+                        let transcript = try await CloudSpeechTranscriber.transcribe(
+                            provider: cloud.provider, values: cloud.values, region: cloud.region, model: cloud.model,
+                            language: selectedLanguage, channelCount: channels, duration: duration, audio: prepared,
+                            onProgress: { [weak self] message in
+                                await MainActor.run {
+                                    guard let self, self.transcriptionGeneration == generation, self.busy, self.transcriptPhase == .recognizing else { return }
+                                    self.status = message + " · 第 \(index + 1)/\(urls.count) 段录音"
                                 }
                             })
-                        }.value
-                    } onCancel: { engine.cancel() }
-                    outputs.append(output); durations.append(duration)
+                        try Task.checkCancellation()
+                        outputs.append(CloudSpeechOutputBuilder.build(transcript))
+                        durations.append(duration)
+                    } else {
+                        status = "正在本地识别第 \(index + 1)/\(urls.count) 段录音…"
+                        guard let model = localModel, let executable = localExecutable else {
+                            throw TranscriptionError.message("安装包缺少转录引擎。")
+                        }
+                        let duration = try await Task.detached(priority: .utility) { try CaptureRecovery.audioDuration(url) }.value
+                        guard duration.isFinite, duration >= 0 else { throw TranscriptionError.message("录音时长无效。") }
+                        let output = try await withTaskCancellationHandler {
+                            try await Task.detached(priority: .userInitiated) {
+                                let checkpoint = library.root.appendingPathComponent("TranscriptionCheckpoints", isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true).appendingPathComponent(String(index), isDirectory: true)
+                                let relevant = ConfirmedVocabulary.hints(selectedHotwords, title: meetingTitle, prior: priorText,
+                                                                         preview: preview, language: selectedLanguage, corrections: selectedCorrections)
+                                return try engine.transcribeBatch(audio: url, model: model, executable: executable, language: selectedLanguage, hotwords: relevant, context: initialHotwordContext, windowSeconds: ASRWindowPolicy.alignableRecognitionSeconds(ASRWindowPolicy.load(language: selectedLanguage).offlineSeconds), initialOverlapSeconds: ASRWindowPolicy.load(language: selectedLanguage).overlapSeconds, recoverRepeatedOutput: true, checkpointDirectory: checkpoint, allowParaformerFallback: allowParaformerFallback, onProgress: { [weak self] progress in
+                                    DispatchQueue.main.async {
+                                        guard let self, self.transcriptionGeneration == generation, self.offlineProgressFileIndex == index, self.busy, self.transcriptPhase == .recognizing else { return }
+                                        self.offlineRecognitionProgress = progress
+                                        if progress.totalSeconds == 0 { self.offlineProgressMilestone = 0 }
+                                        else if !progress.unavailable {
+                                            let milestone = min(4, Int(progress.processedSeconds / progress.totalSeconds * 4))
+                                            if milestone > self.offlineProgressMilestone {
+                                                self.offlineProgressMilestone = milestone
+                                                self.queueEvent("recognition-progress", id: id, phase: "recognition", outcome: "audio-\(milestone * 25)-percent", elapsed: self.transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
+                                            }
+                                        }
+                                    }
+                                })
+                            }.value
+                        } onCancel: { engine.cancel() }
+                        outputs.append(output); durations.append(duration)
+                    }
                 }
                 try Task.checkCancellation()
                 offlineRecognitionProgress = nil; offlineProgressFileIndex = nil
@@ -980,42 +1045,54 @@ final class AppState: ObservableObject {
                 }
                 try MeetingRecordingAppend.apply(outputs: outputs.map { $0.readingFallback(hotwords: selectedHotwords) }, files: files, durations: durations, appending: appending, to: &latest)
                 latest.language = selectedLanguage
-                latest.transcriptionEngine = MeetingRecordingAppend.engineName(existing:record.transcriptionEngine,appending:appending,hasExistingText:!record.text.isEmpty,outputs:outputs)
+                if let cloud = cloudSpeech {
+                    latest.transcriptOrigin = .remote
+                    latest.transcriptionEngine = cloud.provider.title + " · " + cloud.model
+                    latest.speakerAnalysisStatus = .completed
+                    latest.speakerAnalysisMessage = latest.transcriptParagraphs.contains { !$0.speakerIDs.isEmpty }
+                        ? "云端转写已完成，已标注说话人与时间。"
+                        : "云端转写已完成；该服务未返回说话人。"
+                } else {
+                    latest.transcriptionEngine = MeetingRecordingAppend.engineName(existing:record.transcriptionEngine,appending:appending,hasExistingText:!record.text.isEmpty,outputs:outputs)
+                    latest.speakerAnalysisStatus = .processing
+                    latest.speakerAnalysisMessage = "正文已保存，正在区分发言人。"
+                }
                 latest.seconds = Date().timeIntervalSince(start); latest.status = .completed
-                latest.speakerAnalysisStatus = .processing
-                latest.speakerAnalysisMessage = "正文已保存，正在区分发言人。"
                 try update(latest)
                 textCommitted = true
                 queueEvent("transcript-saved", id: id, phase: "save", outcome: "success")
                 if selection == id { text = latest.text }
                 var failures = 0
-                for (index, url) in urls.enumerated() where !outputs[index].text.isEmpty {
-                    try Task.checkCancellation()
-                    do {
-                        let base = outputs[index]
-                        let rows = try await withTaskCancellationHandler {
-                            try await Task.detached(priority: .userInitiated) {
-                                try engine.analyzeSpeakers(audio: url, model: model, executable: executable, transcript: base, language: selectedLanguage, hotwords: selectedHotwords,
-                                    onPhase: { [weak self] phase in
-                                        Task { @MainActor in
-                                            guard let self, self.transcriptionGeneration == generation else { return }
-                                            self.transcriptPhase = phase
-                                            self.status = (phase == .diarizing ? "正在区分发言人" : "正在对齐发言人与文字") + " · 第 \(index + 1)/\(urls.count) 段录音 · 正文已保存"
-                                        }
-                                    })
-                            }.value
-                        } onCancel: { engine.cancel() }
+                if cloudSpeech == nil {
+                    for (index, url) in urls.enumerated() where !outputs[index].text.isEmpty {
                         try Task.checkCancellation()
-                        saveEdits()
-                        var analyzed = try library.load(id)
-                        try MeetingRecordingAppend.applySpeakerParagraphs(rows, base: base, file: files[index], to: &analyzed)
-                        try update(analyzed)
-                    } catch is CancellationError { throw CancellationError() }
-                    catch {
-                        failures += 1
-                        var analyzed = try library.load(id)
-                        analyzed.speakerAnalysisMessage = "部分发言人分析未完成，正文已保存。" + String(error.localizedDescription.prefix(220))
-                        try update(analyzed)
+                        guard let model = localModel, let executable = localExecutable else { break }
+                        do {
+                            let base = outputs[index]
+                            let rows = try await withTaskCancellationHandler {
+                                try await Task.detached(priority: .userInitiated) {
+                                    try engine.analyzeSpeakers(audio: url, model: model, executable: executable, transcript: base, language: selectedLanguage, hotwords: selectedHotwords,
+                                        onPhase: { [weak self] phase in
+                                            Task { @MainActor in
+                                                guard let self, self.transcriptionGeneration == generation else { return }
+                                                self.transcriptPhase = phase
+                                                self.status = (phase == .diarizing ? "正在区分发言人" : "正在对齐发言人与文字") + " · 第 \(index + 1)/\(urls.count) 段录音 · 正文已保存"
+                                            }
+                                        })
+                                }.value
+                            } onCancel: { engine.cancel() }
+                            try Task.checkCancellation()
+                            saveEdits()
+                            var analyzed = try library.load(id)
+                            try MeetingRecordingAppend.applySpeakerParagraphs(rows, base: base, file: files[index], to: &analyzed)
+                            try update(analyzed)
+                        } catch is CancellationError { throw CancellationError() }
+                        catch {
+                            failures += 1
+                            var analyzed = try library.load(id)
+                            analyzed.speakerAnalysisMessage = "部分发言人分析未完成，正文已保存。" + String(error.localizedDescription.prefix(220))
+                            try update(analyzed)
+                        }
                     }
                 }
                 saveEdits()
@@ -1023,17 +1100,26 @@ final class AppState: ObservableObject {
                 // Speaker analysis validates the raw ASR text. Normalize
                 // only the newly transcribed audio after that check.
                 TechnicalSpellings(selectedHotwords).apply(to: &analyzed, files: Set(files))
-                let hasLegacy = analyzed.transcriptParagraphs.contains { $0.start == nil && $0.audioFile == nil }
-                let hasPendingTiming = analyzed.transcriptParagraphs.contains { $0.start == nil && $0.audioFile != nil }
-                let hasEstimated = analyzed.transcriptParagraphs.contains { $0.timingEstimated == true }
-                analyzed.speakerAnalysisStatus = failures == 0 && !hasLegacy && !hasPendingTiming && !hasEstimated ? .completed : .partial
-                if failures == 0 { analyzed.speakerAnalysisMessage = hasPendingTiming ? "部分文字时间待对齐，正文与已确认的发言人已保留。" : hasEstimated ? "部分时间戳为按上下文估算，正文与已确认的发言人已保留。" : hasLegacy ? "新增录音已分人；原有正文需重新识别后才能分人。" : "最多区分4位发言人；续录标签独立，可手动改名或合并。重叠与不确定片段请核对。" }
+                if cloudSpeech != nil {
+                    let hasSpeakers = analyzed.transcriptParagraphs.contains { !$0.speakerIDs.isEmpty }
+                    analyzed.speakerAnalysisStatus = .completed
+                    analyzed.speakerAnalysisMessage = hasSpeakers
+                        ? "云端转写已完成，已标注说话人与时间。"
+                        : "云端转写已完成；该服务未返回说话人。"
+                } else {
+                    let hasLegacy = analyzed.transcriptParagraphs.contains { $0.start == nil && $0.audioFile == nil }
+                    let hasPendingTiming = analyzed.transcriptParagraphs.contains { $0.start == nil && $0.audioFile != nil }
+                    let hasEstimated = analyzed.transcriptParagraphs.contains { $0.timingEstimated == true }
+                    analyzed.speakerAnalysisStatus = failures == 0 && !hasLegacy && !hasPendingTiming && !hasEstimated ? .completed : .partial
+                    if failures == 0 { analyzed.speakerAnalysisMessage = hasPendingTiming ? "部分文字时间待对齐，正文与已确认的发言人已保留。" : hasEstimated ? "部分时间戳为按上下文估算，正文与已确认的发言人已保留。" : hasLegacy ? "新增录音已分人；原有正文需重新识别后才能分人。" : "最多区分4位发言人；续录标签独立，可手动改名或合并。重叠与不确定片段请核对。" }
+                }
                 analyzed.seconds = Date().timeIntervalSince(start)
                 try update(analyzed)
                 if selection == id { text = analyzed.text }
                 queueEvent("transcription-finished", id: id, phase: "analysis", outcome: analyzed.speakerAnalysisStatus == .completed ? "success" : "partial", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
                 transcriptPhase = .completed
-                status = "\(appending && latest.audioFiles.count > 1 ? "续录转写已追加" : "转录完成") · 用时 \(Int(analyzed.seconds)) 秒 · 已保存到本机"
+                let finishedLabel = cloudSpeech != nil ? "云端转写完成" : (appending && latest.audioFiles.count > 1 ? "续录转写已追加" : "转录完成")
+                status = "\(finishedLabel) · 用时 \(Int(analyzed.seconds)) 秒 · 已保存到本机"
 
             } catch is CancellationError {
                 queueEvent("transcription-finished", id: id, phase: textCommitted ? "analysis" : "recognition", outcome: "cancelled", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
@@ -1102,8 +1188,11 @@ final class AppState: ObservableObject {
                 continue
             }
             // A missing shared model or engine pauses the whole queue, without misclassifying every recording as failed.
-            guard speechModels.ready else { queueEvent("queue-wait", id: next.id, phase: "preflight", outcome: "model-unavailable"); return }
-            guard runtimeChecked else { checkRuntime(); return }
+            let cloud = CloudSpeechTranscriber.activeProvider()
+            guard cloud != nil || speechModels.ready else { queueEvent("queue-wait", id: next.id, phase: "preflight", outcome: "model-unavailable"); return }
+            if cloud == nil {
+                guard runtimeChecked else { checkRuntime(); return }
+            }
             transcribe(recordingID: next.id)
             return
         }

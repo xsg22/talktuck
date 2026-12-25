@@ -144,7 +144,7 @@ struct MiniRecordingView: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(L10n.text(headline)).font(.system(size: 11, weight: .medium)).lineLimit(1)
-                        .foregroundStyle(state.recording && !state.paused && !state.recordingIsMuted ? Color.red : mutedInk)
+                        .foregroundStyle(state.recording && !state.paused && !state.recordingIsMuted ? TalkTuckTheme.recording : mutedInk)
                     Text(L10n.text(state.recording ? clock(state.elapsed) : hasSession ? "已保存到本机" : "准备就绪"))
                         .font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(ink)
                 }.frame(width: 75, alignment: .leading)
@@ -181,11 +181,11 @@ struct MiniRecordingView: View {
             }.frame(height: 48)
             if let issue = state.recordingIssue ?? state.error {
                 HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(TalkTuckTheme.warning)
                     ScrollView { Text(L10n.text(issue)).font(.system(size: 13)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     Button(L10n.text("查看问题")) { state.showRecordingWindow() }.buttonStyle(TalkTuckSecondaryButtonStyle())
                     if state.canRetryMicrophone { Button(L10n.text("重试并继续")) { state.pauseRecording() }.buttonStyle(TalkTuckSecondaryButtonStyle()) }
-                }.padding(12).frame(height: 65).background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                }.padding(12).frame(height: 65).background(TalkTuckTheme.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                     .miniWindowControl()
             }
         }.padding(.horizontal, 14).padding(.vertical, 14)
@@ -209,7 +209,7 @@ struct MiniRecordingView: View {
         let preview = state.miniTranscriptPreview
         return HStack(spacing: 4) {
             if state.liveRefinementIssue != nil {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(TalkTuckTheme.warning)
                     .help(L10n.text(state.liveRefinementCaption)).accessibilityLabel(L10n.text(state.liveRefinementCaption))
             }
             VStack(alignment: .leading, spacing: 3) {

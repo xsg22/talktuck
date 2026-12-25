@@ -47,7 +47,7 @@ struct RecordingAppConfigurationView: View {
                         .accessibilityIdentifier("settings-section-" + item.0)
                 }
                 Spacer()
-                Label(L10n.text("本机存储"), systemImage: "lock.shield").font(AppTypography.secondary).foregroundStyle(.secondary).padding(12)
+                Label(L10n.text("本机存储"), systemImage: "lock.shield").font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).padding(12)
             }.padding(.horizontal, 12).padding(.vertical, 28).frame(width: 190)
                 .background(TalkTuckTheme.sidebar)
             Divider()
@@ -101,7 +101,7 @@ struct RecordingAppConfigurationView: View {
                         .accessibilityIdentifier("settings-appearance")
                 }
                 Text(L10n.text("跟随系统自动切换，或固定使用浅色、深色外观。"))
-                    .font(AppTypography.secondary).foregroundStyle(.secondary)
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
             TalkTuckCard(spacing: 0) {
                 TalkTuckSettingRow(title: L10n.text("界面语言")) {
@@ -110,7 +110,7 @@ struct RecordingAppConfigurationView: View {
                     }.id(appLanguage.effective).labelsHidden().accessibilityLabel(L10n.text("界面语言"))
                 }
                 Text(L10n.text("界面语言与转录语言分别设置，不会翻译已有录音内容。"))
-                    .font(AppTypography.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
                 Divider()
                 TalkTuckSettingRow(title: L10n.text("默认音源")) {
                     TalkTuckChoicePicker(title: "默认音源", items: MeetingRecordingMode.allCases.map { ($0.title, $0) }, selection: $state.recordingMode)
@@ -137,25 +137,25 @@ struct RecordingAppConfigurationView: View {
                     Text(L10n.text(hotwordModel.ready ? "已就绪" : "尚未下载")).font(AppTypography.secondary)
                 }
                 Text(L10n.text("模型约 0.9 GB，下载后在本机提取候选词；不会上传转录。"))
-                    .font(AppTypography.secondary).foregroundStyle(.secondary)
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 if !hotwordModel.ready {
                     Button(L10n.text("下载本地提取模型")) { hotwordModel.download() }.disabled(hotwordModel.busy)
                 }
                 if hotwordModel.busy { ProgressView(); Button(L10n.text("取消下载")) { hotwordModel.cancel() } }
-                if !hotwordModel.status.isEmpty { Text(L10n.text(hotwordModel.status)).font(AppTypography.secondary).foregroundStyle(.secondary) }
+                if !hotwordModel.status.isEmpty { Text(L10n.text(hotwordModel.status)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
             }.task { hotwordModel.refresh() }
             TalkTuckCard(spacing: 10) {
                 Text(L10n.format("已确认 · {0}", String(state.hotwords.words.count))).font(AppTypography.heading)
                 Text(L10n.text("每行一个词，也可以用逗号或分号分隔。"))
-                    .font(AppTypography.secondary).foregroundStyle(.secondary)
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 TextEditor(text: $newHotword)
                     .font(.body).frame(height: 60)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.35)))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(TalkTuckTheme.muted.opacity(0.35)))
                     .accessibilityLabel(L10n.text("批量输入热词"))
                 Button(L10n.text("添加热词")) { if state.hotwords.addBatch(newHotword) { newHotword = "" } }
                     .disabled(newHotword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if !state.hotwords.status.isEmpty && state.hotwords.status != "已保存在本机" {
-                    Text(L10n.text(state.hotwords.status)).font(AppTypography.secondary).foregroundStyle(.secondary)
+                    Text(L10n.text(state.hotwords.status)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 }
                 HotwordFlowLayout {
                     ForEach(state.hotwords.words, id: \.self) { word in
@@ -164,7 +164,7 @@ struct RecordingAppConfigurationView: View {
                             Button { state.hotwords.remove(word) } label: {
                                 Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
                                     .frame(width: 20, height: 20).contentShape(Rectangle())
-                            }.buttonStyle(.plain).foregroundStyle(.secondary)
+                            }.buttonStyle(.plain).foregroundStyle(TalkTuckTheme.muted)
                                 .accessibilityLabel(L10n.format("删除热词 {0}", word))
                                 .help(L10n.format("删除热词 {0}", word))
                         }
@@ -173,18 +173,18 @@ struct RecordingAppConfigurationView: View {
                         .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 7))
                     }
                 }
-                if state.hotwords.words.isEmpty { Text(L10n.text("暂无热词")).foregroundStyle(.secondary) }
+                if state.hotwords.words.isEmpty { Text(L10n.text("暂无热词")).foregroundStyle(TalkTuckTheme.muted) }
             }
             if !state.hotwords.corrections.isEmpty {
                 TalkTuckCard(spacing: 10) {
                     Text(L10n.text("本机纠错记录")).font(AppTypography.heading)
                     Text(L10n.text("用于后续转写和编辑建议。移除记录会保留已确认的热词。"))
-                        .font(AppTypography.secondary).foregroundStyle(.secondary)
+                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(state.hotwords.corrections.reversed()) { item in
                             HStack {
-                                Text(verbatim: item.original).foregroundStyle(.secondary)
-                                Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                                Text(verbatim: item.original).foregroundStyle(TalkTuckTheme.muted)
+                                Image(systemName: "arrow.right").foregroundStyle(TalkTuckTheme.muted)
                                 Text(verbatim: item.replacement).fontWeight(.medium)
                                 Spacer()
                                 Button(L10n.text("移除记录")) { state.hotwords.forget(item) }
@@ -200,11 +200,11 @@ struct RecordingAppConfigurationView: View {
                     Button(L10n.text("从当前转录提取")) { state.hotwords.extract(from: state.text) }
                         .disabled(state.hotwords.extracting || state.text.isEmpty || state.locked)
                 }
-                Text(L10n.text("候选词来自本地模型，可能有误；请对照录音确认拼写。")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                Text(L10n.text("候选词来自本地模型，可能有误；请对照录音确认拼写。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 ForEach(state.hotwords.candidates) { candidate in
                     VStack(alignment: .leading) {
                         HStack { Text(candidate.word).fontWeight(.semibold); Spacer(); Button(L10n.text("加入")) { state.hotwords.accept(candidate) }; Button(L10n.text("忽略")) { state.hotwords.reject(candidate) } }
-                        Text(candidate.context).font(AppTypography.secondary).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text(candidate.context).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).textSelection(.enabled)
                     }
                 }
             }
@@ -226,7 +226,7 @@ struct RecordingAppConfigurationView: View {
                     VStack(alignment: .leading, spacing: 10) { agentActions }
                 }
                 Text(L10n.text("默认读取定稿。外部工具可通过文件、CLI 或 MCP 消费；实时草稿须显式请求。"))
-                    .font(AppTypography.secondary).foregroundStyle(.secondary)
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 if let issue = state.agentPublicationError { TalkTuckInfo(text: L10n.text(issue), warning: true) }
             }
             TalkTuckCard {
@@ -237,7 +237,7 @@ struct RecordingAppConfigurationView: View {
                     if state.current != nil { Button(L10n.text("当前录音目录")) { state.revealStorage() } }
                 }
                 Text(L10n.text("原始音频和历史内容保留在本机。卸载应用不会自动删除资料。"))
-                    .font(AppTypography.secondary).foregroundStyle(.secondary)
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
         }
     }
@@ -249,7 +249,7 @@ struct RecordingAppConfigurationView: View {
                     Text(L10n.text("当前版本")).font(AppTypography.body)
                     Spacer()
                     Text("\(UpdateChecker.currentVersion)（\(String(UpdateChecker.currentBuild))）")
-                        .font(AppTypography.secondary).foregroundStyle(.secondary)
+                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 }
                 Divider()
                 HStack(spacing: 12) {

@@ -34,7 +34,7 @@ struct ModelSettingsPage<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
                 Text(title).font(.system(size: 23, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
-                Text(subtitle).font(AppTypography.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(subtitle).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
             }.padding(.horizontal, 34).padding(.top, 26)
             HStack(spacing: 4) {
                 ForEach(tabs, id: \.self) { item in
@@ -238,7 +238,7 @@ struct LocalTextModelSection: View {
                         badge(active ? L10n.text("使用中") : installed ? L10n.text("已安装") : L10n.text("未安装"), active: active, installed: installed)
                     }
                     Text(L10n.format("{0} · 建议内存 {1} GB 以上", L10n.text(spec.estimatedDownload), String(spec.recommendedMemoryGB)))
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                        .font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted)
                     Text(verbatim: spec.repository).font(.system(size: 11, design: .monospaced)).foregroundStyle(TalkTuckTheme.muted).textSelection(.enabled)
                 }
                 Spacer(minLength: 12)

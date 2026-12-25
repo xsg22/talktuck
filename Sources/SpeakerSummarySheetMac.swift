@@ -33,7 +33,7 @@ struct SpeakerSummarySheetMac: View {
                     Text(L10n.text("说话人")).font(.system(size: 16, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
                         .accessibilityAddTraits(.isHeader)
                     Text(L10n.format("本录音共有 {0} 位发言人", String(rows.count)))
-                        .font(AppTypography.secondary).foregroundStyle(.secondary)
+                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                         .accessibilityIdentifier("speaker-summary-count")
                 }
                 Spacer()
@@ -50,7 +50,7 @@ struct SpeakerSummarySheetMac: View {
             Divider()
             if rows.isEmpty {
                 Text(L10n.text("暂无已识别的说话人"))
-                    .font(AppTypography.body).foregroundStyle(.secondary)
+                    .font(AppTypography.body).foregroundStyle(TalkTuckTheme.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -66,7 +66,7 @@ struct SpeakerSummarySheetMac: View {
                                 Text(row.name).font(.system(size: 14)).foregroundStyle(TalkTuckTheme.ink).lineLimit(1)
                                 Spacer(minLength: 8)
                                 Text(L10n.format("{0} 句", String(row.count)))
-                                    .font(AppTypography.secondary).foregroundStyle(.secondary).monospacedDigit()
+                                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).monospacedDigit()
                                 Button {
                                     draft = state.current?.speakerName(row.id) ?? row.name
                                     renaming = row

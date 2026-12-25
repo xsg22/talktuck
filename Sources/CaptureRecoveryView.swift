@@ -21,25 +21,25 @@ struct CaptureRecoveryView: View {
                     if !state.recoveryBusy && state.recoveryCandidates.isEmpty && !state.recoveryStatus.isEmpty {
                         VStack(spacing: 14) {
                             Text(L10n.text("没有未登记的片段")).font(.system(size: 23, weight: .semibold))
-                            Text(L10n.text("已有音频可直接回放或继续转录。")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                            Text(L10n.text("已有音频可直接回放或继续转录。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                         }.frame(maxWidth: .infinity).padding(.vertical, 50)
                     }
                     ForEach(Array(state.recoveryCandidates.enumerated()), id: \.element.id) { index, candidate in
                         TalkTuckCard {
                             Text(String(format: L10n.text("录音片段 · %02d"), index + 1)).font(AppTypography.heading)
                             Text(L10n.text("可恢复约 \(durationText(candidate.duration)) · \(candidate.canonical ? "原始 AAC 片段" : candidate.existingMix != nil ? "已有完整混音" : "原始音轨合成")"))
-                                .font(AppTypography.secondary).foregroundStyle(.secondary)
+                                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                             VStack(spacing: 0) {
                             ForEach(Array(candidate.tracks.enumerated()), id: \.offset) { trackIndex, track in
                                 if trackIndex > 0 { Divider() }
                                 HStack {
                                     Text(L10n.text(track.kind == .microphone ? "麦克风原轨" : "系统声音原轨"))
                                     Spacer()
-                                    Text(L10n.text("可读取")).font(AppTypography.secondary).foregroundStyle(.green)
+                                    Text(L10n.text("可读取")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.positive)
                                 }.padding(.vertical, 11)
                             }
                             }
-                            ForEach(candidate.warnings, id: \.self) { Text(L10n.text($0)).font(AppTypography.secondary).foregroundStyle(.orange) }
+                            ForEach(candidate.warnings, id: \.self) { Text(L10n.text($0)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.warning) }
                             Button(L10n.text("恢复并继续录音")) {
                                 state.recoverCapture(candidate, continueAfterSaving: true)
                                 dismiss()
@@ -48,7 +48,7 @@ struct CaptureRecoveryView: View {
                                 .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(state.locked)
                         }
                     }
-                    ForEach(state.recoveryWarnings, id: \.self) { Text(L10n.text($0)).font(AppTypography.secondary).foregroundStyle(.secondary) }
+                    ForEach(state.recoveryWarnings, id: \.self) { Text(L10n.text($0)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {

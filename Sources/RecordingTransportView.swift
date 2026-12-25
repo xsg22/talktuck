@@ -6,15 +6,15 @@ struct RecordingTransportView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 8) {
-                Circle().fill(state.paused || state.recordingIsMuted ? Color.secondary : TalkTuckTheme.recording).frame(width: 7, height: 7)
+                Circle().fill(state.paused || state.recordingIsMuted ? TalkTuckTheme.muted : TalkTuckTheme.recording).frame(width: 7, height: 7)
                 Text(L10n.text(state.paused ? "录音已暂停" : state.recordingIsMuted ? "静音录制" : "正在录音"))
                 Text(String(format: "%02d:%02d:%02d", state.elapsed / 3600, state.elapsed / 60 % 60, state.elapsed % 60)).fontWeight(.semibold).monospacedDigit()
-            }.font(AppTypography.body).foregroundStyle(state.paused || state.recordingIsMuted ? Color.secondary : TalkTuckTheme.recording)
+            }.font(AppTypography.body).foregroundStyle(state.paused || state.recordingIsMuted ? TalkTuckTheme.muted : TalkTuckTheme.recording)
             LiveWaveformView(samples: state.liveLevels, tint: TalkTuckTheme.accent)
                 .frame(height: 78).padding(.horizontal, 14).padding(.vertical, 27)
                 .background(LinearGradient(colors: [TalkTuckTheme.waveStart, TalkTuckTheme.waveEnd], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 13))
             HStack { Text("00:00"); Spacer(); Text(clock(state.elapsed)) }
-                .font(AppTypography.secondary).monospacedDigit().foregroundStyle(.secondary)
+                .font(AppTypography.secondary).monospacedDigit().foregroundStyle(TalkTuckTheme.muted)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { sourceControls; Spacer(minLength: 12); transportControls }
                 VStack(alignment: .leading, spacing: 12) {

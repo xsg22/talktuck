@@ -182,7 +182,7 @@ struct ASRModelDownloadPanel: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text(L10n.text(ready ? "语音模型已就绪" : "下载语音模型")).font(.system(size: 23, weight: .semibold))
                 Text(L10n.text("完成一次下载后，即可在本机离线转录。"))
-                    .font(AppTypography.secondary).foregroundStyle(.secondary)
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
                 Spacer()
                 if let close { Button(L10n.text("完成"), action: close).keyboardShortcut(.cancelAction) }
@@ -194,10 +194,10 @@ struct ASRModelDownloadPanel: View {
                             .frame(width: 38, height: 38).background(TalkTuckTheme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(L10n.text(model.0)).font(AppTypography.body.weight(.medium))
-                            Text(L10n.text(model.1)).font(AppTypography.secondary).foregroundStyle(.secondary)
+                            Text(L10n.text(model.1)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                         }
                         Spacer()
-                        if ready { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel(L10n.text("已下载")) }
+                        if ready { Image(systemName: "checkmark.circle.fill").foregroundStyle(TalkTuckTheme.positive).accessibilityLabel(L10n.text("已下载")) }
                         else {
                             Text(L10n.text(busy ? "等待校验" : "本地运行")).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
                                 .padding(.horizontal, 6).padding(.vertical, 4)
@@ -215,11 +215,11 @@ struct ASRModelDownloadPanel: View {
                         Spacer()
                         if let totalBytes {
                             Text(ByteCountFormatter.string(fromByteCount: Int64(Double(totalBytes) * max(0, min(1, progress))), countStyle: .file) + " / " + ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))
-                                .font(AppTypography.secondary).monospacedDigit().foregroundStyle(.secondary)
+                                .font(AppTypography.secondary).monospacedDigit().foregroundStyle(TalkTuckTheme.muted)
                         }
                     }
                     ProgressView(value: progress).tint(TalkTuckTheme.accent)
-                    Text(L10n.text(status)).font(AppTypography.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(L10n.text(status)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
                     Button(L10n.text("取消下载"), action: cancel)
                     }.frame(maxWidth: .infinity, minHeight: 161, alignment: .leading)
                 }
@@ -233,7 +233,7 @@ struct ASRModelDownloadPanel: View {
                 VStack(alignment: .leading, spacing: 5) {
                     if let totalBytes { Text(L10n.text("下载大小：" + ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))) }
                     Text(L10n.text("保存在本机数据目录，升级后继续复用。"))
-                }.font(AppTypography.secondary).foregroundStyle(.secondary)
+                }.font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 Spacer(minLength: 0)
                 if !ready && !busy { Button(L10n.text(error == nil ? "下载语音模型" : "重试下载"), action: download).buttonStyle(TalkTuckPrimaryButtonStyle()) }
                 if busy, let close { Button(L10n.text("后台继续下载"), action: close).buttonStyle(TalkTuckPrimaryButtonStyle()) }

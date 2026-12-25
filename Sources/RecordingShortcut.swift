@@ -67,7 +67,7 @@ struct RecordingShortcutSetting: View {
                     .toggleStyle(.switch)
             }
             Text(L10n.text(shortcut.unavailable ? "快捷键不可用，请检查是否被其他应用占用。" : "应用运行时，可在其他窗口开始录音。再次按下只显示录音条。"))
-                .font(AppTypography.secondary).foregroundStyle(.secondary)
+                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
         }
     }
 }

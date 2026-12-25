@@ -137,7 +137,7 @@ struct OverviewView: View {
 
     private func stepButton(_ symbol: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).frame(width: 22, height: 22)
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 22, height: 22)
                 .foregroundStyle(disabled ? TalkTuckTheme.muted.opacity(0.4) : TalkTuckTheme.ink)
                 .background(TalkTuckTheme.secondaryFill, in: Circle())
                 .overlay(Circle().stroke(TalkTuckTheme.border, lineWidth: 1))
@@ -258,7 +258,7 @@ struct OverviewView: View {
         .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .stroke(TalkTuckTheme.ink.opacity(reviewHovered && hasContent ? 0.22 : 0), lineWidth: 1))
+            .stroke(reviewHovered && hasContent ? TalkTuckTheme.ink.opacity(0.22) : TalkTuckTheme.border.opacity(0.6), lineWidth: 1))
     }
 
     // MARK: 今天的足迹（iPhone 的足迹时间线）
@@ -277,7 +277,7 @@ struct OverviewView: View {
                 Button { openRecordings() } label: {
                     HStack(spacing: 3) {
                         Text(L10n.text("录音")).font(.system(size: 13, weight: .semibold))
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
                     }.foregroundStyle(TalkTuckTheme.ink).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
@@ -324,11 +324,11 @@ struct OverviewView: View {
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 4) {
                             Text(recordingDurationText(record.duration)).font(.system(size: 12)).monospacedDigit().foregroundStyle(TalkTuckTheme.muted)
-                            if record.isStarred { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(TalkTuckTheme.highlightInk) }
+                            if record.isStarred { Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(TalkTuckTheme.highlightInk) }
                         }.padding(.top, 2)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 8)
-                    .background(hoveredFootprint == record.id ? TalkTuckTheme.quiet : .clear,
+                    .background(hoveredFootprint == record.id ? TalkTuckTheme.selection.opacity(0.8) : .clear,
                                 in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(.horizontal, -10)
                     .padding(.bottom, index < items.count - 1 ? 8 : 0)
@@ -471,10 +471,10 @@ struct OverviewView: View {
 
     private var serviceCard: some View {
         let rows: [(id: String, symbol: String, title: String, detail: String, status: String, tone: ServiceTone, action: () -> Void)] = [
-            ("text", "text.alignleft", L10n.text("文本模型"), textModelSummary.detail, textModelSummary.status, textModelSummary.tone, showTextModels),
+            ("text", "key", L10n.text("文本模型"), textModelSummary.detail, textModelSummary.status, textModelSummary.tone, showTextModels),
             ("speech", "waveform", L10n.text("转写模型"), transcriptionSummary.detail, transcriptionSummary.status, transcriptionSummary.tone, showSpeechModels),
-            ("voiceprint", "person.2", L10n.text("声纹配置"), voiceprintSummary.detail, voiceprintSummary.status, voiceprintSummary.tone, showSpeechModels),
-            ("hotwords", "text.book.closed", L10n.text("热词配置"), hotwordSummary.detail, hotwordSummary.status, hotwordSummary.tone, showHotwords),
+            ("voiceprint", "person.wave.2", L10n.text("声纹配置"), voiceprintSummary.detail, voiceprintSummary.status, voiceprintSummary.tone, showSpeechModels),
+            ("hotwords", "text.badge.plus", L10n.text("热词配置"), hotwordSummary.detail, hotwordSummary.status, hotwordSummary.tone, showHotwords),
             ("sync", "iphone", L10n.text("iPhone 同步"), syncSummary.detail, syncSummary.status, syncSummary.tone, showSyncSettings),
         ]
         return VStack(alignment: .leading, spacing: 2) {
@@ -498,8 +498,8 @@ struct OverviewView: View {
     }
 
     private func serviceRow(id: String, symbol: String, title: String, detail: String, status: String, tone: ServiceTone) -> some View {
-        let foreground: Color = tone == .ok ? TalkTuckTheme.highlightInk : (tone == .busy ? TalkTuckTheme.accent : TalkTuckTheme.warning)
-        let iconColor: Color = tone == .ok ? TalkTuckTheme.highlightInk : (tone == .busy ? TalkTuckTheme.accent : TalkTuckTheme.muted)
+        let foreground: Color = tone == .ok ? TalkTuckTheme.positive : (tone == .busy ? TalkTuckTheme.accent : TalkTuckTheme.warning)
+        let iconColor: Color = tone == .ok ? TalkTuckTheme.positive : (tone == .busy ? TalkTuckTheme.accent : TalkTuckTheme.muted)
         let hovered = hoveredService == id
         return HStack(spacing: 10) {
             Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(iconColor)
@@ -514,11 +514,11 @@ struct OverviewView: View {
                 .padding(.horizontal, 7).padding(.vertical, 3)
                 .background(foreground.opacity(0.1), in: Capsule())
                 .fixedSize()
-            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted.opacity(0.7))
+            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted.opacity(0.7))
         }
         .padding(.horizontal, 6).padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(hovered ? TalkTuckTheme.quiet : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(hovered ? TalkTuckTheme.selection.opacity(0.8) : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .onHover { inside in
             if inside { hoveredService = id; NSCursor.pointingHand.push() }

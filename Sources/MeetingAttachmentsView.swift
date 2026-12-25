@@ -17,7 +17,7 @@ struct MeetingAttachmentsView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(attachment.displayName).lineLimit(2).multilineTextAlignment(.leading)
                             Text(L10n.text("本地附件 · " + ByteCountFormatter.string(fromByteCount: attachment.bytes, countStyle: .file)))
-                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                                .font(.system(size: 11)).foregroundStyle(TalkTuckTheme.muted)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain)
                     Menu {
@@ -28,7 +28,7 @@ struct MeetingAttachmentsView: View {
                 }.padding(12).background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 9))
             }
             if state.current?.attachments.isEmpty == true {
-                Text(L10n.text("添加录音相关的本地文件。")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                Text(L10n.text("添加录音相关的本地文件。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
         }
     }

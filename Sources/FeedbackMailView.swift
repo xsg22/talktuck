@@ -20,7 +20,7 @@ struct FeedbackMailView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(L10n.text("意见反馈")).font(.system(size: 23, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
                     Text(L10n.text("描述遇到的问题，可附上截图和客户端日志，通过邮件发送。"))
-                        .font(AppTypography.secondary).foregroundStyle(.secondary)
+                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 }.padding(.bottom, 6)
             } else {
                 Text(L10n.text("意见反馈")).font(.system(size: 22, weight: .semibold))

@@ -38,6 +38,11 @@ mkdir -p "$app/Contents/Resources/Engine/ASR"
 ditto .build/qwen-runtime/qwen-asr "$app/Contents/Resources/Engine/ASR"
 cp .build/paraformer-live "$app/Contents/Resources/Engine/ASR/"
 cp .vendor/sherpa-runtime/sherpa_onnx/lib/{libsherpa-onnx-c-api.dylib,libonnxruntime.dylib} "$app/Contents/Resources/Engine/ASR/"
+# 本地文本模型（Gemma）推理引擎：随 App 打包，运行时由 GemmaRuntime 指定 GGML_BACKEND_PATH。
+/bin/zsh Scripts/prepare-gemma-runtime.zsh
+mkdir -p "$app/Contents/Resources/Engine/Gemma"
+ditto .vendor/llama-runtime "$app/Contents/Resources/Engine/Gemma"
+cp Resources/llama.cpp-LICENSE.txt "$app/Contents/Resources/Licenses/llama.cpp.txt"
 cp Resources/SentenceRules.json "$app/Contents/Resources/"
 cp Resources/ASRModels.json "$app/Contents/Resources/"
 cp Resources/ASRTestSpeech.m4a "$app/Contents/Resources/"
@@ -47,6 +52,10 @@ identity="${SIGN_IDENTITY:--}"
 codesign --force --sign "$identity" "$app/Contents/Resources/Engine/ASR/libsherpa-onnx-c-api.dylib"
 codesign --force --sign "$identity" "$app/Contents/Resources/Engine/ASR/libonnxruntime.dylib"
 codesign --force --sign "$identity" "$app/Contents/Resources/Engine/ASR/paraformer-live"
+for file in "$app"/Contents/Resources/Engine/Gemma/llama-server "$app"/Contents/Resources/Engine/Gemma/*.dylib "$app"/Contents/Resources/Engine/Gemma/*.so; do
+    [[ -f "$file" ]] || continue
+    codesign --force --sign "$identity" "$file"
+done
 codesign --force --sign "$identity" "$app/Contents/Resources/Accounts/dws"
 codesign --force --sign "$identity" "$app/Contents/Resources/Integrations/lark-cli"
 codesign --force --sign "$identity" "$app/Contents/MacOS/talktuck"
@@ -57,6 +66,10 @@ otool -L "$app/Contents/Resources/Engine/ASR/libsherpa-onnx-c-api.dylib" | tail 
 otool -L "$app/Contents/Resources/Engine/ASR/qwen-asr" | tail -n +2 >> .build/engine-linkage.txt
 otool -L "$app/Contents/Resources/Accounts/dws" | tail -n +2 >> .build/engine-linkage.txt
 otool -L "$app/Contents/Resources/Integrations/lark-cli" | tail -n +2 >> .build/engine-linkage.txt
+for file in "$app"/Contents/Resources/Engine/Gemma/llama-server "$app"/Contents/Resources/Engine/Gemma/*.dylib "$app"/Contents/Resources/Engine/Gemma/*.so; do
+    [[ -f "$file" ]] || continue
+    otool -L "$file" | tail -n +2 >> .build/engine-linkage.txt
+done
 if rg '/opt/homebrew|/Users/' .build/engine-linkage.txt; then
     print -u2 '推理引擎依赖本机第三方动态库，不能独立分发'; exit 1
 fi

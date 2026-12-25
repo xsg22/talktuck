@@ -11,7 +11,7 @@ struct RecordingCanvasView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(L10n.text(state.paused ? "录音已暂停" : state.compactRecordingUI ? "后台录音中" : "正在录音")).font(AppTypography.heading).padding(.bottom, 6)
                     Text(L10n.text(state.deferredTranscriptionReason ?? (state.liveEnabled ? "实时识别继续运行。可展开正文查看最新文字。" : "实时字幕暂不可用，停止并保存后将继续处理转录。")))
-                        .font(.system(size: 14)).foregroundStyle(.secondary)
+                        .font(.system(size: 14)).foregroundStyle(TalkTuckTheme.muted)
                     if state.mainWindowVisible && state.liveEnabled {
                         Button(L10n.text("展开实时正文")) { state.expandedRealtime = true }
                     }
@@ -75,7 +75,7 @@ struct RecordingDeliveryView: View {
                                 Button(L10n.text("导出原始识别候选")) { state.export(kind: "原始识别候选") }
                             }
                             Text(L10n.text("JSON包含时间、分段、发言人及本机音频路径；原始SRT保留识别时的文字，人工校正不会改写它。"))
-                                .font(AppTypography.secondary).foregroundStyle(.secondary)
+                                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         }.frame(maxWidth: .infinity, minHeight: 186, alignment: .topLeading)
                     }
@@ -85,7 +85,7 @@ struct RecordingDeliveryView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(L10n.text("钉钉 · 飞书 · Notion。预览内容后保存到已连接账号，音频保留在本机。"))
                             Button(L10n.text("预览并同步…")) { reviewingSync = true }.buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(!state.canSyncFinalTranscript)
-                            if !state.canSyncFinalTranscript { Text(L10n.text("等待转录任务完成后可同步。")).font(AppTypography.secondary).foregroundStyle(.secondary) }
+                            if !state.canSyncFinalTranscript { Text(L10n.text("等待转录任务完成后可同步。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
                             if !state.syncStatus.isEmpty { Text(L10n.text(state.syncStatus)).font(AppTypography.secondary) }
                             if let url = state.remoteURL { Link("打开同步结果", destination: url) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -109,19 +109,19 @@ struct RecordingDeliveryView: View {
                                         }
                                         Text(state.agentDataURL.path).font(AppTypography.secondary).textSelection(.enabled)
                                         Text(L10n.text("只读接入，无需登录。默认读取定稿；实时草稿须显式请求。外部工具可以自行总结、问答或处理音频。"))
-                                            .font(AppTypography.secondary).foregroundStyle(.secondary)
+                                            .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                                     }.padding(20).frame(width: 420)
                                 }
                         }
                         VStack(alignment: .leading, spacing: 12) {
                             Text(L10n.text("直接读文件，或通过 CLI / MCP 读取定稿与录音信息。"))
-                                .font(AppTypography.secondary).foregroundStyle(.secondary)
+                                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                             HStack {
                                 Button(L10n.text(agentPromptCopied ? "已复制接入提示词" : "复制接入提示词")) { agentPromptCopied = state.copyAgentPrompt() }
                                 Button(L10n.text("打开数据目录")) { state.revealAgentData() }
                             }
-                            if let issue = state.agentPublicationError { Text(L10n.text(issue)).foregroundStyle(.orange) }
-                            if let issue = state.agentSetupIssue { Text(L10n.text(issue)).foregroundStyle(.orange) }
+                            if let issue = state.agentPublicationError { Text(L10n.text(issue)).foregroundStyle(TalkTuckTheme.warning) }
+                            if let issue = state.agentSetupIssue { Text(L10n.text(issue)).foregroundStyle(TalkTuckTheme.warning) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         }.frame(maxWidth: .infinity, minHeight: 115, alignment: .topLeading)
                     }

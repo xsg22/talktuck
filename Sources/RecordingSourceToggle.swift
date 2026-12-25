@@ -21,7 +21,7 @@ struct RecordingSourceToggle: View {
                 }.frame(width: 16, height: 16)
                 if !compact {
                     Text(title)
-                    Text(L10n.text(enabled ? "开" : "关")).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(L10n.text(enabled ? "开" : "关")).font(.system(size: 11)).foregroundStyle(TalkTuckTheme.muted)
                 }
             }.font(.system(size: 12, weight: .medium))
                 .frame(width: compact ? 30 : nil, height: compact ? 32 : 36)

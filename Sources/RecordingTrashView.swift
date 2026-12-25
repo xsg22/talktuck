@@ -14,9 +14,9 @@ struct RecordingTrashView: View {
             }.padding(.bottom, 8)
             if state.trashedHistory.isEmpty {
                 VStack(spacing: 14) {
-                    Image(systemName: "trash").font(.system(size: 40)).foregroundStyle(.secondary)
+                    Image(systemName: "trash").font(.system(size: 40)).foregroundStyle(TalkTuckTheme.muted)
                     Text(L10n.text("回收站为空")).font(.system(size: 21, weight: .semibold))
-                    Text(L10n.text("移入回收站的录音会显示在这里。")).foregroundStyle(.secondary)
+                    Text(L10n.text("移入回收站的录音会显示在这里。")).foregroundStyle(TalkTuckTheme.muted)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -63,7 +63,7 @@ struct ConfirmTrashView: View {
             Text(L10n.text("移到回收站？")).font(.system(size: 24, weight: .semibold))
             Text(record.title).font(.system(size: 14, weight: .medium)).lineLimit(2)
             Text(L10n.text("转录文本、托管音频和附件一起移入回收站，可以恢复；导入前的源文件保留。"))
-                .font(AppTypography.secondary).foregroundStyle(.secondary).lineSpacing(7).fixedSize(horizontal: false, vertical: true)
+                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).lineSpacing(7).fixedSize(horizontal: false, vertical: true)
             if issue { TalkTuckInfo(text: L10n.text("操作尚未完成，请检查错误提示后重试。"), warning: true) }
             HStack {
                 Button(L10n.text("取消")) { state.deletionRequest = nil }.keyboardShortcut(.cancelAction)

@@ -390,23 +390,23 @@ struct MainView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     railSectionTitle("资料库")
                     railButton("概览", symbol: "square.grid.2x2", active: utility == nil && section == .overview) { utility = nil; reviewDay = nil; section = .overview }
-                    railButton("录音", symbol: "waveform", active: utility == nil && section == .recordings, count: state.history.count) { utility = nil; reviewDay = nil; section = .recordings }
+                    railButton("录音", symbol: "list.bullet.rectangle", active: utility == nil && section == .recordings, count: state.history.count) { utility = nil; reviewDay = nil; section = .recordings }
                     railButton("收藏", symbol: "star", active: utility == nil && section == .starred, count: state.history.filter(\.isStarred).count) { utility = nil; reviewDay = nil; section = .starred }
                     railButton("回收站", symbol: "trash", active: utility == nil && section == .trash, count: state.trashedHistory.count) { utility = nil; reviewDay = nil; section = .trash }
                     Divider().overlay(TalkTuckTheme.border).padding(.vertical, 14).padding(.horizontal, 4)
                     railSectionTitle("模型与连接")
-                    railButton("文本模型", symbol: "text.alignleft", active: utility == .textModels,
+                    railButton("文本模型", symbol: "key", active: utility == .textModels,
                                dot: (localModels.activeID != nil || cloudModels.enabledTextProvider != nil || cloudModels.enabledCustomTextProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .textModels }
                     railButton("语音模型", symbol: "waveform", active: utility == .speechModels,
                                dot: (state.speechModels.ready || cloudModels.enabledSpeechProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .speechModels }
-                    railButton("第三方账号", symbol: "link", active: utility == .accounts) { utility = .accounts }
+                    railButton("第三方账号", symbol: "puzzlepiece.extension", active: utility == .accounts) { utility = .accounts }
                 }
             }
             Spacer(minLength: 8)
             // 底部固定入口：意见反馈与设置和上面的资料库 / 模型入口分开。
             VStack(spacing: 3) {
                 Divider().overlay(TalkTuckTheme.border).padding(.horizontal, 4).padding(.bottom, 8)
-                railButton("意见反馈", symbol: "headphones", active: utility == .feedback) { utility = .feedback }
+                railButton("意见反馈", symbol: "bubble.left.and.bubble.right", active: utility == .feedback) { utility = .feedback }
                 railButton("设置", symbol: "gearshape", active: utility == .settings) { utility = .settings }
                     .help(L10n.text("录音、第三方账号与 Agent"))
             }
@@ -432,12 +432,14 @@ struct MainView: View {
 
     private func railLabel(_ title: String, symbol: String, active: Bool, count: Int? = nil, dot: Color? = nil) -> some View {
         HStack(spacing: 11) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .medium)).frame(width: 18)
+            Image(systemName: TalkTuckTheme.iconName(symbol, active: active))
+                .font(.system(size: 13, weight: active ? .semibold : .medium))
+                .symbolRenderingMode(.monochrome).frame(width: 18)
                 .foregroundStyle(active ? TalkTuckTheme.accent : TalkTuckTheme.muted)
             Text(title).font(.system(size: 14, weight: active ? .semibold : .regular))
                 .foregroundStyle(TalkTuckTheme.ink)
             Spacer(minLength: 4)
-            if let dot { Circle().fill(dot).frame(width: 6, height: 6) }
+            if let dot { Circle().fill(dot).frame(width: 7, height: 7).help(L10n.text(title) + " · " + L10n.text("待配置")) }
             if let count, count > 0 { Text("\(count)").font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted).monospacedDigit() }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
@@ -488,11 +490,11 @@ struct MainView: View {
                 }.buttonStyle(.plain).accessibilityLabel(L10n.text("返回正在录音"))
             }
             if state.importingAudioCount > 0 {
-                Text(L10n.text("正在导入音频")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                Text(L10n.text("正在导入音频")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
             if state.canImportAudio && state.shouldQueueImportedAudio && section != .trash {
                 Text(L10n.text("新导入的音频将排队转录"))
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             batchToolbar
@@ -536,7 +538,7 @@ struct MainView: View {
                 .focused($searching).onSubmit(playSearchResult)
             if !state.search.isEmpty {
                 Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L10n.text("清除搜索"))
+                    .buttonStyle(.plain).foregroundStyle(TalkTuckTheme.muted).accessibilityLabel(L10n.text("清除搜索"))
             }
         }.padding(.horizontal, 12).padding(.vertical, 9).background(TalkTuckTheme.surface, in: Capsule())
             .overlay(Capsule().stroke(TalkTuckTheme.border))
@@ -610,7 +612,7 @@ struct MainView: View {
                 .rotationEffect(.degrees(-7)).padding(.bottom, 6)
             Text(L10n.text(section == .starred && state.groupFilter.isEmpty && state.search.isEmpty ? "暂无收藏录音" : "没有找到相关录音")).font(AppTypography.displayTitle(24))
             Text(L10n.text("调整搜索或分组筛选，也可以导入新的音频。"))
-                .font(AppTypography.body).foregroundStyle(.secondary)
+                .font(AppTypography.body).foregroundStyle(TalkTuckTheme.muted)
             Button(L10n.text(state.search.isEmpty ? "查看录音" : "清除搜索")) { state.search = ""; state.groupFilter = ""; section = .recordings; statusFilter = "全部" }.buttonStyle(TalkTuckPrimaryButtonStyle())
         }.padding(.top, 90).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -648,10 +650,10 @@ struct MainView: View {
         }
         if let message = state.current?.recoveryMessage ?? state.current?.captureWarnings.last, !message.isEmpty, !state.isViewingRecording {
             HStack(alignment: .top) {
-                Label(L10n.text(message), systemImage: "exclamationmark.circle").font(AppTypography.secondary).foregroundStyle(.secondary)
+                Label(L10n.text(message), systemImage: "exclamationmark.circle").font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 Spacer()
                 if state.current?.pendingAudioFiles.isEmpty == false {
-                    Button(L10n.text("继续转录")) { state.transcribe() }.disabled(state.locked || state.model == nil)
+                    Button(L10n.text("继续转录")) { state.transcribe() }.disabled(state.locked || !state.hasTranscriptionBackend)
                 }
                 Button(L10n.text("检查原轨…")) { recovering = true }.disabled(state.locked)
             }
@@ -661,7 +663,7 @@ struct MainView: View {
     @ViewBuilder
     private var recordingContent: some View {
         if !state.syncStatus.isEmpty { compactSyncFeedback }
-        if !state.speechModels.ready && state.current != nil && !missingMicrophone && !state.isViewingRecording { modelDownloadBanner }
+        if !state.speechModels.ready && state.activeCloudSpeechProvider == nil && state.current != nil && !missingMicrophone && !state.isViewingRecording { modelDownloadBanner }
         if missingMicrophone {
             Spacer(minLength: 0)
         } else if state.current == nil {
@@ -676,7 +678,7 @@ struct MainView: View {
                 Text(L10n.processingStatus(state.status)).lineLimit(1)
                 Spacer()
                 if state.current != nil { Text(L10n.text("\(state.text.count) 字符")) }
-            }.font(AppTypography.secondary).foregroundStyle(.secondary)
+            }.font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
         }
     }
 
@@ -685,14 +687,14 @@ struct MainView: View {
             Image(systemName: "arrow.down.circle.fill").font(.system(size: 16)).foregroundStyle(TalkTuckTheme.highlightInk)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.format("有新版本 {0} 可用。", release.displayVersion)).font(.system(size: 13, weight: .semibold))
-                Text(L10n.text("更新不会改动已有录音和资料。")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                Text(L10n.text("更新不会改动已有录音和资料。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
             Spacer(minLength: 8)
             Button(L10n.text("查看更新")) { NSWorkspace.shared.open(release.pageURL) }
             Button { dismissedUpdateTag = release.tag } label: {
                 Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
                     .frame(width: 22, height: 22).contentShape(Rectangle())
-            }.buttonStyle(.plain).foregroundStyle(.secondary)
+            }.buttonStyle(.plain).foregroundStyle(TalkTuckTheme.muted)
                 .accessibilityLabel(L10n.text("关闭更新提醒"))
                 .help(L10n.text("关闭更新提醒"))
         }
@@ -718,7 +720,7 @@ struct MainView: View {
     @ViewBuilder private var batchToolbar: some View {
         if batchMode {
             HStack(spacing: 12) {
-                Text(L10n.text("已选 \(batchIDs.count)")).foregroundStyle(.secondary)
+                Text(L10n.text("已选 \(batchIDs.count)")).foregroundStyle(TalkTuckTheme.muted)
                 Spacer(minLength: 0)
                 Button(L10n.text("全选当前")) { batchIDs = Set(visibleHistory.map(\.id)) }
                 Menu(L10n.text("移动到")) { organizeMenu(ids: batchIDs) }.disabled(batchIDs.isEmpty)
@@ -762,7 +764,7 @@ struct MainView: View {
                 .frame(width: 76, height: 76).background(TalkTuckTheme.recording.opacity(0.1), in: Circle())
             Text(L10n.text("未找到麦克风")).font(AppTypography.displayTitle(24))
             Text(L10n.text("无法检测到可用的麦克风设备。请连接麦克风，\n或选择其他音源，也可在系统设置中检查输入设备。"))
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .foregroundStyle(TalkTuckTheme.muted).multilineTextAlignment(.center)
             Button { state.recordingMode = .systemAudio; state.error = nil } label: {
                 recoveryChoice("录制系统声音", detail: "录制线上会议、视频或电脑播放的声音", symbol: "desktopcomputer")
             }.buttonStyle(.plain)
@@ -782,10 +784,10 @@ struct MainView: View {
                 .frame(width: 44, height: 44).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             VStack(alignment: .leading, spacing: 5) {
                 Text(L10n.text(title)).font(AppTypography.body.weight(.semibold))
-                Text(L10n.text(detail)).font(AppTypography.secondary).foregroundStyle(.secondary)
+                Text(L10n.text(detail)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
             Spacer()
-            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            Image(systemName: "chevron.right").foregroundStyle(TalkTuckTheme.muted)
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
@@ -908,9 +910,9 @@ struct MainView: View {
                         Button { state.cancel() } label: { Label(L10n.text([TranscriptPhase.diarizing, .aligning].contains(state.transcriptPhase) ? "取消分析" : "取消转录"), systemImage: "xmark.circle") }
                     } else {
                         Button { state.transcribe() } label: {
-                            Label(L10n.text(state.current?.pendingAudioFiles.isEmpty == false ? "继续转录" : (state.current?.text.isEmpty == true ? "开始转录" : "重新转写（本机）")), systemImage: "arrow.clockwise")
+                            Label(L10n.text(state.current?.pendingAudioFiles.isEmpty == false ? "继续转录" : (state.current?.text.isEmpty == true ? "开始转录" : "重新转写")), systemImage: "arrow.clockwise")
                         }
-                        .disabled(state.audio == nil || state.model == nil || state.locked || state.syncing || state.recording)
+                        .disabled(state.audio == nil || !state.hasTranscriptionBackend || state.locked || state.syncing || state.recording)
                     }
                     if state.current?.canRestoreTranscript == true {
                         Button {
@@ -974,7 +976,7 @@ struct MainView: View {
                 .shadow(color: .black.opacity(0.06), radius: 14, y: 8).padding(.bottom, 10)
             Text(L10n.text(state.history.isEmpty ? "开始你的第一段录音" : "开始一段新录音")).font(AppTypography.displayTitle(27))
             Text(L10n.text("会议、访谈、课程、灵感…\nTalkTuck 帮你录音、转写和整理，\n让重要的内容不再遗漏。"))
-                .font(.system(size: 14)).lineSpacing(9).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 8).padding(.bottom, 14)
+                .font(.system(size: 14)).lineSpacing(9).foregroundStyle(TalkTuckTheme.muted).multilineTextAlignment(.center).padding(.top, 8).padding(.bottom, 14)
             Button { state.toggleRecording() } label: {
                 Label(L10n.text(state.willDeferTranscription ? "先录音，稍后转录" : "开始录音"), systemImage: "mic").frame(maxWidth: .infinity)
             }
@@ -983,7 +985,7 @@ struct MainView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "slider.horizontal.3")
                     Text(L10n.text("录音设置"))
-                    Text(recordingConfigurationSummary).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(recordingConfigurationSummary).foregroundStyle(TalkTuckTheme.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Image(systemName: "chevron.down").font(.system(size: 10))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -995,7 +997,7 @@ struct MainView: View {
                 Button { state.recordingMode = .systemAudio; state.toggleRecording() } label: { homeChoice("录制系统声音", detail: "录制线上会议、视频\n或电脑播放的声音", symbol: "desktopcomputer") }.disabled(!state.canStartNewRecording)
             }
             .buttonStyle(.plain)
-            if !state.speechModels.ready { modelDownloadBanner.padding(.top, 4) }
+            if !state.speechModels.ready && state.activeCloudSpeechProvider == nil { modelDownloadBanner.padding(.top, 4) }
         }.padding(4)
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(targeted ? accent : .clear, lineWidth: 2))
             .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
@@ -1006,7 +1008,7 @@ struct MainView: View {
         VStack(spacing: 12) {
             Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(accent)
             Text(L10n.text(title)).font(AppTypography.body.weight(.medium))
-            Text(L10n.text(detail)).font(.system(size: 12)).lineSpacing(5).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            Text(L10n.text(detail)).font(.system(size: 12)).lineSpacing(5).foregroundStyle(TalkTuckTheme.muted).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, minHeight: 110).padding(.vertical, 22).padding(.horizontal, 10)
             .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
@@ -1098,9 +1100,9 @@ struct SyncReviewView: View {
                                 ScrollView { Text(state.syncReceipt).font(AppTypography.secondary).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(20) }.frame(width: 500, height: 280)
                             }
                     }
-                }.font(AppTypography.secondary).foregroundStyle(syncNeedsAttention ? Color.orange : state.remoteURL != nil ? Color.green : TalkTuckTheme.accent)
+                }.font(AppTypography.secondary).foregroundStyle(syncNeedsAttention ? TalkTuckTheme.warning : state.remoteURL != nil ? TalkTuckTheme.positive : TalkTuckTheme.accent)
                     .padding(17).frame(maxWidth: .infinity, alignment: .leading)
-                    .background((syncNeedsAttention ? Color.orange : state.remoteURL != nil ? Color.green : TalkTuckTheme.accent).opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                    .background((syncNeedsAttention ? TalkTuckTheme.warning : state.remoteURL != nil ? TalkTuckTheme.positive : TalkTuckTheme.accent).opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
             }
             if let feedback = state.syncFeedback {
                 HStack(alignment: .top, spacing: 12) {
@@ -1136,7 +1138,7 @@ struct SyncTargetStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Label(L10n.text(store.connected ? "已连接" : "尚未连接"), systemImage: store.connected ? "checkmark.circle.fill" : "link")
-            Text(L10n.text(store.targetDescription)).font(AppTypography.secondary).foregroundStyle(.secondary)
+            Text(L10n.text(store.targetDescription)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
         }
     }
 }

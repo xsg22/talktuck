@@ -92,7 +92,7 @@ struct TranscriptEventsStrip: View {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(Color.primary.opacity(0.06))
                                 .frame(width: 88, height: 88)
-                                .overlay(Image(systemName: "photo").font(.system(size: 22)).foregroundStyle(.secondary))
+                                .overlay(Image(systemName: "photo").font(.system(size: 22)).foregroundStyle(TalkTuckTheme.muted))
                         }
                     }
                     .buttonStyle(.plain)
@@ -112,7 +112,7 @@ struct TranscriptAudioRemovedFooter: View {
     var body: some View {
         Text(L10n.text("音频已删除"))
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Color(red: 0.82, green: 0.24, blue: 0.22))
+            .foregroundStyle(TalkTuckTheme.danger)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.top, 16)
             .padding(.bottom, 14)
@@ -148,14 +148,14 @@ struct RecordingHighlightsSheetMac: View {
             Divider()
             if highlights.isEmpty {
                 Text(L10n.text("暂无重点标记"))
-                    .font(AppTypography.body).foregroundStyle(.secondary)
+                    .font(AppTypography.body).foregroundStyle(TalkTuckTheme.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if audioRemoved {
                             Text(L10n.text("音频已删除，仅定位文字"))
-                                .font(AppTypography.secondary).foregroundStyle(.secondary)
+                                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 4)
                                 .accessibilityIdentifier("marker-sheet-audio-removed-note")

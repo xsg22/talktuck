@@ -41,14 +41,16 @@ enum SceneRenderer {
     final class Plate {
         let paper: [UInt8]
         let motion: [SceneMotion]
+        let dark: Bool
         let still: CGImage
 
-        init(paper: [UInt8], motion: [SceneMotion]) {
+        init(paper: [UInt8], motion: [SceneMotion], dark: Bool = false) {
             self.paper = paper
             self.motion = motion
+            self.dark = dark
             var ink = SceneInk(pixels: paper)
             ink.draw(motion, tick: 0)
-            self.still = SceneRenderer.makeImage(ink.pixels)
+            self.still = SceneRenderer.makeImage(ink.pixels, dark: dark)
         }
 
         func image(tick: Int, exposure: Int = 8) -> CGImage {
@@ -59,7 +61,7 @@ enum SceneRenderer {
             } else {
                 ink.draw(motion, tick: tick)
             }
-            return SceneRenderer.makeImage(ink.pixels)
+            return SceneRenderer.makeImage(ink.pixels, dark: dark)
         }
     }
 
@@ -69,8 +71,8 @@ enum SceneRenderer {
         return cache
     }()
 
-    static func plate(scene: LittleTDailyScene, seed: String, hasContent: Bool = true) -> Plate {
-        let key = "\(scene.mode.rawValue)|\(scene.tone.rawValue)|\(scene.weather.rawValue)|\(scene.horizon)|\(hasContent)|\(seed)" as NSString
+    static func plate(scene: LittleTDailyScene, seed: String, hasContent: Bool = true, dark: Bool = false) -> Plate {
+        let key = "\(scene.mode.rawValue)|\(scene.tone.rawValue)|\(scene.weather.rawValue)|\(scene.horizon)|\(hasContent)|\(dark)|\(seed)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
         var painter = ScenePainter(seed: seed)
         let paper = painter.paint(scene)
@@ -91,7 +93,7 @@ enum SceneRenderer {
                 painter.motion.append(scene.tone == .night ? .meteor : .visitor)
             }
         }
-        let plate = Plate(paper: paper, motion: painter.motion)
+        let plate = Plate(paper: paper, motion: painter.motion, dark: dark)
         cache.setObject(plate, forKey: key)
         return plate
     }
@@ -119,8 +121,36 @@ enum SceneRenderer {
         return out
     }
 
-    private static func makeImage(_ gray: [UInt8]) -> CGImage {
+    /// 暗色模式的「夜景曝光」：保持原来的 9 级明暗关系，把纸白与墨色整体压到低照度炭灰色阶，
+    /// 再略收中间调（gamma > 1），让夜空贴近卡面、山脊与公路的轮廓仍然分得开，
+    /// 避免白底像素画在深色界面里成为整页最亮的一块。
+    private static let darkPaper = (r: 60.0, g: 66.0, b: 62.0)
+    private static let darkInk = (r: 12.0, g: 16.0, b: 15.0)
+    private static let darkGamma = 1.45
+
+    private static func darkPixels(_ gray: [UInt8]) -> [UInt8] {
+        var out = [UInt8](repeating: 255, count: gray.count * 4)
+        let low = palette[palette.count - 1]
+        let high = palette[0]
+        for i in gray.indices {
+            let t = min(1, max(0, (Double(gray[i]) - low) / (high - low)))
+            let tone = pow(t, darkGamma)
+            out[i * 4] = UInt8(darkInk.r + tone * (darkPaper.r - darkInk.r))
+            out[i * 4 + 1] = UInt8(darkInk.g + tone * (darkPaper.g - darkInk.g))
+            out[i * 4 + 2] = UInt8(darkInk.b + tone * (darkPaper.b - darkInk.b))
+        }
+        return out
+    }
+
+    private static func makeImage(_ gray: [UInt8], dark: Bool = false) -> CGImage {
         // The immutable byte buffer is always exactly width × height, with no row padding.
+        if dark {
+            let provider = CGDataProvider(data: Data(darkPixels(gray)) as CFData)!
+            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                           bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                           provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        }
         let provider = CGDataProvider(data: Data(gray) as CFData)!
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
                        bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),

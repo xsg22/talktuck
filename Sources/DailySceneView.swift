@@ -38,18 +38,20 @@ struct DailySceneView: View {
     var cropRatio: CGFloat = 2
 
     @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = false
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     var body: some View {
         let animate = !reduceMotion && !lowPower
+        let dark = colorScheme == .dark
         Color.clear
             .aspectRatio(cropRatio, contentMode: .fit)
             .overlay(alignment: scene.mode == .train ? .bottom : .center) {
-                DailyPixelPrint(plate: SceneRenderer.plate(scene: scene, seed: seed, hasContent: hasContent),
+                DailyPixelPrint(plate: SceneRenderer.plate(scene: scene, seed: seed, hasContent: hasContent, dark: dark),
                                 day: detail ? seed : nil, active: visible && phase == .active, animate: animate)
-                    .id(seed)
+                    .id(seed + (dark ? "-dark" : "-light"))
                     .aspectRatio(2, contentMode: .fill)
             }
             .clipped()

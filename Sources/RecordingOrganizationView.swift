@@ -44,14 +44,14 @@ struct CollectionManager: View {
                 Button(L10n.text(editingID == nil ? "创建" : "保存名称"), action: save).disabled(state.locked || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if editingID != nil { Button(L10n.text("取消修改")) { editingID = nil; name = "" } }
             }
-            if !message.isEmpty { Text(L10n.text(message)).font(AppTypography.secondary).foregroundStyle(.orange) }
+            if !message.isEmpty { Text(L10n.text(message)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.warning) }
             ScrollView {
                 LazyVStack(spacing: 10) {
-                    if rows.isEmpty { Text(L10n.text("还没有分组")).foregroundStyle(.secondary).padding(30) }
+                    if rows.isEmpty { Text(L10n.text("还没有分组")).foregroundStyle(TalkTuckTheme.muted).padding(30) }
                     ForEach(rows) { row in
                         HStack {
-                            VStack(alignment:.leading) { Label(row.name, systemImage: "folder");Text(L10n.text(row.userId == nil ? "本机分组" : "账号分组")).font(.caption).foregroundStyle(.secondary) }.frame(maxWidth:.infinity,alignment:.leading)
-                            Text(L10n.text("\(state.history.filter { $0.groupID == row.id }.count) 条录音")).foregroundStyle(.secondary)
+                            VStack(alignment:.leading) { Label(row.name, systemImage: "folder");Text(L10n.text(row.userId == nil ? "本机分组" : "账号分组")).font(.caption).foregroundStyle(TalkTuckTheme.muted) }.frame(maxWidth:.infinity,alignment:.leading)
+                            Text(L10n.text("\(state.history.filter { $0.groupID == row.id }.count) 条录音")).foregroundStyle(TalkTuckTheme.muted)
                             Button(L10n.text("重命名")) { editingID = row.id; name = row.name }
                             Button(L10n.text("移除")) { removing = row }
                         }.padding(12).background(TalkTuckTheme.tabs, in: RoundedRectangle(cornerRadius: 8))

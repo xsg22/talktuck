@@ -48,11 +48,11 @@ struct TranscriptTimelineView: View {
             if !history && state.editingTranscript && !showingLive { fullEditor }
             else { timeline.padding(.top, showingLive ? 10 : 0) }
             if let record = state.current, !record.speakerAnalysisMessage.isEmpty, !showingLive && !history {
-                Text(L10n.text(record.speakerAnalysisMessage)).font(AppTypography.secondary).foregroundStyle(.secondary).lineLimit(3)
+                Text(L10n.text(record.speakerAnalysisMessage)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).lineLimit(3)
             }
             if !showingLive && !history && (state.current?.transcriptionEngine?.contains("paraformer-fallback") ?? false) {
                 Text(L10n.text("部分音频由本地备用模型识别，文字可能不准确，边界可能重复，请结合录音核对。"))
-                    .font(AppTypography.secondary).foregroundStyle(.secondary)
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
         }
         .contextMenu {
@@ -131,7 +131,7 @@ struct TranscriptTimelineView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(L10n.text(stageTitle)).font(AppTypography.body.weight(.medium))
                 if let detail = stageDetail {
-                    Text(L10n.text(detail)).font(AppTypography.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(L10n.text(detail)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 0)
@@ -176,14 +176,14 @@ struct TranscriptTimelineView: View {
                             finalRows
                             if selectedProcessing, state.transcriptPhase == .recognizing, let progress = state.offlineRecognitionProgress, !progress.preview.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    Text(L10n.text("识别预览，最终结果可能变化")).font(AppTypography.secondary).foregroundStyle(.secondary)
-                                    if progress.truncated { Text(L10n.text("部分预览文字已截断")).font(AppTypography.secondary).foregroundStyle(.secondary) }
+                                    Text(L10n.text("识别预览，最终结果可能变化")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                                    if progress.truncated { Text(L10n.text("部分预览文字已截断")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
                                     Text(progress.preview).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
                                 }.padding(.vertical, 12)
                             }
                             if selectedProcessing, let preview = state.finalizingPreview {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text(L10n.text("识别预览，最终结果可能变化")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                                    Text(L10n.text("识别预览，最终结果可能变化")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                                     Text(preview).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
                                 }.padding(.vertical, 12)
                             } else if showingLive { currentLiveRows }
@@ -270,7 +270,7 @@ struct TranscriptTimelineView: View {
                                         .disabled(!state.canPlayTranscriptParagraph(group.combined)).help(L10n.text("播放合并片段，结束后自动暂停"))
                                 } else { Color.clear.frame(width: 46, height: 24) }
                                 Text(Set(group.paragraphs.map { Set($0.speakerIDs) }).count > 1 ? L10n.text("发言人需核对") : record.displayParagraphSpeaker(group.combined))
-                                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                                    .font(.system(size: 12, weight: .medium)).foregroundStyle(TalkTuckTheme.muted)
                                     .frame(width: 104, alignment: .leading).padding(.top, 4)
                                 VStack(alignment: .leading, spacing: 8) {
                                     Button { state.playReadingGroup(group.id) } label: {
@@ -296,7 +296,7 @@ struct TranscriptTimelineView: View {
             }
         } else if !state.text.isEmpty {
             VStack(alignment: .leading, spacing: 7) {
-                if showingLive { Text(L10n.text("已有定稿")).font(AppTypography.secondary).foregroundStyle(.secondary) }
+                if showingLive { Text(L10n.text("已有定稿")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
                 TranscriptMatch.highlighted(state.text, query: state.search).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
                 if let record = state.current, !record.recordingEvents.isEmpty {
                     TranscriptEventsStrip(state: state, events: record.recordingEvents.sorted { $0.timeMs < $1.timeMs }, record: record,
@@ -306,10 +306,10 @@ struct TranscriptTimelineView: View {
                     Text(L10n.text(record.canRestoreTranscript
                         ? "正文已改写，原分段已隐藏。可在更多菜单中对比并恢复上一版。"
                         : "全文已编辑，旧的发言人分段未同步；可重新转录生成新分段。"))
-                        .font(AppTypography.secondary).foregroundStyle(.secondary)
+                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 }
             }
-        } else if !showingLive { Text(L10n.text("录音或导入音频后，转录正文会显示在这里。")).font(AppTypography.body).foregroundStyle(.secondary).padding(.vertical, 18) }
+        } else if !showingLive { Text(L10n.text("录音或导入音频后，转录正文会显示在这里。")).font(AppTypography.body).foregroundStyle(TalkTuckTheme.muted).padding(.vertical, 18) }
     }
     private func paragraphRow(_ paragraph: TranscriptParagraph, record: MeetingRecord, events: [MeetingRecordingEvent] = []) -> some View {
         HStack(alignment: .top, spacing: 12) {
@@ -319,10 +319,10 @@ struct TranscriptTimelineView: View {
                     .frame(width: 54, height: 24).contentShape(Rectangle())
                     .disabled(!state.canPlayTranscriptParagraph(paragraph))
                     .help(L10n.text(paragraph.timingEstimated == true ? "时间戳为按上下文估算，点击播放估算片段" : "播放这一段，结束后自动暂停"))
-            } else { Text(L10n.text("待对齐")).font(AppTypography.secondary).foregroundStyle(.secondary).frame(width: 54, height: 24) }
+            } else { Text(L10n.text("待对齐")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).frame(width: 54, height: 24) }
             Group {
                 if let id = paragraph.speakerIDs.first, paragraph.speakerIDs.count == 1 { speakerMenu(id, record: record) }
-                else { Text(record.displayParagraphSpeaker(paragraph)).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).padding(.top, 4) }
+                else { Text(record.displayParagraphSpeaker(paragraph)).font(.system(size: 12, weight: .medium)).foregroundStyle(TalkTuckTheme.muted).padding(.top, 4) }
             }.frame(width: 104, alignment: .leading)
             VStack(alignment: .leading, spacing: 8) {
                 Group {
@@ -385,42 +385,42 @@ struct TranscriptTimelineView: View {
     @ViewBuilder private var currentLiveRows: some View {
         if !state.liveRefinementCaption.isEmpty {
             Label(L10n.text(state.liveRefinementCaption), systemImage: state.liveRefinementIssue == nil ? "text.badge.checkmark" : "exclamationmark.triangle")
-                .font(AppTypography.secondary).foregroundStyle(state.liveRefinementIssue == nil ? Color.secondary : Color.orange)
+                .font(AppTypography.secondary).foregroundStyle(state.liveRefinementIssue == nil ? TalkTuckTheme.muted : TalkTuckTheme.warning)
         }
-        if !state.text.isEmpty { Divider(); Text(L10n.text("本次实时识别 · 未定稿")).font(AppTypography.secondary).foregroundStyle(.secondary) }
+        if !state.text.isEmpty { Divider(); Text(L10n.text("本次实时识别 · 未定稿")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
         ForEach(state.recordingLiveUtterances) { row in liveRow(row) }
         if !state.displayedLivePartial.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text(L10n.text("正在识别 · 可能修订")).font(AppTypography.secondary).foregroundStyle(.secondary)
-                Text(state.displayedLivePartial).font(AppTypography.transcript).lineSpacing(7).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(L10n.text("正在识别 · 可能修订")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                Text(state.displayedLivePartial).font(AppTypography.transcript).lineSpacing(7).foregroundStyle(TalkTuckTheme.muted).textSelection(.enabled)
             }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(accent.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
         } else if state.recordingLiveUtterances.isEmpty {
-            Text(L10n.text(state.liveStatus.isEmpty ? "等待语音，识别文字会持续出现…" : state.liveStatus)).font(AppTypography.body).foregroundStyle(.secondary).padding(.vertical, 12)
+            Text(L10n.text(state.liveStatus.isEmpty ? "等待语音，识别文字会持续出现…" : state.liveStatus)).font(AppTypography.body).foregroundStyle(TalkTuckTheme.muted).padding(.vertical, 12)
         }
     }
     @ViewBuilder private var historyRows: some View {
-        Text(L10n.text("录音时的识别记录 · 未定稿，不用于导出和同步")).font(AppTypography.secondary).foregroundStyle(.secondary)
+        Text(L10n.text("录音时的识别记录 · 未定稿，不用于导出和同步")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
         if let record = state.current, !record.liveUtterances.isEmpty {
             if !record.legacyLiveText.isEmpty {
-                Text(L10n.text("之前的实时记录")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                Text(L10n.text("之前的实时记录")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 Text(record.legacyLiveText).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
                 Divider()
             }
             ForEach(record.liveUtterances) { row in liveRow(row) }
-            if selectedRecording && !state.displayedLivePartial.isEmpty { Text(state.displayedLivePartial).font(AppTypography.transcript).foregroundStyle(.secondary) }
+            if selectedRecording && !state.displayedLivePartial.isEmpty { Text(state.displayedLivePartial).font(AppTypography.transcript).foregroundStyle(TalkTuckTheme.muted) }
         } else {
             Text(state.displayedLiveText.isEmpty ? L10n.text("这条录音没有实时识别历史。") : state.displayedLiveText).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
         }
     }
     private func liveRow(_ row: LiveUtterance) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(clock(row.start)).font(AppTypography.secondary.monospacedDigit()).foregroundStyle(.secondary)
+            Text(clock(row.start)).font(AppTypography.secondary.monospacedDigit()).foregroundStyle(TalkTuckTheme.muted)
             Text(row.text).font(AppTypography.transcript).lineSpacing(7).textSelection(.enabled)
         }
     }
     private var fullEditor: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.text("段内纠错保留时间和发言人。跨段改写的部分可能需要重新对齐。")).font(AppTypography.secondary).foregroundStyle(.secondary)
+            Text(L10n.text("段内纠错保留时间和发言人。跨段改写的部分可能需要重新对齐。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             TextEditor(text: $state.text).font(AppTypography.transcript).lineSpacing(7)
                 .scrollContentBackground(.hidden).disabled(state.locked).onChange(of: state.text) { state.scheduleSave() }
         }
@@ -483,7 +483,7 @@ struct TranscriptParagraphEditor: View {
                 }
             if let option = suggestions.first(where: { draft.contains($0.original) }) {
                 HStack(spacing: 10) {
-                    Text(L10n.text("可能的专名，请核对")).font(AppTypography.secondary).foregroundStyle(.secondary)
+                    Text(L10n.text("可能的专名，请核对")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                     Button {
                         if let range = draft.range(of: option.original) {
                             draft.replaceSubrange(range, with: option.replacement)
@@ -511,18 +511,18 @@ struct TranscriptParagraphEditor: View {
                     if keepPair {
                         HStack {
                             TextField(L10n.text("原写法"), text: $originalWord)
-                            Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                            Image(systemName: "arrow.right").foregroundStyle(TalkTuckTheme.muted)
                             TextField(L10n.text("正确写法"), text: $correctedWord)
                         }.textFieldStyle(.roundedBorder)
                         Text(L10n.text(validPair ? "正确写法加入个人热词并按设置同步。纠错关系仅保存在本机。" : "请各填入修改前后的一个专名，原写法不能是已确认热词。"))
-                            .font(AppTypography.secondary).foregroundStyle(.secondary)
+                            .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                     }
                 }
             }
             if failed { TalkTuckInfo(text: L10n.text("尚未保存，输入仍保留，请重试。"), warning: true) }
             HStack {
                 if let start = paragraph.start, let end = paragraph.end {
-                    Text(String(format: "%02d:%02d—%02d:%02d", Int(start) / 60, Int(start) % 60, Int(end) / 60, Int(end) % 60) + (speakerName.isEmpty ? "" : " · " + speakerName)).font(AppTypography.secondary).foregroundStyle(.secondary)
+                    Text(String(format: "%02d:%02d—%02d:%02d", Int(start) / 60, Int(start) % 60, Int(end) / 60, Int(end) % 60) + (speakerName.isEmpty ? "" : " · " + speakerName)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 }
                 Spacer()
                 if draft != paragraph.text {
@@ -576,7 +576,7 @@ struct TranscriptComparison: View {
                 column("上一版", previous.text)
             }
             HStack {
-                Text(L10n.text("恢复后，当前版本会保留为上一版。")).foregroundStyle(.secondary)
+                Text(L10n.text("恢复后，当前版本会保留为上一版。")).foregroundStyle(TalkTuckTheme.muted)
                 Spacer()
                 Button(L10n.text("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(L10n.text("恢复上一版"), action: restore).buttonStyle(.borderedProminent)

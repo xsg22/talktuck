@@ -67,6 +67,13 @@ enum MeetingRecordingAppend {
                 for rowIndex in rows.indices {
                     rows[rowIndex].audioFile = files[index]
                     rows[rowIndex].applyAudioOffset(offset)
+                    // 云端转写可直接带回说话人标签；沿用本机发言人分析的 file:raw 命名空间。
+                    if !rows[rowIndex].speakerIDs.isEmpty {
+                        rows[rowIndex].speakerIDs = rows[rowIndex].speakerIDs.map { files[index] + ":" + $0 }
+                        for speaker in rows[rowIndex].speakerIDs where record.speakerNames[speaker] == nil {
+                            record.speakerNames[speaker] = "发言人 \(record.speakerNames.count + 1)"
+                        }
+                    }
                 }
                 rows[0].separator = prefix + rows[0].separator
                 paragraphs += rows

@@ -54,12 +54,12 @@ struct RecordingLibraryRow: View {
                         .font(.system(size: 12)).lineLimit(2).multilineTextAlignment(.leading)
                 }
                 if let label = record.lanTranscriptionLabel {
-                    Text(L10n.format("上次同步：{0}", L10n.text(label))).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(L10n.format("上次同步：{0}", L10n.text(label))).font(.system(size: 11)).foregroundStyle(TalkTuckTheme.muted)
                 }
             }
             Spacer(minLength: 0)
             if record.isStarred {
-                Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(TalkTuckTheme.highlightInk).padding(.top, 3)
+                Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(TalkTuckTheme.highlightInk).padding(.top, 3)
             }
         }
         .frame(minHeight: 50, alignment: .top).padding(.horizontal, 11).padding(.vertical, 9)
