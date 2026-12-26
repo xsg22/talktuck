@@ -43,6 +43,7 @@ struct ModelDownloadPlan: Sendable {
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let client = ModelRangeClient(configuration: .ephemeral)
         defer { client.invalidate() }
+        let rater = ModelSourceRater()
         var completed: Int64 = 0
         for (index, file) in files.enumerated() {
             try Task.checkCancellation()
@@ -68,7 +69,7 @@ struct ModelDownloadPlan: Sendable {
                     try Task.checkCancellation()
                     if sources.isEmpty {
                         progress(.init(phase: .connecting, bytes: completed + written, fileIndex: context.0, fileCount: context.1))
-                        sources = await Self.rankedSources(file.urls.filter { !banned.contains($0) }, file: file, offset: written)
+                        sources = await rater.rank(file.urls.filter { !banned.contains($0) }, file: file, offset: written)
                         try Task.checkCancellation()
                         guard !sources.isEmpty else {
                             try? fm.removeItem(at: partial)
@@ -98,37 +99,6 @@ struct ModelDownloadPlan: Sendable {
             try fm.moveItem(at: partial, to: destination)
             completed += file.bytes
         }
-    }
-
-    /// 并发探测各来源下载同一个小片段的速度，按耗时排序；失败来源排到最后并被跳过。
-    static func rankedSources(_ candidates: [URL], file: ModelDownloadFile, offset: Int64) async -> [URL] {
-        let unique = candidates.reduce(into: [URL]()) { result, url in
-            if !result.contains(url) { result.append(url) }
-        }
-        guard unique.count > 1 else { return unique }
-        let probeLength = min(262_144, max(1, file.bytes - min(offset, max(0, file.bytes - 1))))
-        let range = ModelByteRange(offset: min(offset, max(0, file.bytes - probeLength)), length: probeLength, total: file.bytes)
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForResource = 8
-        let client = ModelRangeClient(configuration: config)
-        defer { client.invalidate() }
-        let scores = await withTaskGroup(of: (Int, TimeInterval).self) { group in
-            for (index, url) in unique.enumerated() {
-                group.addTask {
-                    let start = ProcessInfo.processInfo.systemUptime
-                    do {
-                        _ = try await client.fetch(range, from: url, timeout: 8)
-                        return (index, ProcessInfo.processInfo.systemUptime - start)
-                    } catch {
-                        return (index, .infinity)
-                    }
-                }
-            }
-            var scores: [(Int, TimeInterval)] = []
-            for await score in group { scores.append(score) }
-            return scores
-        }
-        return scores.sorted { ($0.1, $0.0) < ($1.1, $1.0) }.map { unique[$0.0] }
     }
 
     /// 下载下一段（最多 16 MB），失败时自动尝试下一个来源，返回真正成功的来源。
@@ -241,6 +211,17 @@ final class ModelRangeClient: NSObject, URLSessionDataDelegate, @unchecked Senda
         request.setValue("bytes=\(range.bounds)", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         let task = session.dataTask(with: request)
+        // URLSession 的 timeoutIntervalForResource 对"TCP 连不上也不回 RST"的源（比如国内直连 huggingface.co）
+        // 不会按时触发，曾经让整轮下载卡在第一个文件。这里加一个硬性看门狗，到点直接取消这条请求。
+        let watchdog = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((timeout + 1) * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.lock.lock()
+            let pending = self.transfers[task.taskIdentifier] != nil
+            self.lock.unlock()
+            if pending { task.cancel() }
+        }
+        defer { watchdog.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 lock.lock()
@@ -316,5 +297,72 @@ final class ModelRangeClient: NSObject, URLSessionDataDelegate, @unchecked Senda
         } else {
             transfer.continuation.resume(throwing: OptionalModelError.message("模型下载不完整，已保留进度待续传。"))
         }
+    }
+}
+
+/// 一轮下载内复用测速结果：同一个源只探测一次。
+/// 国内直连 huggingface.co 常见"连不上、也不回错误"，每个文件都重新探测会平白多等十几次超时。
+final class ModelSourceRater: @unchecked Sendable {
+    private let lock = NSLock()
+    private var scores: [String: TimeInterval] = [:]
+
+    func rank(_ candidates: [URL], file: ModelDownloadFile, offset: Int64) async -> [URL] {
+        let unique = candidates.reduce(into: [URL]()) { result, url in
+            if !result.contains(url) { result.append(url) }
+        }
+        guard unique.count > 1 else { return unique }
+        lock.lock()
+        var known: [(URL, TimeInterval)] = unique.compactMap { url in
+            scores[Self.key(url)].map { (url, $0) }
+        }
+        lock.unlock()
+        let unknown = unique.filter { url in !known.contains { $0.0 == url } }
+        if !unknown.isEmpty {
+            let measured = await Self.probe(unknown, file: file, offset: offset)
+            lock.lock()
+            for (url, score) in measured { scores[Self.key(url)] = score }
+            lock.unlock()
+            known.append(contentsOf: measured)
+        }
+        let order = Dictionary(uniqueKeysWithValues: unique.enumerated().map { ($1.absoluteString, $0) })
+        return known.sorted { lhs, rhs in
+            if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
+            return (order[lhs.0.absoluteString] ?? 0) < (order[rhs.0.absoluteString] ?? 0)
+        }.map { $0.0 }
+    }
+
+    /// 测速结论按主机名复用：同一台 CDN 换了文件也不会变快。
+    private static func key(_ url: URL) -> String { url.host ?? url.absoluteString }
+
+    private static func probe(_ urls: [URL], file: ModelDownloadFile, offset: Int64) async -> [(URL, TimeInterval)] {
+        let probeLength = min(262_144, max(1, file.bytes - min(offset, max(0, file.bytes - 1))))
+        let range = ModelByteRange(offset: min(offset, max(0, file.bytes - probeLength)), length: probeLength, total: file.bytes)
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 8
+        let client = ModelRangeClient(configuration: config)
+        defer { client.invalidate() }
+        return await withTaskGroup(of: (URL, TimeInterval).self) { group in
+            for url in urls {
+                group.addTask {
+                    let start = ProcessInfo.processInfo.systemUptime
+                    do {
+                        _ = try await client.fetch(range, from: url, timeout: 8)
+                        return (url, ProcessInfo.processInfo.systemUptime - start)
+                    } catch {
+                        return (url, .infinity)
+                    }
+                }
+            }
+            var scores: [(URL, TimeInterval)] = []
+            for await score in group { scores.append(score) }
+            return scores
+        }
+    }
+}
+
+extension ModelDownloadPlan {
+    /// 兼容入口：单次排序，不复用测速结果。
+    static func rankedSources(_ candidates: [URL], file: ModelDownloadFile, offset: Int64) async -> [URL] {
+        await ModelSourceRater().rank(candidates, file: file, offset: offset)
     }
 }
