@@ -340,9 +340,17 @@ enum CloudSpeechProbe {
                 guard let sourceBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: frames) else { throw CloudSpeechProbeError.response }
                 try input.read(into: sourceBuffer, frameCount: frames)
                 guard sourceBuffer.frameLength > 0 else { break }
-                let capacity = AVAudioFrameCount(Double(sourceBuffer.frameLength) * outputFormat.sampleRate / inputFormat.sampleRate) + 32
+                let capacity = AVAudioFrameCount(ceil(Double(sourceBuffer.frameLength) * outputFormat.sampleRate / inputFormat.sampleRate)) + 512
                 guard let converted = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { throw CloudSpeechProbeError.response }
-                try converter.convert(to: converted, from: sourceBuffer)
+                var supplied = false
+                var conversionError: NSError?
+                let status = converter.convert(to: converted, error: &conversionError) { _, inputStatus in
+                    if supplied { inputStatus.pointee = .noDataNow; return nil }
+                    supplied = true
+                    inputStatus.pointee = .haveData
+                    return sourceBuffer
+                }
+                guard status != .error, conversionError == nil else { throw CloudSpeechProbeError.response }
                 if converted.frameLength > 0 { try output.write(from: converted) }
             }
             let size = (try? target.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0

@@ -43,15 +43,27 @@ import Foundation
               let converter = AVAudioConverter(from: format, to: target) else {
             error = L10n.text("麦克风不可用，请检查输入设备。"); phase = .idle; return
         }
+        converter.primeMethod = .none
+        converter.downmix = true
         buffer.reset()
         seconds = 0; marks = []
         let buffer = self.buffer
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] incoming, _ in
-            let capacity = AVAudioFrameCount(Double(incoming.frameLength) * 16_000 / format.sampleRate) + 128
+            guard incoming.frameLength > 0 else { return }
+            // 实时流式重采样必须用带输入回调的 convert(to:error:withInputFrom:)；
+            // 简单版 convert(to:from:) 既不允许采样率转换，输出容量偏小时还会触发 Objective-C 断言直接崩溃。
+            let capacity = AVAudioFrameCount(ceil(Double(incoming.frameLength) * target.sampleRate / format.sampleRate)) + 512
             guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
-            do { try converter.convert(to: output, from: incoming) }
-            catch { return }
-            guard let channel = output.floatChannelData?[0], output.frameLength > 0 else { return }
+            var supplied = false
+            var conversionError: NSError?
+            let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
+                if supplied { inputStatus.pointee = .noDataNow; return nil }
+                supplied = true
+                inputStatus.pointee = .haveData
+                return incoming
+            }
+            guard status != .error, conversionError == nil,
+                  let channel = output.floatChannelData?[0], output.frameLength > 0 else { return }
             let values = Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
             buffer.append(values)
             let peak = values.reduce(Float.zero) { max($0, abs($1)) }
