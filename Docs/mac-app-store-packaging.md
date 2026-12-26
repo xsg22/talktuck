@@ -17,6 +17,8 @@ python3 Scripts/mac-appstore-package.py \
 
 版本和构建号须自行确认 App Store Connect 尚未使用；输出目录必须是外接盘 `Codex` 下尚不存在的目录，不覆盖旧包。源码采用当前 Git 提交的快照，已跟踪文件有未提交改动时停止；未跟踪文件不会打进构建。如需在工作区存在其他任务的未提交改动时明确只构建 HEAD，可加 `--use-committed-head`；这些改动不会进入包，清单与摘要会记录排除情况。依赖缓存默认位于外接盘的 `Codex/talktuck/mas-dependency-cache/`，可用 `--cache-root` 指定专用外接盘目录。脚本对缓存加锁，同一缓存的并发打包会安全退出。Qwen 运行时按输入摘要复用；依赖有变化时重新构建。Swift 编译子进程因外接盘临时目录不兼容使用系统临时目录，其余可指定的构建和缓存仍使用外接盘。
 
+描述文件默认从本机已安装的 Mac App Store 描述文件中自动选择：要求 `Platform` 包含 `OSX`、Team 与签名证书一致、`com.apple.application-identifier` 为 `<TEAMID>.com.talktuck.app`、无设备白名单且未过期。也可用 `--provisioning-profile <path>` 显式指定。找不到合格描述文件时脚本会在创建输出目录前停止；描述文件本身不应提交到仓库。
+
 控制台只显示摘要；完整日志、来源和 SHA-256 在任务目录的 `evidence/`，安装包及校验文件在 `deliverables/`。成功后自动清理本次 `build/`、`tmp/` 并记录路径；`--keep-build` 可保留中间文件用于排查。失败时保留现场供检查。日志、交付包及依赖缓存保留；其他历史包按项目约定单独核对。
 
 ## 以现有 App 生成候选
@@ -25,7 +27,7 @@ python3 Scripts/mac-appstore-package.py \
 
 ## 上传与限制
 
-通过 Transporter 手动选择生成的 `.pkg`；账户登录、出口合规、地区、版本资料和最终提审由有权限的人在 App Store Connect 核对。包未嵌入 provisioning profile，Apple 会提示 90889，不能用于 TestFlight；本脚本暂不支持生成或校验商店描述文件。签名包含沙盒、麦克风、网络客户端、网络服务端和用户选择文件读写权限；网络服务端为现有局域网接收功能准备，实际局域网接收仍需在最终沙盒版本中验收。上线前需对最终版本做功能和沙盒验证，并核对模型许可及商店声明。
+通过 Transporter 手动选择生成的 `.pkg`；账户登录、出口合规、地区、版本资料和最终提审由有权限的人在 App Store Connect 核对。脚本会把 Mac App Store 描述文件嵌入 `TalkTuck.app/Contents/embedded.provisionprofile`，在主应用签名权限中加入 `com.apple.application-identifier` 与 `com.apple.developer.team-identifier`，并在签名后和 PKG 解包后校验描述文件、权限和签名，`evidence/manifest.json` 记录 `profile_embedded: true` 与 `testflight_eligible: true`。这解决上传后缺少描述文件导致的 ITMS-90889；上传后仍需在 App Store Connect 确认构建处理完成并可用于 TestFlight。签名包含沙盒、麦克风、网络客户端、网络服务端和用户选择文件读写权限；网络服务端为现有局域网接收功能准备，实际局域网接收仍需在最终沙盒版本中验收。上线前需对最终版本做功能和沙盒验证，并核对模型许可及商店声明。
 
 也可在已有 App Store Connect API 密钥时使用命令行上传，避免操作 Transporter：
 

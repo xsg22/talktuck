@@ -3,6 +3,9 @@
 import argparse, datetime, fcntl, hashlib, json, os, pathlib, plistlib, re, shutil, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUNDLE_ID = 'com.talktuck.app'
+PROFILE_DIRS = (pathlib.Path.home()/'Library/MobileDevice/Provisioning Profiles',
+                pathlib.Path.home()/'Library/Developer/Xcode/UserData/Provisioning Profiles')
 MAGIC = {b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca'}
 HELPERS = ('Contents/MacOS/talktuck', 'Contents/Resources/Accounts/dws',
            'Contents/Resources/Integrations/lark-cli', 'Contents/Resources/Engine/ASR/paraformer-live',
@@ -11,6 +14,77 @@ HELPERS = ('Contents/MacOS/talktuck', 'Contents/Resources/Accounts/dws',
 def run(args, **kw):
     return subprocess.run([str(x) for x in args], check=True, **kw)
 
+def read_provisioning_profile(path):
+    blob = path.read_bytes()
+    decoded = subprocess.check_output(['security','cms','-D','-i',str(path)], stderr=subprocess.DEVNULL)
+    profile = plistlib.loads(decoded)
+    if not isinstance(profile, dict) or not isinstance(profile.get('Entitlements'), dict):
+        raise ValueError('not a provisioning profile plist')
+    return blob, profile
+
+def provisioning_profile_problem(profile, team_id, now):
+    if 'OSX' not in (profile.get('Platform') or []): return 'not a macOS profile'
+    if team_id not in (profile.get('TeamIdentifier') or []): return 'team mismatch'
+    ent = profile.get('Entitlements') or {}
+    expected = f'{team_id}.{BUNDLE_ID}'
+    if ent.get('com.apple.application-identifier') != expected: return 'application identifier mismatch'
+    if ent.get('com.apple.developer.team-identifier') not in (None, team_id): return 'entitlement team mismatch'
+    if profile.get('ProvisionedDevices') or ent.get('get-task-allow') is True: return 'development or ad hoc profile'
+    if 'Store' not in (profile.get('Name') or ''): return 'not a Mac App Store distribution profile'
+    expires = profile.get('ExpirationDate')
+    if not isinstance(expires, datetime.datetime): return 'missing expiration date'
+    if expires.tzinfo is None: expires = expires.replace(tzinfo=datetime.timezone.utc)
+    if expires <= now: return 'expired'
+    return None
+
+def load_provisioning_profile(explicit, team_id):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if explicit:
+        candidates = [explicit.expanduser().resolve()]
+        if not candidates[0].is_file(): raise ValueError(f'Provisioning profile not found: {candidates[0]}')
+    else:
+        candidates = sorted({p.resolve() for directory in PROFILE_DIRS if directory.is_dir()
+                             for p in directory.iterdir() if p.is_file()})
+    valid = []; problems = []
+    for path in candidates:
+        try:
+            blob, profile = read_provisioning_profile(path)
+        except (OSError, subprocess.CalledProcessError, ValueError, plistlib.InvalidFileException) as exc:
+            if explicit: raise ValueError(f'Cannot read provisioning profile {path}: {exc}')
+            continue
+        problem = provisioning_profile_problem(profile, team_id, now)
+        if problem:
+            problems.append(f'{path.name}: {problem}')
+            if explicit: raise ValueError(f'Provisioning profile mismatch for {BUNDLE_ID} / team {team_id}: {problem}')
+            continue
+        expires = profile['ExpirationDate']
+        if expires.tzinfo is None: expires = expires.replace(tzinfo=datetime.timezone.utc)
+        valid.append((expires, blob, profile))
+    if not valid:
+        detail = '; '.join(problems[:5]) or 'no provisioning profiles installed'
+        raise ValueError(f'No usable Mac App Store provisioning profile for {BUNDLE_ID} / team {team_id}: {detail}; pass --provisioning-profile')
+    expires, blob, profile = max(valid, key=lambda item: item[0])
+    ent = profile['Entitlements']
+    return {'bytes':blob, 'name':profile.get('Name',''), 'uuid':profile.get('UUID',''), 'team_id':team_id,
+            'application_identifier':ent['com.apple.application-identifier'],
+            'expires':expires.astimezone(datetime.timezone.utc).isoformat().replace('+00:00','Z')}
+
+def verify_embedded_profile(app, profile):
+    embedded = app/'Contents/embedded.provisionprofile'
+    if not embedded.is_file(): raise ValueError('Missing Contents/embedded.provisionprofile')
+    if embedded.read_bytes() != profile['bytes']:
+        raise ValueError('Embedded provisioning profile differs from the selected profile')
+    entitlements = plistlib.loads(subprocess.check_output(
+        ['codesign','-d','--entitlements',':-',str(app)], stderr=subprocess.DEVNULL))
+    expected = {'com.apple.application-identifier':profile['application_identifier'],
+                'com.apple.developer.team-identifier':profile['team_id'],
+                'com.apple.security.app-sandbox':True, 'com.apple.security.device.audio-input':True,
+                'com.apple.security.network.client':True, 'com.apple.security.network.server':True,
+                'com.apple.security.files.user-selected.read-write':True}
+    for key, value in expected.items():
+        if entitlements.get(key) != value:
+            raise ValueError(f'Entitlement mismatch in app signature: {key}')
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--version', required=True, help='App Store version, e.g. 1.0')
@@ -18,6 +92,7 @@ def main():
     p.add_argument('--output-root', required=True, type=pathlib.Path, help='new task directory below external Codex directory')
     p.add_argument('--app-identity', default=os.environ.get('TALKTUCK_MAS_APP_IDENTITY'), help='Apple Distribution signing identity (or TALKTUCK_MAS_APP_IDENTITY)')
     p.add_argument('--installer-identity', default=os.environ.get('TALKTUCK_MAS_INSTALLER_IDENTITY'), help='Installer identity (or TALKTUCK_MAS_INSTALLER_IDENTITY)')
+    p.add_argument('--provisioning-profile', type=pathlib.Path, help='Mac App Store distribution provisioning profile (default: auto-detect installed profile for com.talktuck.app)')
     p.add_argument('--python', default='python3', help='Python 3.12 for source build')
     p.add_argument('--cache-root', type=pathlib.Path, help='dedicated external persistent dependency cache')
     p.add_argument('--from-app', type=pathlib.Path, help='package an existing candidate; provenance is unverified')
@@ -31,6 +106,10 @@ def main():
     installer_team = re.search(r'^3rd Party Mac Developer Installer: .+ \(([A-Z0-9]{10})\)$', a.installer_identity)
     if not app_team or not installer_team or app_team.group(1) != installer_team.group(1):
         p.error('App and installer identities must be distribution identities from the same team')
+    try:
+        profile = load_provisioning_profile(a.provisioning_profile, app_team.group(1))
+    except ValueError as exc:
+        p.error(str(exc))
     # Never silently fall back to the system disk or overwrite an earlier run.
     matches=[]
     for candidate in pathlib.Path('/Volumes').iterdir():
@@ -108,9 +187,12 @@ def main():
             for resource in ('Contents/Resources/AppIcon.icns', 'Contents/Resources/Assets.car',
                              'Contents/Resources/ASRModels.json', 'Contents/Resources/VoiceprintModels.json', 'Contents/Resources/Engine/ASR/qwen-asr'):
                 if not (app/resource).is_file(): raise ValueError('Missing required app resource: '+resource)
-            if (app/'Contents/embedded.provisionprofile').exists():
-                raise ValueError('Existing provisioning profile is unsupported; use an app without a profile')
-            main_ent = {'com.apple.security.app-sandbox':True,'com.apple.security.device.audio-input':True,
+            profile_target = app/'Contents/embedded.provisionprofile'
+            profile_target.write_bytes(profile['bytes'])
+            profile_target.chmod(0o644)
+            main_ent = {'com.apple.application-identifier':profile['application_identifier'],
+                        'com.apple.developer.team-identifier':profile['team_id'],
+                        'com.apple.security.app-sandbox':True,'com.apple.security.device.audio-input':True,
                         'com.apple.security.network.client':True,'com.apple.security.network.server':True,
                         'com.apple.security.files.user-selected.read-write':True}
             inherit = {'com.apple.security.app-sandbox':True,'com.apple.security.inherit':True}
@@ -133,6 +215,7 @@ def main():
             for f in sorted(frameworks,key=lambda x:len(x.parts),reverse=True): cmd(['codesign','--force','--sign',a.app_identity,f])
             cmd(['codesign','--force','--sign',a.app_identity,'--entitlements',root/'tmp/main.plist',app])
             cmd(['codesign','--verify','--deep','--strict','--verbose=2',app])
+            verify_embedded_profile(app, profile)
             cmd([sys.executable, ROOT/'Scripts/check-appstore-symbols.py',app])
             pkg=root/'deliverables'/f'TalkTuck-MacAppStore-{a.version}-{a.build}.pkg'
             cmd(['productbuild','--component',app,'/Applications','--sign',a.installer_identity,pkg])
@@ -143,6 +226,7 @@ def main():
             if len(payload_apps) != 1: raise ValueError('Package must contain exactly one TalkTuck.app')
             packaged = payload_apps[0]
             cmd(['codesign','--verify','--deep','--strict',packaged])
+            verify_embedded_profile(packaged, profile)
             with (packaged/'Contents/Info.plist').open('rb') as f: package_info = plistlib.load(f)
             if any(package_info.get(k) != values[k] for k in ('CFBundleIdentifier','CFBundleShortVersionString','CFBundleVersion')):
                 raise ValueError('Package metadata does not match the signed app')
@@ -155,8 +239,11 @@ def main():
                 for chunk in iter(lambda: stream.read(1024*1024), b''): h.update(chunk)
             sha=h.hexdigest()
             (pkg.parent/(pkg.name+'.sha256')).write_text(f'{sha}  {pkg.name}\n')
-            manifest={'version':a.version,'build':a.build,'bundle_id':'com.talktuck.app','package':str(pkg),'sha256':sha,
-                      'provenance':provenance,'profile_embedded':False,'testflight_eligible':False,
+            manifest={'version':a.version,'build':a.build,'bundle_id':BUNDLE_ID,'package':str(pkg),'sha256':sha,
+                      'provenance':provenance,'profile_embedded':True,'testflight_eligible':True,
+                      'provisioning_profile':{'name':profile['name'],'uuid':profile['uuid'],
+                                               'application_identifier':profile['application_identifier'],
+                                               'team_id':profile['team_id'],'expires':profile['expires']},
                       'upload':'not performed','functional_acceptance':'not performed','created':datetime.datetime.now().astimezone().isoformat()}
             (root/'evidence/manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
             if not a.keep_build:
@@ -165,7 +252,7 @@ def main():
                     path=root/name; shutil.rmtree(path); removed.append(str(path))
                 (root/'evidence/cleanup.txt').write_text(datetime.datetime.now().astimezone().isoformat()+'\n'+'\n'.join(removed)+'\n')
             print(f'PASS: {a.version} ({a.build})\nPKG: {pkg}\nSHA256: {sha}\n日志: {logpath}\n未上传；未完成产品功能验收。')
-            print('提示：未嵌入描述文件，TestFlight 不可用（90889）。')
+            print(f'提示：已嵌入 Mac App Store 描述文件「{profile["name"]}」（{profile["uuid"]}），TestFlight 所需描述文件检查通过。')
             if a.from_app: print('提示：输入为已有 App，未验证与源码提交的对应关系。')
             elif provenance['excluded_uncommitted_changes']: print('提示：已排除未提交的已跟踪文件改动。')
         except (subprocess.CalledProcessError, OSError, ValueError) as exc:
