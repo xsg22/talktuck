@@ -10,6 +10,7 @@ struct VoiceprintModelManifest: Decodable {
         let sha256: String
         let url: URL
         let mirror: URL?
+        let chinaURL: URL?
     }
     let version: Int
     let bytes: Int64
@@ -21,6 +22,16 @@ struct VoiceprintModelManifest: Decodable {
             .map { String(format: "%02x", $0) }.joined()
     }
 
+    /// 国内优先放 ModelScope 镜像，海外优先放 Hugging Face；引擎仍会并发测速择优，这里只是初始顺序。
+    func downloadURLs(inChina: Bool, for file: File) -> [URL] {
+        let ordered = inChina
+            ? [file.chinaURL, file.url, file.mirror]
+            : [file.url, file.mirror, file.chinaURL]
+        return ordered.compactMap { $0 }.reduce(into: [URL]()) { result, url in
+            if !result.contains(url) { result.append(url) }
+        }
+    }
+
     static func load() throws -> VoiceprintModelManifest {
         guard let url = Bundle.main.url(forResource: "VoiceprintModels", withExtension: "json") else {
             throw OptionalModelError.message("缺少声纹模型清单，请重新安装 App。")
@@ -30,14 +41,17 @@ struct VoiceprintModelManifest: Decodable {
 
     static func parse(_ data: Data) throws -> VoiceprintModelManifest {
         let manifest = try JSONDecoder().decode(VoiceprintModelManifest.self, from: data)
+        let overseasHosts = ["huggingface.co", "hf-mirror.com"]
+        let domesticHosts = ["modelscope.cn", "www.modelscope.cn"]
         guard manifest.version == 1, !manifest.files.isEmpty, manifest.bytes > 0,
               manifest.files.allSatisfy({ file in
                   let parts = file.path.split(separator: "/", omittingEmptySubsequences: false)
                   guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
                         file.bytes >= 0, file.bytes <= 512 * 1024 * 1024,
                         file.sha256.count == 64, file.sha256.allSatisfy(\.isHexDigit),
-                        file.url.scheme == "https", ["huggingface.co", "hf-mirror.com"].contains(file.url.host ?? ""),
-                        file.mirror.map({ $0.scheme == "https" && ["huggingface.co", "hf-mirror.com"].contains($0.host ?? "") }) ?? true else { return false }
+                        file.url.scheme == "https", overseasHosts.contains(file.url.host ?? ""),
+                        file.mirror.map({ $0.scheme == "https" && overseasHosts.contains($0.host ?? "") }) ?? true,
+                        file.chinaURL.map({ $0.scheme == "https" && domesticHosts.contains($0.host ?? "") }) ?? true else { return false }
                   return true
               }),
               Set(manifest.files.map(\.path)).count == manifest.files.count,
@@ -118,9 +132,10 @@ struct VoiceprintModelManifest: Decodable {
     private func perform(_ manifest: VoiceprintModelManifest) async throws {
         let manager = FileManager.default
         try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        let inChina = Locale.current.region?.identifier == "CN"
         let plan = ModelDownloadPlan(files: manifest.files.map { file in
             ModelDownloadFile(path: file.path, bytes: file.bytes, sha256: file.sha256,
-                              urls: [file.url] + (file.mirror.map { [$0] } ?? []))
+                              urls: manifest.downloadURLs(inChina: inChina, for: file))
         })
         try await plan.install(at: root) { [weak self] update in
             Task { @MainActor in
