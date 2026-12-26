@@ -143,9 +143,15 @@ def main() -> None:
 
     # 回读远端文件，取得 pinned commit 并核对哈希、大小。
     files = remote_files("master")
-    revision = next(iter(files.values()))["Revision"]
-    if not revision:
-        sys.exit("远端未返回 Revision，无法固定国内下载地址。")
+    # 目录条目不返回 Revision，只从 blob 条目取本次提交的 commit。
+    revisions = {
+        item["Revision"]
+        for item in files.values()
+        if item.get("Type") == "blob" and item.get("Revision")
+    }
+    if len(revisions) != 1:
+        sys.exit(f"远端 Revision 不唯一或缺失（{sorted(revisions)}），无法固定国内下载地址。")
+    revision = revisions.pop()
     bad = 0
     for f in manifest["files"]:
         item = files.get(f["path"])
