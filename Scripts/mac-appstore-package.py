@@ -111,22 +111,19 @@ def main():
     except ValueError as exc:
         p.error(str(exc))
     # Never silently fall back to the system disk or overwrite an earlier run.
-    matches=[]
-    for candidate in pathlib.Path('/Volumes').iterdir():
-        if not os.path.ismount(candidate): continue
-        result = subprocess.run(['diskutil','info','-plist',str(candidate)], capture_output=True)
-        if result.returncode == 0 and plistlib.loads(result.stdout).get('VolumeName') == '外接硬盘':
-            matches.append(candidate)
-    if len(matches) != 1: raise SystemExit('Expected exactly one mounted volume named 外接硬盘')
-    mount = matches[0]
-    allowed = (mount/'Codex').resolve(strict=True)
     root = a.output_root.expanduser().resolve()
-    if not root.is_relative_to(allowed) or root == allowed: raise SystemExit('output-root must be below 外接硬盘/Codex')
     if root.exists(): raise SystemExit('output-root already exists; choose a new directory')
+    mount = next((p for p in (root, *root.parents) if os.path.ismount(p)), None)
+    if mount is None or mount == pathlib.Path('/'):
+        raise SystemExit('output-root must be below a mounted external volume')
+    allowed = (mount/'Codex').resolve()
+    if not allowed.is_dir() or not root.is_relative_to(allowed) or root == allowed:
+        raise SystemExit('output-root must be below <volume>/Codex on a mounted external volume')
     if shutil.disk_usage(allowed).free < 8 * 1024**3: raise SystemExit('Less than 8 GiB available on external volume')
     if a.cache_root:
         cache = a.cache_root.expanduser().resolve()
-        if not cache.is_relative_to(allowed) or cache == allowed: raise SystemExit('cache-root must be below 外接硬盘/Codex')
+        if not cache.is_relative_to(allowed) or cache == allowed:
+            raise SystemExit('cache-root must be below <volume>/Codex on the same external volume')
     else: cache = allowed/'talktuck/mas-dependency-cache'
     cache.mkdir(parents=True, exist_ok=True)
     cache_lock = (cache/'.packaging.lock').open('a')
@@ -241,9 +238,8 @@ def main():
             (pkg.parent/(pkg.name+'.sha256')).write_text(f'{sha}  {pkg.name}\n')
             manifest={'version':a.version,'build':a.build,'bundle_id':BUNDLE_ID,'package':str(pkg),'sha256':sha,
                       'provenance':provenance,'profile_embedded':True,'testflight_eligible':True,
-                      'provisioning_profile':{'name':profile['name'],'uuid':profile['uuid'],
-                                               'application_identifier':profile['application_identifier'],
-                                               'team_id':profile['team_id'],'expires':profile['expires']},
+                      'provisioning_profile':{'expires':profile['expires'],
+                                               'sha256':hashlib.sha256(profile['bytes']).hexdigest()},
                       'upload':'not performed','functional_acceptance':'not performed','created':datetime.datetime.now().astimezone().isoformat()}
             (root/'evidence/manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
             if not a.keep_build:
@@ -252,7 +248,7 @@ def main():
                     path=root/name; shutil.rmtree(path); removed.append(str(path))
                 (root/'evidence/cleanup.txt').write_text(datetime.datetime.now().astimezone().isoformat()+'\n'+'\n'.join(removed)+'\n')
             print(f'PASS: {a.version} ({a.build})\nPKG: {pkg}\nSHA256: {sha}\n日志: {logpath}\n未上传；未完成产品功能验收。')
-            print(f'提示：已嵌入 Mac App Store 描述文件「{profile["name"]}」（{profile["uuid"]}），TestFlight 所需描述文件检查通过。')
+            print('提示：已嵌入 Mac App Store 描述文件，TestFlight 所需描述文件检查通过。')
             if a.from_app: print('提示：输入为已有 App，未验证与源码提交的对应关系。')
             elif provenance['excluded_uncommitted_changes']: print('提示：已排除未提交的已跟踪文件改动。')
         except (subprocess.CalledProcessError, OSError, ValueError) as exc:

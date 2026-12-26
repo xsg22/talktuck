@@ -12,16 +12,13 @@ if not re.fullmatch(r'[A-Za-z0-9]+',key) or not re.fullmatch(r'[A-Fa-f0-9-]{36}'
     p.error('Invalid API key ID or issuer ID')
 pkg=a.package.expanduser().resolve(strict=True)
 if pkg.suffix != '.pkg' or not pkg.is_file(): raise SystemExit('Expected an existing .pkg')
-# Locate the already-mounted volume by its actual volume name, not a guessed path.
-volumes=[]
-for volume in pathlib.Path('/Volumes').iterdir():
-    if not os.path.ismount(volume): continue
-    result=subprocess.run(['diskutil','info','-plist',str(volume)],capture_output=True)
-    if result.returncode==0:
-        import plistlib
-        if plistlib.loads(result.stdout).get('VolumeName')=='外接硬盘': volumes.append(volume)
-if len(volumes)!=1 or not pkg.is_relative_to((volumes[0]/'Codex').resolve()):
-    raise SystemExit('Package must be below the mounted 外接硬盘/Codex directory')
+# Require the package to live under <mounted-volume>/Codex, without a machine-specific volume name.
+mount=next((p for p in (pkg, *pkg.parents) if os.path.ismount(p)), None)
+if mount is None or mount == pathlib.Path('/'):
+    raise SystemExit('Package must be below <volume>/Codex on a mounted external volume')
+allowed=(mount/'Codex').resolve()
+if not allowed.is_dir() or not pkg.is_relative_to(allowed) or pkg == allowed:
+    raise SystemExit('Package must be below <volume>/Codex on a mounted external volume')
 sidecar=pkg.with_name(pkg.name+'.sha256')
 expected=sidecar.read_text().split()[0]
 h=hashlib.sha256()
@@ -31,8 +28,8 @@ if not re.fullmatch(r'[a-fA-F0-9]{64}',expected) or h.hexdigest()!=expected.lowe
     raise SystemExit('Package checksum does not match')
 os.umask(0o077)
 evidence=pkg.parent.parent/'evidence'
-if not evidence.is_dir() or not evidence.resolve().is_relative_to((volumes[0]/'Codex').resolve()):
-    raise SystemExit('Expected an evidence directory below 外接硬盘/Codex')
+if not evidence.is_dir() or not evidence.resolve().is_relative_to(allowed):
+    raise SystemExit('Expected an evidence directory below <volume>/Codex')
 with tempfile.TemporaryDirectory(prefix='upload-',dir=str(pkg.parent.parent)) as temporary:
     env=os.environ.copy(); env['TMPDIR']=temporary+'/'
     log=evidence/('upload-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.log')

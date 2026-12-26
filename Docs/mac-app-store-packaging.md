@@ -4,7 +4,7 @@
 
 ## 从当前提交构建
 
-需要已挂载且可写的“外接硬盘”、至少 8 GiB 空间、Apple Distribution 与 Mac Installer Distribution 证书、Xcode，以及 Python 3.12。首运行会下载固定依赖并建立独立缓存，可能需要较长时间。证书名称也可通过 `TALKTUCK_MAS_APP_IDENTITY` 和 `TALKTUCK_MAS_INSTALLER_IDENTITY` 环境变量提供。签名身份可通过钥匙串访问确认；私钥不会写入日志。
+需要已挂载且可写的外接卷（卷内有 `Codex` 目录）、至少 8 GiB 空间、Apple Distribution 与 Mac Installer Distribution 证书、Xcode，以及 Python 3.12。首运行会下载固定依赖并建立独立缓存，可能需要较长时间。证书名称也可通过 `TALKTUCK_MAS_APP_IDENTITY` 和 `TALKTUCK_MAS_INSTALLER_IDENTITY` 环境变量提供。签名身份可通过钥匙串访问确认；私钥不会写入日志。
 
 ```sh
 python3 Scripts/mac-appstore-package.py \
