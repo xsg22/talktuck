@@ -19,7 +19,6 @@ final class OptionalModelStore: ObservableObject {
     @Published var error: String?
     let root: URL
     private var task: Task<Void, Never>?
-    private var downloader: OptionalModelDownload?
     private var generation = UUID()
     private let defaults: UserDefaults
     private let preferenceKey = "optionalGemma.activeModel.v1"
@@ -67,7 +66,7 @@ final class OptionalModelStore: ObservableObject {
         let id = UUID(); generation = id
         status = "正在获取 \(spec.name) 的下载清单…"
         task = Task { [self] in
-            defer { busy = false; downloading = false; downloader = nil; task = nil }
+            defer { busy = false; downloading = false; task = nil }
             do {
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                 let directory = root.appendingPathComponent(spec.id, isDirectory: true)
@@ -86,52 +85,31 @@ final class OptionalModelStore: ObservableObject {
                     throw OptionalModelError.message("磁盘空间不足，请至少预留 \(ByteCountFormatter.string(fromByteCount: manifest.totalBytes + 512 * 1024 * 1024, countStyle: .file))。")
                 }
                 try JSONEncoder().encode(manifest).write(to: directory.appendingPathComponent("manifest.json"), options: .atomic)
-                var verifiedBytes: Int64 = 0
-                var modelScopeBackup: OptionalModelManifest?
-                for file in manifest.files {
-                    try Task.checkCancellation()
-                    let destination = directory.appendingPathComponent(file.name)
-                    let alreadyValid = try await Task.detached(priority: .utility) { try OptionalModelIntegrity.verify(destination, file: file) }.value
-                    if alreadyValid { verifiedBytes += file.bytes; completedBytes = verifiedBytes; continue }
-                    let partial = directory.appendingPathComponent(file.name + ".partial")
-                    defer { try? FileManager.default.removeItem(at: partial) }
-                    let preferred = modelScopeBackup ?? manifest
-                    status = "正在从\(preferred.source.displayName)下载 \(file.name)…"
-                    let previousBytes = verifiedBytes
-                    let total = manifest.totalBytes
-                    @MainActor func newDownload() -> OptionalModelDownload {
-                        let job = OptionalModelDownload(destination: partial, expectedBytes: file.bytes) { [weak self] bytes in
-                            Task { @MainActor in
-                                guard let self, self.generation == id else { return }
-                                self.completedBytes = previousBytes + bytes
-                                self.progress = min(0.99, Double(self.completedBytes) / Double(total))
-                            }
+                // 另一个平台的同版本清单若能取到，就两个来源一起测速，快的优先并自动切换。
+                let alternate = await OptionalModelCatalog.alternateManifest(spec, primary: manifest)
+                try Task.checkCancellation()
+                let plan = ModelDownloadPlan(files: manifest.files.map { file in
+                    var urls = [OptionalModelCatalog.downloadURL(file, manifest: manifest)]
+                    if let alternate { urls.append(OptionalModelCatalog.downloadURL(file, manifest: alternate)) }
+                    return ModelDownloadFile(path: file.name, bytes: file.bytes, sha256: file.sha256, urls: urls)
+                })
+                let total = manifest.totalBytes
+                status = alternate == nil ? "正在从\(manifest.source.displayName)下载模型…" : "正在测速并下载模型（Hugging Face / ModelScope）…"
+                try await plan.install(at: directory) { [weak self] update in
+                    Task { @MainActor in
+                        guard let self, self.generation == id else { return }
+                        self.completedBytes = update.bytes
+                        self.progress = total > 0 ? min(0.99, Double(update.bytes) / Double(total)) : 0
+                        switch update.phase {
+                        case .connecting: self.status = "正在选择更快的下载来源…"
+                        case .switchingSource: self.status = "正在切换下载来源，继续下载…"
+                        case .downloading:
+                            let percent = total > 0 ? Int(min(1, Double(update.bytes) / Double(total)) * 100) : 0
+                            let speed = update.bytesPerSecond > 0 ? " · " + ByteCountFormatter.string(fromByteCount: update.bytesPerSecond, countStyle: .file) + "/s" : ""
+                            self.status = "正在下载模型 · \(percent)%\(speed) · \(update.fileIndex)/\(update.fileCount)"
+                        case .verifying: self.status = "正在校验模型文件…"
                         }
-                        downloader = job
-                        return job
                     }
-                    do {
-                        _ = try await newDownload().fetch(OptionalModelCatalog.downloadURL(file, manifest: preferred))
-                    } catch {
-                        guard preferred.source == .huggingFace, OptionalModelCatalog.shouldFallback(error) else { throw error }
-                        try Task.checkCancellation()
-                        status = "Hugging Face文件下载失败，正在核对ModelScope备用文件…"
-                        if modelScopeBackup == nil { modelScopeBackup = try await OptionalModelCatalog.resolveModelScope(spec) }
-                        guard let backup = modelScopeBackup else { throw OptionalModelError.message("备用模型清单不可用。") }
-                        try OptionalModelCatalog.assertSameFiles(manifest, backup)
-                        completedBytes = previousBytes
-                        progress = Double(previousBytes) / Double(total)
-                        status = "已确认文件一致，切换ModelScope下载 \(file.name)…"
-                        _ = try await newDownload().fetch(OptionalModelCatalog.downloadURL(file, manifest: backup))
-                    }
-                    try Task.checkCancellation()
-                    status = "正在校验 \(file.name)…"
-                    let valid = try await Task.detached(priority: .utility) { try OptionalModelIntegrity.verify(partial, file: file) }.value
-                    try Task.checkCancellation()
-                    guard valid else { throw OptionalModelError.message("文件校验失败，未启用模型。请重试下载。") }
-                    if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
-                    try FileManager.default.moveItem(at: partial, to: destination)
-                    verifiedBytes += file.bytes; completedBytes = verifiedBytes
                 }
                 installed.insert(spec.id); activeID = spec.id
                 defaults.set(spec.id, forKey: preferenceKey)
@@ -146,7 +124,7 @@ final class OptionalModelStore: ObservableObject {
             }
         }
     }
-    func cancel() { generation = UUID(); task?.cancel(); downloader?.cancel() }
+    func cancel() { generation = UUID(); task?.cancel() }
     func chooseInstalled(_ id: String) {
         guard installed.contains(id), !busy else { return }
         activeID = id; defaults.set(id, forKey: preferenceKey)

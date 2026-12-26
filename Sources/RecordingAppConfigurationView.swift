@@ -137,7 +137,15 @@ struct RecordingAppConfigurationView: View {
                 if !hotwordModel.ready {
                     Button(L10n.text("下载本地提取模型")) { hotwordModel.download() }.disabled(hotwordModel.busy)
                 }
-                if hotwordModel.busy { ProgressView(); Button(L10n.text("取消下载")) { hotwordModel.cancel() } }
+                if hotwordModel.busy {
+                    ProgressView(value: hotwordModel.progress)
+                    HStack {
+                        Text(L10n.format("已下载 {0}%", String(Int(hotwordModel.progress * 100))))
+                            .font(AppTypography.secondary).monospacedDigit()
+                        Spacer()
+                        Button(L10n.text("取消下载")) { hotwordModel.cancel() }
+                    }
+                }
                 if !hotwordModel.status.isEmpty { Text(L10n.text(hotwordModel.status)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
             }.task { hotwordModel.refresh() }
             TalkTuckCard(spacing: 10) {

@@ -29,7 +29,9 @@ import Foundation
         }
         let (data, _) = try await URLSession.shared.data(from: base.appendingPathComponent("stats"))
         let counts = try JSONDecoder().decode([String: Int].self, from: data)
-        precondition(counts["bad"] == 3 && counts["corrupt"] == 1 && counts["model"] == 2, "必须实际请求主源和备用源")
+        // 双源并发测速后不再按固定顺序请求，只要求每个来源都被真实请求过。
+        precondition((counts["bad"] ?? 0) >= 1 && (counts["corrupt"] ?? 0) >= 1 && (counts["model"] ?? 0) >= 1,
+                     "必须实际请求主源和备用源")
         print("PASS: 真实本机HTTP下载的500回退、SHA256不匹配回退、双源失败不启用。无真实权重下载。")
     }
 }

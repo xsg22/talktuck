@@ -150,8 +150,28 @@ enum OptionalModelCatalog {
         }
         return OptionalModelManifest(modelID: spec.id, repository: spec.repository, revision: revision, files: files)
     }
-    static func downloadURL(_ file: OptionalModelFile, manifest: OptionalModelManifest) -> URL {
-        let base = manifest.source == .huggingFace ? "https://huggingface.co/" : "https://modelscope.cn/models/"
+    /// 另一平台的同版本清单（Hugging Face ↔ ModelScope）。只有文件完全一致才返回，用于双源并发测速。
+    static func alternateManifest(_ spec: OptionalModelSpec, primary: OptionalModelManifest) async -> OptionalModelManifest? {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 20
+        let quick = URLSession(configuration: config)
+        do {
+            let alternate: OptionalModelManifest
+            if primary.source == .huggingFace {
+                alternate = try await resolveModelScope(spec, session: quick)
+            } else {
+                let url = URL(string: "https://huggingface.co/api/models/" + spec.repository + "?blobs=true")!
+                alternate = try parse(await fetch(url, session: quick), spec: spec)
+            }
+            try assertSameFiles(primary, alternate)
+            return alternate
+        } catch {
+            return nil
+        }
+    }
+
+    static func downloadURL(_ file: OptionalModelFile, manifest: OptionalModelManifest) -> URL {        let base = manifest.source == .huggingFace ? "https://huggingface.co/" : "https://modelscope.cn/models/"
         return URL(string: base + manifest.repository + "/resolve/" + manifest.revision + "/" + file.name)!
     }
 }

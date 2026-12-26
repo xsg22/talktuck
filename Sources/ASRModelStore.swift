@@ -58,8 +58,6 @@ struct ASRModelManifest: Decodable, Sendable {
     let root: URL
     let manifest: ASRModelManifest?
     private var task: Task<Void, Never>?
-    private var downloader: OptionalModelDownload?
-    private var transferID = UUID()
 
     init(root: URL = ASRResources.root, manifest: ASRModelManifest? = try? ASRModelManifest.load()) {
         self.root = root; self.manifest = manifest
@@ -77,77 +75,39 @@ struct ASRModelManifest: Decodable, Sendable {
         guard let manifest else { error = "无法读取语音模型下载清单，请重新安装 App。"; return }
         busy = true; ready = false; error = nil; progress = 0
         task = Task { [self] in
-            defer { busy = false; task = nil; downloader = nil; transferID = UUID() }
+            defer { busy = false; task = nil }
             do {
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-                var completed: Int64 = 0
-                for file in manifest.files {
-                    try Task.checkCancellation()
-                    let target = root.appendingPathComponent(file.path)
-                    for path in [target.deletingLastPathComponent(), target] {
-                        if (try? path.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
-                            throw OptionalModelError.message("模型目录不能包含符号链接。")
+                let capacity = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+                if let capacity, capacity < manifest.totalBytes + 512 * 1024 * 1024 {
+                    throw OptionalModelError.message("磁盘空间不足，请释放空间后重试。")
+                }
+                let plan = ModelDownloadPlan(files: manifest.files.map { file in
+                    ModelDownloadFile(path: file.path, bytes: file.bytes, sha256: file.sha256,
+                                      urls: file.downloadURLs(inChina: Locale.current.region?.identifier == "CN"))
+                })
+                let total = manifest.totalBytes
+                try await plan.install(at: root) { [weak self] update in
+                    Task { @MainActor in
+                        guard let self, self.busy else { return }
+                        self.progress = total > 0 ? min(0.99, Double(update.bytes) / Double(total)) : 0
+                        switch update.phase {
+                        case .connecting: self.status = "正在选择更快的语音模型来源…"
+                        case .switchingSource: self.status = "正在切换语音模型来源，继续下载…"
+                        case .downloading: self.status = "正在下载语音模型 · \(Int(min(1, Double(update.bytes) / Double(max(total, 1))) * 100))%"
+                        case .verifying: self.status = "正在校验语音模型文件…"
                         }
                     }
-                    status = "正在校验 \(file.path)…"
-                    let valid = try await Task.detached(priority: .utility) {
-                        try OptionalModelIntegrity.verify(target, file: file.integrity)
-                    }.value
-                    if !valid {
-                        let capacity = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-                        if let capacity, capacity < file.bytes + 512 * 1024 * 1024 {
-                            throw OptionalModelError.message("磁盘空间不足，请释放空间后重试。")
-                        }
-                        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        let partial = target.appendingPathExtension("partial")
-                        defer { try? FileManager.default.removeItem(at: partial) }
-                        let previous = completed
-                        let total = manifest.totalBytes
-                        var failure: Error?
-                        let urls = file.downloadURLs(inChina: Locale.current.region?.identifier == "CN")
-                        for (index, url) in urls.enumerated() {
-                            try Task.checkCancellation()
-                            let id = UUID(); transferID = id
-                            let download = OptionalModelDownload(destination: partial, expectedBytes: file.bytes) { [weak self] bytes in
-                                Task { @MainActor in
-                                    guard let self, self.busy, self.transferID == id else { return }
-                                    self.progress = min(0.99, Double(previous + bytes) / Double(total))
-                                }
-                            }
-                            downloader = download
-                            let source = url.host == "modelscope.cn" ? "国内 ModelScope" : url.host == "huggingface.co" ? "海外 Hugging Face" : "海外官方源"
-                            status = "\(index == 0 ? "正在下载" : "已切换备用来源") · \(source) · \(file.path)"
-                            do {
-                                _ = try await download.fetch(url)
-                                try Task.checkCancellation()
-                                status = "正在校验 \(file.path)…"
-                                guard try await Task.detached(priority: .utility, operation: {
-                                    try OptionalModelIntegrity.verify(partial, file: file.integrity)
-                                }).value else { throw OptionalModelError.message("\(file.path) 校验失败。") }
-                                failure = nil
-                                break
-                            } catch {
-                                try Task.checkCancellation()
-                                failure = error
-                                transferID = UUID()
-                                progress = Double(previous) / Double(total)
-                            }
-                        }
-                        if let failure { throw failure }
-                        try Task.checkCancellation()
-                        if FileManager.default.fileExists(atPath: target.path) { _ = try FileManager.default.replaceItemAt(target, withItemAt: partial) }
-                        else { try FileManager.default.moveItem(at: partial, to: target) }
-                    }
-                    completed += file.bytes; progress = Double(completed) / Double(manifest.totalBytes)
                 }
                 try Task.checkCancellation()
                 try manifest.saveReceipt(at: root)
+                progress = 1
                 ready = true; status = "语音模型已下载并通过校验，可离线使用。"
             } catch is CancellationError { status = "下载已暂停，已完成的文件会保留。" }
             catch { self.error = error.localizedDescription; status = "下载未完成，点击重试可复用已校验文件。" }
         }
     }
-    func cancel() { task?.cancel(); downloader?.cancel() }
+    func cancel() { task?.cancel() }
 }
 
 struct ASRModelSetupView: View {

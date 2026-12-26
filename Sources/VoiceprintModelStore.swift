@@ -118,61 +118,18 @@ struct VoiceprintModelManifest: Decodable {
     private func perform(_ manifest: VoiceprintModelManifest) async throws {
         let manager = FileManager.default
         try manager.createDirectory(at: root, withIntermediateDirectories: true)
-        var completed: Int64 = 0
-        for file in manifest.files {
-            try Task.checkCancellation()
-            let destination = root.appendingPathComponent(file.path)
-            if try await verify(destination, file: file) {
-                completed += file.bytes
-                downloadedBytes = completed
-                continue
+        let plan = ModelDownloadPlan(files: manifest.files.map { file in
+            ModelDownloadFile(path: file.path, bytes: file.bytes, sha256: file.sha256,
+                              urls: [file.url] + (file.mirror.map { [$0] } ?? []))
+        })
+        try await plan.install(at: root) { [weak self] update in
+            Task { @MainActor in
+                guard let self else { return }
+                self.totalBytes = plan.totalBytes
+                self.downloadedBytes = update.bytes
             }
-            try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let partial = destination.appendingPathExtension("partial")
-            try? manager.removeItem(at: partial)
-            var lastError: Error?
-            for url in [file.url, file.mirror].compactMap({ $0 }) {
-                try Task.checkCancellation()
-                let base = completed
-                let download = OptionalModelDownload(destination: partial, expectedBytes: file.bytes) { [weak self] written in
-                    Task { @MainActor in self?.downloadedBytes = base + written }
-                }
-                do {
-                    _ = try await download.fetch(url)
-                    guard try await self.verify(partial, file: file) else {
-                        throw OptionalModelError.message("声纹模型文件校验失败，请重试下载。")
-                    }
-                    if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
-                    try manager.moveItem(at: partial, to: destination)
-                    lastError = nil
-                    break
-                } catch is CancellationError {
-                    try? manager.removeItem(at: partial)
-                    throw CancellationError()
-                } catch {
-                    lastError = error
-                    try? manager.removeItem(at: partial)
-                }
-            }
-            if let lastError { throw lastError }
-            completed += file.bytes
-            downloadedBytes = completed
         }
-    }
-
-    private func verify(_ url: URL, file: VoiceprintModelManifest.File) async throws -> Bool {
-        try await Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: url.path),
-                  let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-                  (attributes[.size] as? NSNumber)?.int64Value == file.bytes else { return false }
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            var hash = SHA256()
-            while let bytes = try handle.read(upToCount: 4 * 1024 * 1024), !bytes.isEmpty {
-                try Task.checkCancellation()
-                hash.update(data: bytes)
-            }
-            return hash.finalize().map { String(format: "%02x", $0) }.joined() == file.sha256
-        }.value
+        totalBytes = plan.totalBytes
+        downloadedBytes = plan.totalBytes
     }
 }

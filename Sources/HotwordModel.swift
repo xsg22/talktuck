@@ -19,6 +19,19 @@ enum HotwordModelSpec {
         HotwordModelFile(name:"vocab.json",bytes:2776833,sha256:"ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
         HotwordModelFile(name:"merges.txt",bytes:1671853,sha256:"8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5")]
     static var root: URL { ASRResources.root.deletingLastPathComponent().appendingPathComponent("HotwordLLM",isDirectory:true) }
+    static let repository = "mlx-community/Qwen2.5-1.5B-Instruct-4bit"
+    /// ModelScope 上的同内容仓库（文件大小与 SHA-256 与本清单一致，仅 commit 不同）。
+    static let modelScopeRevision = "8701bd22cfa15a4d828a301fe33959feb3480052"
+    /// 国内与海外地址都参与测速，快的优先；镜像失效时自动落到官方源。
+    static func urls(for name: String) -> [URL] {
+        let overseas = "https://huggingface.co/\(repository)/resolve/\(revision)/\(name)"
+        let mirror = "https://hf-mirror.com/\(repository)/resolve/\(revision)/\(name)"
+        let domestic = "https://modelscope.cn/models/\(repository)/resolve/\(modelScopeRevision)/\(name)"
+        return [domestic, overseas, mirror].compactMap { URL(string: $0) }
+    }
+    static var plan: ModelDownloadPlan {
+        ModelDownloadPlan(files: files.map { ModelDownloadFile(path: $0.name, bytes: $0.bytes, sha256: $0.sha256, urls: urls(for: $0.name)) })
+    }
     static func present(at root: URL = root) -> Bool {
         files.allSatisfy { item in
             let attrs = try? FileManager.default.attributesOfItem(atPath:root.appendingPathComponent(item.name).path)
@@ -41,34 +54,46 @@ enum HotwordModelSpec {
 @MainActor final class HotwordModelStore: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var status = ""
+    @Published private(set) var progress: Double = 0
+    @Published private(set) var bytesPerSecond: Int64 = 0
     @Published private(set) var ready = HotwordModelSpec.present()
     private var task: Task<Void,Never>?
     func refresh() { ready = HotwordModelSpec.present() }
     func download() {
-        guard !busy else { return }; busy = true; status = "正在下载本地提取模型…"
+        guard !busy else { return }; busy = true; progress = 0; bytesPerSecond = 0
+        status = "正在下载本地提取模型…"
+        let plan = HotwordModelSpec.plan
         task = Task { [weak self] in
             guard let self else { return }
-            let manager = FileManager.default, parent = HotwordModelSpec.root.deletingLastPathComponent()
-            let stage = parent.appendingPathComponent(".hotword-download-"+UUID().uuidString,isDirectory:true)
-            defer { try? manager.removeItem(at:stage); self.busy = false; self.task = nil }
+            defer { self.busy = false; self.task = nil }
             do {
-                try manager.createDirectory(at:stage,withIntermediateDirectories:true)
-                for (index,item) in HotwordModelSpec.files.enumerated() {
-                    try Task.checkCancellation(); self.status = "正在下载本地提取模型 · \(index+1)/\(HotwordModelSpec.files.count)…"
-                    let raw = "https://huggingface.co/mlx-community/Qwen2.5-1.5B-Instruct-4bit/resolve/\(HotwordModelSpec.revision)/\(item.name)"
-                    let (temporary,response) = try await URLSession.shared.download(from:URL(string:raw)!)
-                    guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else { throw TranscriptionError.message("模型下载失败。") }
-                    try manager.moveItem(at:temporary,to:stage.appendingPathComponent(item.name))
+                try await plan.install(at: HotwordModelSpec.root) { update in
+                    Task { @MainActor in self.apply(update, plan: plan) }
                 }
-                self.status = "正在校验本地提取模型…"
-                try await Task.detached(priority:.utility) { try HotwordModelSpec.verify(stage) }.value
                 try Task.checkCancellation()
-                if manager.fileExists(atPath:HotwordModelSpec.root.path) {
-                    try manager.moveItem(at:HotwordModelSpec.root,to:parent.appendingPathComponent("HotwordLLM.previous-"+UUID().uuidString))
-                }
-                try manager.moveItem(at:stage,to:HotwordModelSpec.root)
+                self.progress = 1; self.bytesPerSecond = 0
                 self.ready = true; self.status = "本地提取模型已就绪。"
-            } catch { self.status = "模型下载或校验未完成：\(error.localizedDescription)" }
+            } catch is CancellationError {
+                self.status = "已取消下载，已下载的部分会保留，重试可继续。"
+            } catch {
+                self.status = "模型下载或校验未完成：\(error.localizedDescription)"
+            }
+        }
+    }
+    private func apply(_ update: ModelDownloadProgress, plan: ModelDownloadPlan) {
+        guard busy else { return }
+        progress = plan.totalBytes > 0 ? min(1, Double(update.bytes) / Double(plan.totalBytes)) : 0
+        bytesPerSecond = update.bytesPerSecond
+        status = Self.describe(update, plan: plan)
+    }
+    static func describe(_ update: ModelDownloadProgress, plan: ModelDownloadPlan) -> String {
+        let percent = plan.totalBytes > 0 ? Int(min(1, Double(update.bytes) / Double(plan.totalBytes)) * 100) : 0
+        let speed = update.bytesPerSecond > 0 ? " · " + ByteCountFormatter.string(fromByteCount: update.bytesPerSecond, countStyle: .file) + "/s" : ""
+        switch update.phase {
+        case .connecting: return "正在选择更快的下载来源 · \(percent)%"
+        case .switchingSource: return "正在切换下载来源 · \(percent)%"
+        case .downloading: return "正在下载本地提取模型 · \(percent)%\(speed) · \(update.fileIndex)/\(update.fileCount)"
+        case .verifying: return "正在校验本地提取模型 · \(percent)%"
         }
     }
     func cancel() { task?.cancel() }
