@@ -321,7 +321,7 @@ struct AutoRecordView: View {
                 timingColumn(
                     title: L10n.text("延迟结束"),
                     detail: L10n.text("会议结束后先等一会再提醒，避免会议中途断开重连反复弹提醒。"),
-                    items: [(L10n.text("立即"), 0.0), (L10n.text("15 秒"), 15.0), (L10n.text("30 秒"), 30.0), (L10n.text("1 分钟"), 60.0)],
+                    items: [(L10n.text("立即"), 0.0), (L10n.text("3 秒"), 3.0), (L10n.text("5 秒"), 5.0), (L10n.text("10 秒"), 10.0)],
                     selection: Binding(get: { service.stopDelay }, set: { service.stopDelay = $0 })
                 )
             }

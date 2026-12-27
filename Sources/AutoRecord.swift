@@ -301,6 +301,11 @@ final class AutoRecordService: ObservableObject {
         static let stopDelay = "autoRecord.stopDelay"
     }
 
+    /// 延迟结束的可选档位：和延迟开始一致（立即 / 3 / 5 / 10 秒）。
+    static let stopDelayOptions: [Double] = [0, 3, 5, 10]
+    /// 默认延迟结束秒数。
+    static let defaultStopDelay: Double = 5
+
     enum Stage: Equatable {
         case off
         case idle
@@ -379,8 +384,23 @@ final class AutoRecordService: ObservableObject {
         let start = defaults.object(forKey: Key.startDelay) as? Double
         startDelay = start ?? 3
         let stop = defaults.object(forKey: Key.stopDelay) as? Double
-        stopDelay = stop ?? 15
+        let resolvedStop = Self.normalizedStopDelay(stop)
+        stopDelay = resolvedStop
+        if let stop, stop != resolvedStop {
+            // 旧版本的 15 / 30 / 60 秒档位已下线：就近归到新档位并写回，避免分段控件无选中项。
+            defaults.set(resolvedStop, forKey: Key.stopDelay)
+        }
         if enabled { startMonitoring() }
+    }
+
+    /// 把历史保存的延迟结束秒数归到新档位（立即 / 3 / 5 / 10 秒）；旧的大延时统一归到 10 秒。
+    static func normalizedStopDelay(_ value: Double?) -> Double {
+        guard let value else { return defaultStopDelay }
+        if stopDelayOptions.contains(value) { return value }
+        if value >= 10 { return 10 }
+        if value >= 5 { return 5 }
+        if value >= 3 { return 3 }
+        return 0
     }
 
     var statusText: String {
