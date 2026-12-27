@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把 TalkTuck 声纹 Core ML 模型镜像上传到自建 ModelScope 仓库。
+"""把 TalkTuck 声纹 Core ML 模型镜像上传到公开 ModelScope 仓库。
 
 用法:
     TALKTUCK_VOICEPRINT_ASSETS=/path/to/VoiceprintAssets \
