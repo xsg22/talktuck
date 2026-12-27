@@ -177,6 +177,7 @@ def build_packet(target_tag: str, base_label: str, base_commit: str) -> tuple[st
 
 ## 允许且不要误报的内容
 - TalkTuck 公开产品信息：TalkTuck.tech 官网、公开 GitHub 仓库 xsg22/talktuck、README 公开下载地址与 SHA-256、版本号和发布说明、公开 App Store/TestFlight 链接。
+- 文档、脚本示例、发布说明中的公开版本号、构建号、标签名（如 v<版本>-preview.<构建号>）和下载文件名，属于公开产品元数据，不得因为出现版本号或标签判 fail。
 - 已公开的第三方 App bundle id / 会议软件识别名单（例如 com.tencent.mqq），不包含用户数据。
 - 检测规则、测试代码、fixture 中的敏感信息正则模式或占位符（例如私钥头模式、ghp_/sk- 模式字符串、example.com、/Users/<user>、/Volumes/<Volume>、dummy/test 值），只要不是真实可用的凭据或真实个人数据。
 - 公开开源依赖、公开文档链接、正常 UI 文案和公开产品配置说明。
