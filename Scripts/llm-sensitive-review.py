@@ -60,6 +60,8 @@ def load_local_env() -> dict[str, str]:
     return values
 
 
+# 本机代理/模型设置只从进程环境或未跟踪的本地配置读取，值只在内存中传给子进程，
+# 不写入仓库、不打印到终端。公开脚本只包含通用配置路径名和读取逻辑，不包含真实配置值。
 LOCAL_ENV = load_local_env()
 
 
@@ -170,6 +172,7 @@ def build_packet(target_tag: str, base_label: str, base_commit: str) -> tuple[st
 - README 中已经公开的产品/作者入口：https://xueshengguo.com/ 个人主页、TalkTuck.tech、App Store、GitHub Releases、xsg22/talktuck 等，属于公开产品信息。
 - 通用示例与占位符：example.com/example.org、/Users/<user>、/Volumes/<Volume>、dummy/test/fixture 值，以及检测规则代码中用于匹配敏感信息的正则模式字符串。
 - 通用临时/本地路径：/tmp、TMPDIR、$PWD/.build、~/.config/talktuck、.build/llm-sensitive-review/。
+- 发布脚本在运行时读取未跟踪的本机配置（如 ~/.config/talktuck/site-deploy.env、~/.config/talktuck/llm-review.env）获取 SSH/代理等设置，并在内存中使用、不打印、不提交，这是正常设计；仓库里只有通用路径名和读取代码，没有真实配置值时不要判 fail。
 
 ## 允许且不要误报的内容
 - TalkTuck 公开产品信息：TalkTuck.tech 官网、公开 GitHub 仓库 xsg22/talktuck、README 公开下载地址与 SHA-256、版本号和发布说明、公开 App Store/TestFlight 链接。

@@ -56,7 +56,7 @@ def resolve_assets() -> pathlib.Path:
         sys.exit("请通过环境变量 TALKTUCK_VOICEPRINT_ASSETS 指定本地 VoiceprintAssets 目录")
     assets = pathlib.Path(env).expanduser().resolve()
     if not assets.is_dir():
-        sys.exit(f"找不到本地声纹模型目录: {assets}")
+        sys.exit("找不到 TALKTUCK_VOICEPRINT_ASSETS 指向的本地声纹模型目录")
     return assets
 
 
