@@ -1305,22 +1305,22 @@ final class AppState: ObservableObject {
     // MARK: 自动录制
 
     private func configureAutoRecord() {
-        autoRecord.onStart = { [weak self] app in self?.beginAutoRecording(app) ?? false }
+        autoRecord.onStart = { [weak self] meeting in self?.beginAutoRecording(meeting) ?? false }
         autoRecord.onStop = { [weak self] in self?.endAutoRecording() }
     }
 
-    /// 会议软件开始占用麦克风：后台起一段「麦克风 + 系统声音」的录音。
-    /// 没有屏幕录制权限时降级为只录麦克风并留下说明，无人值守场景不能因为一次权限提示就整段丢失。
+    /// 用户在右上角提醒里确认开始：起一段「麦克风 + 系统声音」的录音。
+    /// 没有屏幕录制权限时降级为只录麦克风并留下说明，不能因为一次权限提示就整段丢失。
     @discardableResult
-    func beginAutoRecording(_ app: AutoRecordMeetingApp) -> Bool {
+    func beginAutoRecording(_ meeting: DetectedMeeting) -> Bool {
         guard canStartNewRecording, !recording, !locked else { return false }
         let mode: MeetingRecordingMode = screenCaptureGranted ? .meeting : .microphone
         autoRecord.note(mode == .meeting
-            ? L10n.format("已按 {0} 的会议自动开始录音（麦克风 + 系统声音）", app.name)
-            : L10n.text("没有屏幕录制权限，本次自动录音只录麦克风；到系统设置授权后即可同时录到对方的声音。"))
+            ? L10n.format("已为 {0} 开始录音（麦克风 + 系统声音）", meeting.displayName)
+            : L10n.text("没有屏幕录制权限，本次录音只录麦克风；到系统设置授权后即可同时录到对方的声音。"))
         let stamp = Date().formatted(Date.FormatStyle(date: .numeric, time: .shortened).locale(L10n.locale))
         autoRecordStartedRecording = true
-        startRecording(continuing: false, mode: mode, title: app.name + " " + stamp)
+        startRecording(continuing: false, mode: mode, title: meeting.displayName + " " + stamp)
         return true
     }
 
@@ -1454,6 +1454,7 @@ final class AppState: ObservableObject {
                 if !continuing { record.status = .failed; record.recoveryMessage = "录音未能正常开始。" }
                 do { try update(record) } catch { }
                 autoRecordStartedRecording = false
+                autoRecord.noteRecordingEnded()
                 self.error = error.localizedDescription
                 if let recorderError = error as? MeetingRecorderError, case .screenCapturePermission = recorderError { showScreenCaptureSettings = true }
                 recordingID = nil
@@ -1607,6 +1608,7 @@ final class AppState: ObservableObject {
     private func finishRecording(finalize: Bool = true, onSaved: (() -> Void)? = nil) {
         switchingRecordingSource = nil
         autoRecordStartedRecording = false
+        autoRecord.noteRecordingEnded()
         preparing = true; if !busy { transcriptPhase = .saving }
         Task {
             var shouldFinalize = false

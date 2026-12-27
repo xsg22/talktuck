@@ -1,18 +1,30 @@
 import AppKit
 import Combine
 import CoreAudio
+import CoreGraphics
 import Foundation
 import OSLog
 
-/// 可被「自动录制」监听的会议 / 通话软件。
+/// 可被「自动录制」监听的会议 / 通话软件（桌面版 + 网页版共用一份清单）。
 ///
-/// 触发判据不是「App 被打开」，而是「该 App 的进程正在占用麦克风输入」：
-/// 打开腾讯会议停在登录页不会触发，只有真正进入会议才开始录。
+/// 桌面版触发判据不是「App 被打开」，而是「该 App 的进程正在占用麦克风输入」：
+/// 打开腾讯会议停在登录页不会触发，只有真正进入会议才会提醒。
+/// 网页版的判据是「浏览器进程正在占用麦克风 + 浏览器窗口标题命中 `webKeywords`」。
 struct AutoRecordMeetingApp: Identifiable, Hashable {
     let id: String
     let name: String
     let bundleIDs: [String]
     let symbol: String
+    /// 网页版会议时，浏览器窗口标题里会出现的特征词（中英文界面都要覆盖）。
+    let webKeywords: [String]
+
+    init(id: String, name: String, bundleIDs: [String], symbol: String, webKeywords: [String] = []) {
+        self.id = id
+        self.name = name
+        self.bundleIDs = bundleIDs
+        self.symbol = symbol
+        self.webKeywords = webKeywords
+    }
 
     /// 已安装时定位到的 App 路径（优先第一个可用 bundle id）。
     var appURL: URL? {
@@ -34,12 +46,17 @@ struct AutoRecordMeetingApp: Identifiable, Hashable {
     }
 
     static let catalog: [AutoRecordMeetingApp] = [
-        .init(id: "tencent-meeting", name: "腾讯会议", bundleIDs: ["com.tencent.meeting"], symbol: "video"),
-        .init(id: "feishu", name: "飞书", bundleIDs: ["com.electron.lark", "com.bytedance.lark"], symbol: "bird"),
-        .init(id: "dingtalk", name: "钉钉", bundleIDs: ["com.alibaba.DingTalkMac", "com.alibaba.dingtalk"], symbol: "bubble.left.and.bubble.right"),
+        .init(id: "tencent-meeting", name: "腾讯会议", bundleIDs: ["com.tencent.meeting"], symbol: "video",
+              webKeywords: ["腾讯会议", "Tencent Meeting", "VooV Meeting"]),
+        .init(id: "feishu", name: "飞书", bundleIDs: ["com.electron.lark", "com.bytedance.lark"], symbol: "bird",
+              webKeywords: ["飞书视频会议", "飞书会议", "Feishu video meeting", "Feishu Meeting", "Lark Meeting"]),
+        .init(id: "dingtalk", name: "钉钉", bundleIDs: ["com.alibaba.DingTalkMac", "com.alibaba.dingtalk"], symbol: "bubble.left.and.bubble.right",
+              webKeywords: ["钉钉会议", "DingTalk Meeting"]),
         .init(id: "wecom", name: "企业微信", bundleIDs: ["com.tencent.WeWorkMac"], symbol: "building.2"),
-        .init(id: "zoom", name: "Zoom", bundleIDs: ["us.zoom.xos"], symbol: "video.circle"),
-        .init(id: "teams", name: "Microsoft Teams", bundleIDs: ["com.microsoft.teams2", "com.microsoft.teams"], symbol: "person.3"),
+        .init(id: "zoom", name: "Zoom", bundleIDs: ["us.zoom.xos"], symbol: "video.circle",
+              webKeywords: ["Zoom Meeting", "Zoom 会议", "Zoom Web Client", "Zoom Webinar", "Zoom 网络研讨会"]),
+        .init(id: "teams", name: "Microsoft Teams", bundleIDs: ["com.microsoft.teams2", "com.microsoft.teams"], symbol: "person.3",
+              webKeywords: ["Microsoft Teams", "Teams 会议", "Teams Meeting"]),
         .init(id: "wechat", name: "微信通话", bundleIDs: ["com.tencent.xinWeChat"], symbol: "phone.bubble"),
         .init(id: "qq", name: "QQ 通话", bundleIDs: ["com.tencent.qq", "com.tencent.mqq"], symbol: "phone"),
     ]
@@ -49,11 +66,144 @@ struct AutoRecordMeetingApp: Identifiable, Hashable {
     }
 }
 
+/// 网页版会议所在的浏览器。
+///
+/// `bundleIDs` 是「实际占用麦克风的进程」的 bundle id（前缀匹配，因此 Chrome / 豆包浏览器的
+/// `.helper` 子进程也能命中）；`windowBundleIDs` 是窗口归属的主 App，用来按 pid 找窗口标题。
+/// Safari 的麦克风采集发生在 WebKit 的 GPU 进程（`com.apple.WebKit.GPU`），窗口仍在 Safari 主进程。
+struct AutoRecordBrowser: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let bundleIDs: [String]
+    let windowBundleIDs: [String]
+    let symbol: String
+
+    var appURL: URL? {
+        windowBundleIDs.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
+    }
+
+    var installed: Bool { appURL != nil }
+
+    var icon: NSImage? {
+        guard let appURL else { return nil }
+        let image = NSWorkspace.shared.icon(forFile: appURL.path)
+        image.size = NSSize(width: 28, height: 28)
+        return image
+    }
+
+    func matches(bundleID: String) -> Bool {
+        bundleIDs.contains { bundleID == $0 || bundleID.hasPrefix($0 + ".") }
+    }
+
+    static let catalog: [AutoRecordBrowser] = [
+        .init(id: "chrome", name: "Google Chrome", bundleIDs: ["com.google.Chrome"], windowBundleIDs: ["com.google.Chrome"], symbol: "globe"),
+        .init(id: "safari", name: "Safari", bundleIDs: ["com.apple.Safari", "com.apple.WebKit.GPU"], windowBundleIDs: ["com.apple.Safari"], symbol: "safari"),
+        .init(id: "edge", name: "Microsoft Edge", bundleIDs: ["com.microsoft.edgemac"], windowBundleIDs: ["com.microsoft.edgemac"], symbol: "globe"),
+        .init(id: "doubao-browser", name: "豆包浏览器", bundleIDs: ["com.bot.pc.doubao.browser"], windowBundleIDs: ["com.bot.pc.doubao.browser"], symbol: "globe"),
+    ]
+}
+
+/// 一次被识别到的会议：可能是桌面版 App，也可能是浏览器里的网页版。
+struct DetectedMeeting: Equatable, Identifiable {
+    enum Source: Equatable {
+        case app
+        case web(AutoRecordBrowser)
+    }
+
+    let app: AutoRecordMeetingApp
+    let source: Source
+
+    var id: String {
+        switch source {
+        case .app: return app.id + "@app"
+        case .web(let browser): return app.id + "@web:" + browser.id
+        }
+    }
+
+    var isWeb: Bool {
+        if case .web = source { return true }
+        return false
+    }
+
+    var browser: AutoRecordBrowser? {
+        if case .web(let browser) = source { return browser }
+        return nil
+    }
+
+    var displayName: String {
+        switch source {
+        case .app: return app.name
+        case .web: return L10n.format("{0}（网页版）", app.name)
+        }
+    }
+
+    var icon: NSImage? {
+        switch source {
+        case .app: return app.icon
+        case .web(let browser): return browser.icon ?? app.icon
+        }
+    }
+
+    var symbol: String {
+        switch source {
+        case .app: return app.symbol
+        case .web(let browser): return browser.symbol
+        }
+    }
+}
+
+/// 屏幕右上角提醒的两种询问。
+enum AutoRecordPrompt: Equatable, Identifiable {
+    /// 发现会议开始：要不要开始录音？
+    case start(DetectedMeeting)
+    /// 会议已结束：要不要结束这次录音？
+    case stop(DetectedMeeting)
+
+    var id: String {
+        switch self {
+        case .start(let meeting): return "start:" + meeting.id
+        case .stop(let meeting): return "stop:" + meeting.id
+        }
+    }
+
+    var meeting: DetectedMeeting {
+        switch self {
+        case .start(let meeting), .stop(let meeting): return meeting
+        }
+    }
+}
+
+/// 读取浏览器窗口标题，供网页版会议识别使用。
+///
+/// 只读系统窗口列表（`CGWindowListCopyWindowInfo`），和录系统音频用的屏幕录制权限是同一份授权，
+/// 不需要额外权限。只能看到当前空间里「在屏幕上」的窗口，最小化或藏在其他空间的窗口拿不到。
+enum BrowserWindowProbe {
+    static func visibleTitles(for browser: AutoRecordBrowser) -> [String] {
+        let pids = Set(browser.windowBundleIDs.flatMap { bundleID in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier)
+        })
+        guard !pids.isEmpty,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var titles: [String] = []
+        for window in list {
+            guard (window[kCGWindowLayer as String] as? Int) == 0,
+                  let ownerPID = window[kCGWindowOwnerPID as String] as? pid_t, pids.contains(ownerPID),
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  ((bounds["Width"] as? NSNumber)?.doubleValue ?? 0) >= 240,
+                  ((bounds["Height"] as? NSNumber)?.doubleValue ?? 0) >= 160,
+                  let title = window[kCGWindowName as String] as? String, !title.isEmpty else { continue }
+            titles.append(title)
+        }
+        return titles
+    }
+}
+
 /// 基于 CoreAudio 进程对象的麦克风占用探测。
 ///
 /// `kAudioProcessPropertyIsRunningInput` 是 macOS 14 起的公开属性，
 /// 能直接判断「某个进程是否在用输入设备」，因此可以精确归属到会议 App，
-/// 也不会被 TalkTuck 自己正在录音干扰。
+/// 也不会被 TalkTuck 自己正在录音干扰。浏览器里开会时归属到浏览器主进程 / helper（如
+/// `com.google.Chrome.helper`、`com.bot.pc.doubao.browser`、`com.apple.WebKit.GPU`）。
 enum MicrophoneInputProbe {
     private static let system = AudioObjectID(kAudioObjectSystemObject)
 
@@ -133,14 +283,17 @@ enum MicrophoneInputProbe {
 
 /// 左侧栏「自动录制」页背后的监听服务。
 ///
-/// 只在总开关打开时启动轮询：会议 App 开始占用麦克风 → 等 `startDelay` 秒仍在使用 → 请求开始录音；
-/// 麦克风释放 `stopDelay` 秒 → 请求结束录音。用户手动停止后，本轮不重启，直到麦克风释放。
+/// 只在总开关打开时启动轮询。识别到会议（桌面 App 或网页版）持续占用麦克风 `startDelay` 秒后，
+/// **不会直接开始录音**，而是发出一个 `prompt = .start(...)`，由右上角的提醒卡片让用户点
+/// 「开始录音」或「忽略」；会议结束、麦克风释放 `stopDelay` 秒后同样发出 `prompt = .stop(...)`，
+/// 由用户决定「结束录音」还是「继续录制」。
 @MainActor
 final class AutoRecordService: ObservableObject {
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.xsg.talktuck", category: "AutoRecord")
     private enum Key {
         static let enabled = "autoRecord.enabled"
         static let apps = "autoRecord.appIDs"
+        static let browsers = "autoRecord.browserIDs"
         static let startDelay = "autoRecord.startDelay"
         static let stopDelay = "autoRecord.stopDelay"
     }
@@ -148,8 +301,11 @@ final class AutoRecordService: ObservableObject {
     enum Stage: Equatable {
         case off
         case idle
-        case pending(AutoRecordMeetingApp)
-        case recording(AutoRecordMeetingApp)
+        /// 会议已在用麦克风，正在等 `startDelay` 再弹提醒。
+        case pending(DetectedMeeting)
+        /// 已弹出「是否开始录音」提醒，等待用户回应。
+        case prompting(DetectedMeeting)
+        case recording(DetectedMeeting)
         case blocked(String)
     }
 
@@ -162,6 +318,9 @@ final class AutoRecordService: ObservableObject {
     @Published private(set) var enabledAppIDs: Set<String> {
         didSet { UserDefaults.standard.set(Array(enabledAppIDs).sorted(), forKey: Key.apps) }
     }
+    @Published private(set) var enabledBrowserIDs: Set<String> {
+        didSet { UserDefaults.standard.set(Array(enabledBrowserIDs).sorted(), forKey: Key.browsers) }
+    }
     @Published var startDelay: Double {
         didSet { UserDefaults.standard.set(startDelay, forKey: Key.startDelay) }
     }
@@ -169,20 +328,26 @@ final class AutoRecordService: ObservableObject {
         didSet { UserDefaults.standard.set(stopDelay, forKey: Key.stopDelay) }
     }
     @Published private(set) var stage: Stage = .off
+    /// 正在屏幕右上角显示的询问（开始 / 结束）。由 `AutoRecordPromptController` 呈现。
+    @Published private(set) var prompt: AutoRecordPrompt?
     /// 当前正在占用麦克风的会议 App（用于页面实时状态）。
     @Published private(set) var activeApps: [AutoRecordMeetingApp] = []
+    /// 当前正在占用麦克风的浏览器（用于页面实时状态）。
+    @Published private(set) var activeBrowserIDs: Set<String> = []
     @Published private(set) var lastTrigger: Date?
     @Published private(set) var lastMessage: String?
 
-    /// 由 AppState 注入：开始自动录音是否成功。
-    var onStart: ((AutoRecordMeetingApp) -> Bool)?
-    /// 由 AppState 注入：结束自动开始的录音。
+    /// 由 AppState 注入：用户在提醒里确认「开始录音」后，真正开始录音是否成功。
+    var onStart: ((DetectedMeeting) -> Bool)?
+    /// 由 AppState 注入：用户在提醒里确认「结束录音」后，结束由自动录制开始的那段录音。
     var onStop: (() -> Void)?
 
     private var timer: Timer?
     private var pendingSince: Date?
     private var releasedSince: Date?
     private var suppressUntilRelease = false
+    /// 会议结束后用户选了「继续录制」：保持录音，不再重复询问，直到会议重新占用或手动结束。
+    private var keepRecordingAfterEnd = false
 
     init() {
         let defaults = UserDefaults.standard
@@ -192,6 +357,12 @@ final class AutoRecordService: ObservableObject {
         } else {
             // 首次默认只勾选腾讯会议，避免一开开关就监听一堆应用。
             enabledAppIDs = ["tencent-meeting"]
+        }
+        if let ids = defaults.stringArray(forKey: Key.browsers) {
+            enabledBrowserIDs = Set(ids)
+        } else {
+            // 首次默认勾选本机已安装的浏览器。
+            enabledBrowserIDs = Set(AutoRecordBrowser.catalog.filter(\.installed).map(\.id))
         }
         let start = defaults.object(forKey: Key.startDelay) as? Double
         startDelay = start ?? 3
@@ -206,14 +377,17 @@ final class AutoRecordService: ObservableObject {
         case .idle:
             if activeApps.isEmpty { return L10n.text("正在监听：等待会议开始占用麦克风") }
             return L10n.format("检测到 {0}，但未在监听列表里", activeApps.map(\.name).joined(separator: "、"))
-        case .pending(let app): return L10n.format("检测到 {0} 在用麦克风，准备开始录音…", app.name)
-        case .recording(let app): return L10n.format("自动录制中：{0}", app.name)
+        case .pending(let meeting): return L10n.format("检测到 {0}，稍后提醒你…", meeting.displayName)
+        case .prompting(let meeting): return L10n.format("发现 {0}，等你确认是否录音", meeting.displayName)
+        case .recording(let meeting):
+            if case .stop = prompt { return L10n.text("会议已结束，等你确认是否结束录音") }
+            return L10n.format("正在录音：{0}", meeting.displayName)
         case .blocked(let reason): return reason
         }
     }
 
     var stageIsRecording: Bool { if case .recording = stage { return true }; return false }
-    var stageRecordingApp: AutoRecordMeetingApp? { if case .recording(let app) = stage { return app }; return nil }
+    var stageRecordingMeeting: DetectedMeeting? { if case .recording(let meeting) = stage { return meeting }; return nil }
 
     func setEnabled(_ next: Bool) { if enabled != next { enabled = next } }
 
@@ -225,6 +399,65 @@ final class AutoRecordService: ObservableObject {
     }
 
     func isAppEnabled(_ app: AutoRecordMeetingApp) -> Bool { enabledAppIDs.contains(app.id) }
+
+    func setBrowser(_ browser: AutoRecordBrowser, enabled next: Bool) {
+        if next { enabledBrowserIDs.insert(browser.id) } else { enabledBrowserIDs.remove(browser.id) }
+    }
+
+    func isBrowserEnabled(_ browser: AutoRecordBrowser) -> Bool { enabledBrowserIDs.contains(browser.id) }
+
+    // MARK: 提醒回应
+
+    /// 用户在右上角提醒里点了「开始录音」/「结束录音」。
+    func acceptPrompt() {
+        guard let prompt else { return }
+        switch prompt {
+        case .start(let meeting):
+            self.prompt = nil
+            guard enabled, currentTarget()?.id == meeting.id else {
+                stage = .idle; pendingSince = nil; return
+            }
+            if onStart?(meeting) == true {
+                stage = .recording(meeting)
+                lastTrigger = Date()
+                releasedSince = nil
+                keepRecordingAfterEnd = false
+                lastMessage = L10n.format("已为 {0} 开始录音", meeting.displayName)
+                Self.log.notice("auto_record start confirmed app=\(meeting.app.id, privacy: .public) web=\(meeting.isWeb, privacy: .public)")
+            } else {
+                // 起不来（忙碌、缺权限）就等这一轮释放，避免反复失败刷提醒。
+                stage = .blocked(L10n.text("检测到会议麦克风占用，但当前无法开始录音（可能正在其他录音或处理中）"))
+                suppressUntilRelease = true
+            }
+        case .stop(let meeting):
+            self.prompt = nil
+            stage = .idle
+            pendingSince = nil
+            releasedSince = nil
+            suppressUntilRelease = true
+            keepRecordingAfterEnd = false
+            onStop?()
+            lastMessage = L10n.format("已结束 {0} 的录音", meeting.displayName)
+            Self.log.notice("auto_record stop confirmed app=\(meeting.app.id, privacy: .public)")
+        }
+    }
+
+    /// 用户在右上角提醒里点了「忽略」/「继续录制」，或者关掉了提醒。
+    func declinePrompt() {
+        guard let prompt else { return }
+        self.prompt = nil
+        switch prompt {
+        case .start(let meeting):
+            stage = .idle
+            pendingSince = nil
+            suppressUntilRelease = true
+            lastMessage = L10n.format("已忽略本次 {0} 会议", meeting.displayName)
+        case .stop(let meeting):
+            // 继续录制：保持录音，本轮不再反复询问。
+            keepRecordingAfterEnd = true
+            lastMessage = L10n.format("会议已结束，继续录制 {0}", meeting.displayName)
+        }
+    }
 
     // MARK: 轮询
 
@@ -238,13 +471,14 @@ final class AutoRecordService: ObservableObject {
         // .common 模式：菜单弹出或窗口拖动时也要继续跑。
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
-        Self.log.notice("auto_record monitor started apps=\(self.enabledAppIDs.count, privacy: .public)")
+        Self.log.notice("auto_record monitor started apps=\(self.enabledAppIDs.count, privacy: .public) browsers=\(self.enabledBrowserIDs.count, privacy: .public)")
     }
 
     private func stopMonitoring(resetStage: Bool) {
         timer?.invalidate(); timer = nil
-        pendingSince = nil; releasedSince = nil; suppressUntilRelease = false
-        if resetStage { stage = .off; activeApps = [] }
+        pendingSince = nil; releasedSince = nil; suppressUntilRelease = false; keepRecordingAfterEnd = false
+        prompt = nil
+        if resetStage { stage = .off; activeApps = []; activeBrowserIDs = [] }
     }
 
     /// 用户手动停止/手动开始录音后调用，避免自动逻辑和手动操作打架。
@@ -252,10 +486,37 @@ final class AutoRecordService: ObservableObject {
         if isRecording {
             if case .recording = stage {} else { stage = .idle }
             pendingSince = nil
+            prompt = nil
             suppressUntilRelease = true
+            keepRecordingAfterEnd = false
         } else if case .recording = stage {
             // 自动录音被用户结束：等麦克风释放后再重新武装。
-            stage = .idle; releasedSince = nil; suppressUntilRelease = true
+            stage = .idle; releasedSince = nil; suppressUntilRelease = true; keepRecordingAfterEnd = false; prompt = nil
+        }
+    }
+
+    /// 录音在自动录制之外被结束（手动停止、开始失败、外部打断）时同步回来，
+    /// 避免会议已经断开后还弹「是否结束录音」。
+    func noteRecordingEnded() {
+        if case .recording = stage {
+            stage = .idle; releasedSince = nil; prompt = nil; suppressUntilRelease = true; keepRecordingAfterEnd = false
+        } else if case .prompting = stage {
+            stage = .idle; pendingSince = nil; prompt = nil; suppressUntilRelease = true
+        }
+    }
+
+    /// 仅用于预览 / 自动化验收：直接把界面置于某个提醒状态。
+    func previewSetPrompt(_ next: AutoRecordPrompt?) {
+        prompt = next
+        switch next {
+        case .start(let meeting):
+            stage = .prompting(meeting)
+            lastTrigger = Date()
+        case .stop(let meeting):
+            stage = .recording(meeting)
+        case nil:
+            if case .prompting = stage { stage = .idle }
+            if case .recording = stage { stage = .idle }
         }
     }
 
@@ -263,19 +524,37 @@ final class AutoRecordService: ObservableObject {
         guard enabled else { return }
         let active = detectActiveApps()
         activeApps = active
-        let target = active.first { enabledAppIDs.contains($0.id) }
+        let browsersInUse = detectActiveBrowsers()
+        activeBrowserIDs = browsersInUse
+        let meetings = detectActiveMeetings(apps: active, browsersInUse: browsersInUse)
+        let target = meetings.first { enabledAppIDs.contains($0.app.id) }
 
-        if case .recording(let recordingApp) = stage {
-            if recordingApp.id != target?.id {
+        if case .recording(let recording) = stage {
+            if recording.id == target?.id {
+                releasedSince = nil
+                keepRecordingAfterEnd = false
+                if case .stop = prompt { prompt = nil }
+            } else if keepRecordingAfterEnd {
+                // 用户已选「继续录制」：保持录音，直到会议重新占用或用户手动结束。
+            } else {
                 if releasedSince == nil { releasedSince = Date() }
                 if let releasedSince, Date().timeIntervalSince(releasedSince) >= stopDelay {
-                    Self.log.notice("auto_record stop app=\(recordingApp.id, privacy: .public)")
-                    onStop?()
-                    stage = .idle
-                    suppressUntilRelease = true
+                    if prompt != .stop(recording) {
+                        prompt = .stop(recording)
+                        Self.log.notice("auto_record stop prompt app=\(recording.app.id, privacy: .public) web=\(recording.isWeb, privacy: .public)")
+                    }
                 }
-            } else {
-                releasedSince = nil
+            }
+            return
+        }
+
+        if case .prompting(let asking) = stage {
+            // 提醒还挂着：会议仍在就保持；会议先结束了就撤回提醒。
+            if target?.id != asking.id {
+                if case .start = prompt { prompt = nil }
+                stage = .idle
+                pendingSince = nil
+                if target == nil { suppressUntilRelease = false }
             }
             return
         }
@@ -284,6 +563,7 @@ final class AutoRecordService: ObservableObject {
             pendingSince = nil
             stage = .idle
             suppressUntilRelease = false
+            keepRecordingAfterEnd = false
             return
         }
         guard !suppressUntilRelease else { stage = .idle; return }
@@ -292,17 +572,18 @@ final class AutoRecordService: ObservableObject {
         stage = .pending(target)
         guard Date().timeIntervalSince(pendingSince) >= startDelay else { return }
         self.pendingSince = nil
-        if onStart?(target) == true {
-            stage = .recording(target)
-            lastTrigger = Date()
-            releasedSince = nil
-            lastMessage = L10n.format("已为 {0} 自动开始录音", target.name)
-            Self.log.notice("auto_record start app=\(target.id, privacy: .public)")
-        } else {
-            // 起不来（忙碌、缺权限）就等这一轮释放，避免反复失败刷日志。
-            stage = .blocked(L10n.text("检测到会议麦克风占用，但当前无法开始录音（可能正在其他录音或处理中）"))
-            suppressUntilRelease = true
-        }
+        stage = .prompting(target)
+        prompt = .start(target)
+        Self.log.notice("auto_record start prompt app=\(target.app.id, privacy: .public) web=\(target.isWeb, privacy: .public)")
+    }
+
+    /// 当前仍在占用麦克风、且在监听清单里的第一个会议（用于回应提醒前复核）。
+    private func currentTarget() -> DetectedMeeting? {
+        let apps = detectActiveApps()
+        activeApps = apps
+        let browsersInUse = detectActiveBrowsers()
+        activeBrowserIDs = browsersInUse
+        return detectActiveMeetings(apps: apps, browsersInUse: browsersInUse).first { enabledAppIDs.contains($0.app.id) }
     }
 
     private func detectActiveApps() -> [AutoRecordMeetingApp] {
@@ -320,6 +601,33 @@ final class AutoRecordService: ObservableObject {
             apps = running
         }
         return apps
+    }
+
+    /// 正在占用麦克风的浏览器（不看是否勾选，用于页面上的「正在用麦克风」标记）。
+    private func detectActiveBrowsers() -> Set<String> {
+        let bundleIDs = MicrophoneInputProbe.runningInputBundleIDs()
+        guard !bundleIDs.isEmpty else { return [] }
+        var result: Set<String> = []
+        for browser in AutoRecordBrowser.catalog where bundleIDs.contains(where: { browser.matches(bundleID: $0) }) {
+            result.insert(browser.id)
+        }
+        return result
+    }
+
+    private func detectActiveMeetings(apps: [AutoRecordMeetingApp], browsersInUse: Set<String>) -> [DetectedMeeting] {
+        var meetings = apps.map { DetectedMeeting(app: $0, source: .app) }
+        guard MicrophoneInputProbe.supportsProcessAttribution else { return meetings }
+        for browser in AutoRecordBrowser.catalog where enabledBrowserIDs.contains(browser.id) && browsersInUse.contains(browser.id) {
+            let titles = BrowserWindowProbe.visibleTitles(for: browser)
+            guard !titles.isEmpty else { continue }
+            for app in AutoRecordMeetingApp.catalog where !app.webKeywords.isEmpty {
+                // 桌面版已经识别到同一个会议时，不重复报网页版。
+                guard !meetings.contains(where: { $0.app.id == app.id && !$0.isWeb }) else { continue }
+                let hit = titles.contains { title in app.webKeywords.contains { title.localizedCaseInsensitiveContains($0) } }
+                if hit { meetings.append(DetectedMeeting(app: app, source: .web(browser))) }
+            }
+        }
+        return meetings
     }
 }
 

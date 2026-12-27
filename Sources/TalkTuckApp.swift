@@ -14,9 +14,11 @@ private let feedbackDiagnosticLog = Logger(subsystem: Bundle.main.bundleIdentifi
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     var state: AppState?
     private var miniController: MiniRecordingController?
+    private var autoRecordPrompt: AutoRecordPromptController?
     @MainActor func attach(_ state: AppState) {
         self.state = state
         if miniController == nil { miniController = MiniRecordingController(state: state) }
+        if autoRecordPrompt == nil { autoRecordPrompt = AutoRecordPromptController(service: state.autoRecord) }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         FeedbackDiagnostics.shared.record("app", "launch")

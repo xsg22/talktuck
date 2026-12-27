@@ -35,6 +35,7 @@ import CryptoKit
         }
     }
     private let mini: MiniRecordingController
+    private let autoPrompt: AutoRecordPromptController
     private let demoID: UUID
     private let recoveryID: UUID
     private let removedID: UUID
@@ -306,6 +307,16 @@ import CryptoKit
         _ = previewTrust.save(id: UUID(), name: "iPhone", secret: Data(repeating: 7, count: 32))
         previewState.lanSyncChannel = LANSyncChannel(role: .receiver, trust: previewTrust)
         mini = MiniRecordingController(state: previewState, defaults: defaults)
+        autoPrompt = AutoRecordPromptController(service: previewState.autoRecord)
+        switch ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_AUTORECORD_PROMPT"] {
+        case "start":
+            previewState.autoRecord.previewSetPrompt(.start(DetectedMeeting(app: AutoRecordMeetingApp.catalog[0], source: .app)))
+        case "start-web":
+            previewState.autoRecord.previewSetPrompt(.start(DetectedMeeting(app: AutoRecordMeetingApp.catalog[0], source: .web(AutoRecordBrowser.catalog[0]))))
+        case "stop":
+            previewState.autoRecord.previewSetPrompt(.stop(DetectedMeeting(app: AutoRecordMeetingApp.catalog[0], source: .app)))
+        default: break
+        }
         coldState = AppState(storageURL: root.appendingPathComponent("FirstUse"), connectionNamespace: namespace + "cold",
             speechModelStore: ASRModelStore(root: root.appendingPathComponent("FirstUseModels")),
             dingTalkConnection: DingTalkAccountConnection(defaults: defaults, executable: nil),

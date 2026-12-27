@@ -20,7 +20,7 @@ struct AutoRecordView: View {
                 Text(L10n.text("自动录制"))
                     .font(.system(size: 23, weight: .semibold))
                     .foregroundStyle(TalkTuckTheme.ink)
-                Text(L10n.text("这些会议软件开始使用麦克风时，TalkTuck 会在后台自动开始一段录音，录完自动结束。"))
+                Text(L10n.text("这些会议软件和网页版会议开始用麦克风时，TalkTuck 会在屏幕右上角提醒你确认是否录音，结束时也会问你要不要收尾。"))
                     .font(AppTypography.secondary)
                     .foregroundStyle(TalkTuckTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -33,6 +33,7 @@ struct AutoRecordView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     masterCard
                     appsCard
+                    browsersCard
                     timingCard
                     notesCard
                 }
@@ -58,7 +59,7 @@ struct AutoRecordView: View {
                     .background(TalkTuckTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 6) {
                     Text(L10n.text("开启自动录制")).font(AppTypography.heading)
-                    Text(L10n.text("开启后只在后台开始录音，不会抢焦点，也不会打断会议。"))
+                    Text(L10n.text("开启后，发现会议开始会在屏幕右上角询问你是否录音，确认后才开始；不抢焦点，也不打断会议。"))
                         .font(AppTypography.secondary)
                         .foregroundStyle(TalkTuckTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -108,7 +109,9 @@ struct AutoRecordView: View {
             return (TalkTuckTheme.muted.opacity(0.6), TalkTuckTheme.muted, TalkTuckTheme.quiet, TalkTuckTheme.border.opacity(0.7))
         case .idle:
             return (TalkTuckTheme.positive, TalkTuckTheme.highlightInk, TalkTuckTheme.highlight, TalkTuckTheme.positive.opacity(0.25))
-        case .pending, .recording:
+        case .pending:
+            return (TalkTuckTheme.warning, TalkTuckTheme.warning, TalkTuckTheme.warning.opacity(0.12), TalkTuckTheme.warning.opacity(0.3))
+        case .prompting, .recording:
             return (TalkTuckTheme.onActiveBadge, TalkTuckTheme.onActiveBadge, TalkTuckTheme.activeBadge, .clear)
         case .blocked:
             return (TalkTuckTheme.warning, TalkTuckTheme.warning, TalkTuckTheme.warning.opacity(0.12), TalkTuckTheme.warning.opacity(0.3))
@@ -163,14 +166,7 @@ struct AutoRecordView: View {
                 .font(AppTypography.body)
                 .foregroundStyle(TalkTuckTheme.ink)
                 .lineLimit(1)
-            if live {
-                Text(L10n.text("正在用麦克风"))
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(TalkTuckTheme.onActiveBadge)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(TalkTuckTheme.activeBadge, in: Capsule())
-                    .fixedSize()
-            }
+            if live { liveTag }
             Spacer(minLength: 6)
             if !app.installed {
                 Text(L10n.text("未安装"))
@@ -192,6 +188,15 @@ struct AutoRecordView: View {
         .help(app.bundleIDs.joined(separator: " · "))
     }
 
+    private var liveTag: some View {
+        Text(L10n.text("正在用麦克风"))
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(TalkTuckTheme.onActiveBadge)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(TalkTuckTheme.activeBadge, in: Capsule())
+            .fixedSize()
+    }
+
     @ViewBuilder
     private func iconView(_ app: AutoRecordMeetingApp, enabled: Bool) -> some View {
         if let icon = app.icon {
@@ -205,22 +210,111 @@ struct AutoRecordView: View {
         }
     }
 
-    // MARK: 触发与停止
+    // MARK: 网页版会议
+
+    /// 已安装的排在前面（同一组内保持清单顺序）。
+    private var sortedBrowsers: [AutoRecordBrowser] {
+        AutoRecordBrowser.catalog.enumerated()
+            .sorted { lhs, rhs in
+                if lhs.element.installed != rhs.element.installed { return lhs.element.installed }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
+    }
+
+    private var browsersCard: some View {
+        let browsers = sortedBrowsers
+        return TalkTuckCard(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(L10n.text("网页版会议")).font(AppTypography.heading)
+                    Spacer(minLength: 8)
+                    Text(L10n.format("已选 {0} / {1}", String(service.enabledBrowserIDs.count), String(AutoRecordBrowser.catalog.count)))
+                        .font(AppTypography.secondary)
+                        .foregroundStyle(TalkTuckTheme.muted)
+                }
+                Text(L10n.text("浏览器里开网页版会议，只有这个浏览器正在占用麦克风、且窗口标题出现会议名称时才会提醒。"))
+                    .font(AppTypography.secondary)
+                    .foregroundStyle(TalkTuckTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            LazyVGrid(columns: appColumns, alignment: .leading, spacing: 8) {
+                ForEach(browsers) { browser in browserTile(browser) }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(L10n.text("支持网页版：腾讯会议、飞书、钉钉会议、Zoom、Microsoft Teams。"))
+                if browsers.contains(where: { !$0.installed }) {
+                    Text(L10n.text("未安装的浏览器可以先勾选，装好后生效。"))
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(TalkTuckTheme.muted.opacity(0.9))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func browserTile(_ browser: AutoRecordBrowser) -> some View {
+        let enabled = service.isBrowserEnabled(browser)
+        let live = service.activeBrowserIDs.contains(browser.id)
+        return HStack(spacing: 10) {
+            browserIconView(browser, enabled: enabled)
+            Text(browser.name)
+                .font(AppTypography.body)
+                .foregroundStyle(TalkTuckTheme.ink)
+                .lineLimit(1)
+            if live {
+                liveTag
+            }
+            Spacer(minLength: 6)
+            if !browser.installed {
+                Text(L10n.text("未安装"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(TalkTuckTheme.muted)
+                    .lineLimit(1).fixedSize()
+            }
+            Toggle("", isOn: Binding(get: { service.isBrowserEnabled(browser) }, set: { service.setBrowser(browser, enabled: $0) }))
+                .labelsHidden().toggleStyle(.switch).tint(TalkTuckTheme.positive)
+                .disabled(!service.enabled)
+                .accessibilityLabel(browser.name)
+                .accessibilityIdentifier("auto-record-browser-" + browser.id)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 5)
+        .background(TalkTuckTheme.quiet.opacity(enabled ? 1 : 0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .stroke(enabled ? TalkTuckTheme.positive.opacity(0.32) : TalkTuckTheme.border.opacity(0.55), lineWidth: 1))
+        .opacity(service.enabled ? (browser.installed ? 1 : 0.72) : 0.5)
+        .help(browser.bundleIDs.joined(separator: " · "))
+    }
+
+    @ViewBuilder
+    private func browserIconView(_ browser: AutoRecordBrowser, enabled: Bool) -> some View {
+        if let icon = browser.icon {
+            Image(nsImage: icon).resizable().interpolation(.high).frame(width: 28, height: 28)
+        } else {
+            Image(systemName: browser.symbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(enabled ? TalkTuckTheme.ink : TalkTuckTheme.muted)
+                .frame(width: 28, height: 28)
+                .background(TalkTuckTheme.selection.opacity(enabled ? 1 : 0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+    }
+
+    // MARK: 提醒时机
 
     private var timingCard: some View {
         TalkTuckCard(spacing: 14) {
-            Text(L10n.text("触发与结束")).font(AppTypography.heading)
+            Text(L10n.text("提醒时机")).font(AppTypography.heading)
             HStack(alignment: .top, spacing: 24) {
                 timingColumn(
                     title: L10n.text("延迟开始"),
-                    detail: L10n.text("检测到麦克风占用后先等一会，避免会议刚打开、试麦时产生碎片录音。"),
+                    detail: L10n.text("检测到会议占用麦克风后先等一会再提醒，避免试麦时误弹。"),
                     items: [(L10n.text("立即"), 0.0), (L10n.text("3 秒"), 3.0), (L10n.text("5 秒"), 5.0), (L10n.text("10 秒"), 10.0)],
                     selection: Binding(get: { service.startDelay }, set: { service.startDelay = $0 })
                 )
                 Rectangle().fill(TalkTuckTheme.border.opacity(0.6)).frame(width: 1).padding(.vertical, 2)
                 timingColumn(
                     title: L10n.text("延迟结束"),
-                    detail: L10n.text("麦克风释放后继续等一会再结束，避免会议中途断开重连把录音切成几段。"),
+                    detail: L10n.text("会议结束后先等一会再提醒，避免会议中途断开重连反复弹提醒。"),
                     items: [(L10n.text("立即"), 0.0), (L10n.text("15 秒"), 15.0), (L10n.text("30 秒"), 30.0), (L10n.text("1 分钟"), 60.0)],
                     selection: Binding(get: { service.stopDelay }, set: { service.stopDelay = $0 })
                 )
@@ -251,7 +345,7 @@ struct AutoRecordView: View {
                 Button(L10n.text("打开屏幕录制权限设置")) { openScreenCaptureSettings() }
                     .buttonStyle(TalkTuckSecondaryButtonStyle())
             }
-            TalkTuckInfo(text: L10n.text("自动录音会在菜单栏显示录音状态。会议里录的是别人的声音，开始前请确认对方知情。"))
+            TalkTuckInfo(text: L10n.text("录音会在菜单栏显示状态。会议里录的是别人的声音，开始前请确认对方知情。"))
         }
     }
 
