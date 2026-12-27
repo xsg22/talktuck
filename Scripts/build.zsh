@@ -49,7 +49,31 @@ cp Resources/VoiceprintModels.json "$app/Contents/Resources/"
 cp Resources/ASRTestSpeech.m4a "$app/Contents/Resources/"
 ditto .build/asr-licenses "$app/Contents/Resources/Licenses/ASR"
 /bin/zsh Scripts/export-icon.zsh "$app" "$root/.build/app-icon"
-identity="${SIGN_IDENTITY:--}"
+# 本地开发构建默认用固定的 Apple Development 证书签名：ad-hoc 签名的 designated requirement 是每次编译都会变的
+# cdhash，会让钥匙串把每一次构建都当成新 App、反复弹出授权。发布打包路径（release.zsh / CI / App Store）继续用 ad-hoc。
+if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+    identity="$SIGN_IDENTITY"
+elif [[ "${TALKTUCK_STAGE_ONLY:-0}" == 1 || "${TALKTUCK_APP_ONLY:-0}" == 1 || "${TALKTUCK_ADHOC_SIGN:-0}" == 1 ]]; then
+    identity="-"
+else
+    identities=("${(@f)$(security find-identity -v -p codesigning 2>/dev/null | sed -nE 's/^[[:space:]]*[0-9]+\) [0-9A-F]+ "(.*)"$/\1/p')}")
+    release_team="$(print -l -- $identities | sed -nE 's/^Apple Distribution: .*\(([A-Z0-9]+)\)$/\1/p' | head -n 1)"
+    identity=""
+    for candidate in $identities; do
+        [[ "$candidate" == "Apple Development:"* ]] || continue
+        if [[ -n "$release_team" ]]; then
+            subject="$(security find-certificate -c "$candidate" -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null || true)"
+            [[ "$subject" == *"/OU=$release_team/"* ]] || continue
+        fi
+        identity="$candidate"
+        break
+    done
+    if [[ -z "$identity" ]]; then
+        identity="$(print -l -- $identities | sed -nE 's/^(Apple Development: .*)$/\1/p' | head -n 1)"
+    fi
+    [[ -n "$identity" ]] || identity="-"
+fi
+print "签名身份：$identity"
 codesign --force --sign "$identity" "$app/Contents/Resources/Engine/ASR/libsherpa-onnx-c-api.dylib"
 codesign --force --sign "$identity" "$app/Contents/Resources/Engine/ASR/libonnxruntime.dylib"
 codesign --force --sign "$identity" "$app/Contents/Resources/Engine/ASR/paraformer-live"
