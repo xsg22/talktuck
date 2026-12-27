@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import AVFoundation
+import CoreGraphics
 import SwiftUI
 import UniformTypeIdentifiers
 import OSLog
@@ -119,6 +120,12 @@ final class AppState: ObservableObject {
     @Published var status = "准备就绪 · 本地转录"
     @Published var error: String? { didSet { errorRetry = nil; showScreenCaptureSettings = false } }
     @Published private(set) var showScreenCaptureSettings = false
+    /// 侧栏「自动录制」的监听服务：会议软件开始占用麦克风时自动开始/结束录音。
+    let autoRecord = AutoRecordService()
+    /// 当前录音是否由自动录制发起；用户手动录音时为 false。
+    private(set) var autoRecordStartedRecording = false
+    var screenCaptureGranted: Bool { CGPreflightScreenCaptureAccess() }
+    func promptScreenCaptureSettings() { showScreenCaptureSettings = true }
     @Published private(set) var errorRetry: (() -> Void)?
     private var errorMeetingID: UUID?
     @Published var elapsed = 0
@@ -475,6 +482,7 @@ final class AppState: ObservableObject {
         talkTuckControlTimer = controlTimer
         RunLoop.main.add(controlTimer, forMode: .common)
         configureLibrarySync()
+        configureAutoRecord()
         checkRuntime()
         publishRecordingStatus()
         Task { @MainActor [weak self] in self?.startNextQueuedTranscription() }
@@ -1283,8 +1291,43 @@ final class AppState: ObservableObject {
 
     func toggleRecording() {
         guard !quitting, !preparing else { return }
-        if recording { finishRecording(); return }
+        if recording {
+            // 用户手动结束录音：让自动录制进入「等麦克风释放」的静默状态，避免立刻又起一段。
+            autoRecord.noteManualRecordingChange(isRecording: false)
+            autoRecordStartedRecording = false
+            finishRecording(); return
+        }
+        autoRecord.noteManualRecordingChange(isRecording: true)
+        autoRecordStartedRecording = false
         startRecording(continuing: false)
+    }
+
+    // MARK: 自动录制
+
+    private func configureAutoRecord() {
+        autoRecord.onStart = { [weak self] app in self?.beginAutoRecording(app) ?? false }
+        autoRecord.onStop = { [weak self] in self?.endAutoRecording() }
+    }
+
+    /// 会议软件开始占用麦克风：后台起一段「麦克风 + 系统声音」的录音。
+    /// 没有屏幕录制权限时降级为只录麦克风并留下说明，无人值守场景不能因为一次权限提示就整段丢失。
+    @discardableResult
+    func beginAutoRecording(_ app: AutoRecordMeetingApp) -> Bool {
+        guard canStartNewRecording, !recording, !locked else { return false }
+        let mode: MeetingRecordingMode = screenCaptureGranted ? .meeting : .microphone
+        autoRecord.note(mode == .meeting
+            ? L10n.format("已按 {0} 的会议自动开始录音（麦克风 + 系统声音）", app.name)
+            : L10n.text("没有屏幕录制权限，本次自动录音只录麦克风；到系统设置授权后即可同时录到对方的声音。"))
+        let stamp = Date().formatted(Date.FormatStyle(date: .numeric, time: .shortened).locale(L10n.locale))
+        autoRecordStartedRecording = true
+        startRecording(continuing: false, mode: mode, title: app.name + " " + stamp)
+        return true
+    }
+
+    /// 会议结束：只结束自动发起的那一段，不碰用户手动开始的录音。
+    func endAutoRecording() {
+        guard recording, autoRecordStartedRecording else { return }
+        finishRecording()
     }
 
     func continueRecording() {
@@ -1338,13 +1381,15 @@ final class AppState: ObservableObject {
         return nil
     }
 
-    private func startRecording(continuing: Bool) {
+    private func startRecording(continuing: Bool, mode: MeetingRecordingMode? = nil, title: String? = nil) {
+        // 自动录制会临时指定「麦克风 + 系统声音」，不覆盖用户自己在界面里选的录音模式。
+        let effectiveMode = mode ?? recordingMode
         guard canStartNewRecording, !continuing || !locked, let library, saveEdits() else { return }
         speechModels.refresh()
         if continuing && current == nil { return }
         // Preserve legacy continuous-recording recovery; all new recordings share one pipeline.
         activeRecordingSessionMode = continuing ? (current?.recordingSessionMode ?? .conference) : .conference
-        if recordingMode.needsMicrophone {
+        if effectiveMode.needsMicrophone {
             do { try MeetingRecorder.requireMicrophone() }
             catch { self.error = error.localizedDescription; return }
         }
@@ -1366,7 +1411,7 @@ final class AppState: ObservableObject {
         progressiveCompletedBatches = 0; progressiveFinalizedThrough = 0; progressiveIssue = nil
         stopPlayback(); preparing = true
         Task { [self] in
-            var record = continuing ? current! : MeetingRecord(title: L10n.text("录音 ") + Date().formatted(Date.FormatStyle(date: .numeric, time: .shortened).locale(L10n.locale)), language: language, status: .recording)
+            var record = continuing ? current! : MeetingRecord(title: title ?? (L10n.text("录音 ") + Date().formatted(Date.FormatStyle(date: .numeric, time: .shortened).locale(L10n.locale))), language: language, status: .recording)
             let original = record
             do {
                 recordingBaseDuration = record.duration
@@ -1394,7 +1439,7 @@ final class AppState: ObservableObject {
                         Task { @MainActor in self?.receiveContinuousSegment(segment) }
                     }
                 }
-                try await captureStarter(recorder, MeetingCaptureRequest(mode: recordingMode, directory: directory,
+                try await captureStarter(recorder, MeetingCaptureRequest(mode: mode ?? recordingMode, directory: directory,
                     sessionMode: activeRecordingSessionMode, meetingOffset: recordingBaseDuration, segmenter: continuousSegmenter,progressive:progressiveSession))
                 activeRecordingSources = recorder.activeSources
                 switchingRecordingSource = nil
@@ -1408,6 +1453,7 @@ final class AppState: ObservableObject {
                 record = original
                 if !continuing { record.status = .failed; record.recoveryMessage = "录音未能正常开始。" }
                 do { try update(record) } catch { }
+                autoRecordStartedRecording = false
                 self.error = error.localizedDescription
                 if let recorderError = error as? MeetingRecorderError, case .screenCapturePermission = recorderError { showScreenCaptureSettings = true }
                 recordingID = nil
@@ -1560,6 +1606,7 @@ final class AppState: ObservableObject {
 
     private func finishRecording(finalize: Bool = true, onSaved: (() -> Void)? = nil) {
         switchingRecordingSource = nil
+        autoRecordStartedRecording = false
         preparing = true; if !busy { transcriptPhase = .saving }
         Task {
             var shouldFinalize = false

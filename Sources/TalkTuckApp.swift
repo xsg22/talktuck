@@ -94,7 +94,7 @@ struct TalkTuckApp: App {
 struct MainView: View {
     enum LibrarySection: String { case overview, recordings, starred, trash }
     /// 侧栏「模型与连接」下的页面：点击后直接显示在右侧面板内，不再弹窗。
-    enum UtilityPage: String { case textModels, speechModels, voiceprints, connectors, sync, feedback, settings }
+    enum UtilityPage: String { case textModels, speechModels, voiceprints, connectors, autoRecord, sync, feedback, settings }
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
     @Environment(\.openWindow) private var openWindow
@@ -329,6 +329,8 @@ struct MainView: View {
             VoiceprintSettingsView(state: state, openSync: { utility = .sync })
         case .connectors:
             ConnectorsView(state: state, tab: $connectorTab)
+        case .autoRecord:
+            AutoRecordView(state: state)
         case .sync:
             MacLANSyncView(state: state) { id in
                 utility = nil
@@ -412,6 +414,8 @@ struct MainView: View {
                                dot: (state.speechModels.ready || cloudModels.enabledSpeechProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .speechModels }
                     railButton("声纹", symbol: "person.wave.2", active: utility == .voiceprints) { utility = .voiceprints }
                     railButton("连接器", symbol: "puzzlepiece.extension", active: utility == .connectors) { utility = .connectors }
+                    railButton("自动录制", symbol: "record.circle", active: utility == .autoRecord,
+                               dot: state.autoRecord.stageIsRecording ? TalkTuckTheme.activeBadge : nil) { utility = .autoRecord }
                     railButton("iPhone 同步", symbol: "iphone", active: utility == .sync) { utility = .sync }
                 }
             }
