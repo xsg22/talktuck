@@ -253,15 +253,15 @@ assert value['version'] == version and value['build'] == int(build)
 assert value['tag'] == tag and value['page'].endswith('/' + tag)
 assert value['download'].endswith(f'/releases/download/{tag}/TalkTuck-{version}-arm64.pkg')
 PY
-for path in / /en/ /ja/ /ko/; do
-    page_file="$tmp/public-$(echo "$path" | tr '/' '_').html"
+for route in / /en/ /ja/ /ko/; do
+    page_file="$tmp/public-$(echo "$route" | tr '/' '_').html"
     curl --noproxy '*' --retry 4 --retry-delay 2 --connect-timeout 8 --max-time 30 -fsSL \
-        "${verify_base}${path}" -o "$page_file" || fail "公网无法读取 ${verify_base}${path}；备份位于 ${backup}"
+        "${verify_base}${route}" -o "$page_file" || fail "公网无法读取 ${verify_base}${route}；备份位于 ${backup}"
     grep -Fq "https://github.com/xsg22/talktuck/releases/download/${tag}/${pkg}" "$page_file" \
-        || fail "公网 ${path} 未包含新的下载链接；备份位于 ${backup}"
+        || fail "公网 ${route} 未包含新的下载链接；备份位于 ${backup}"
     if [[ "$old_tag" != "$tag" ]]; then
         if grep -Eq "${old_tag}|TalkTuck-${old_version}-arm64" "$page_file"; then
-            fail "公网 ${path} 仍包含旧版本链接；备份位于 ${backup}"
+            fail "公网 ${route} 仍包含旧版本链接；备份位于 ${backup}"
         fi
     fi
 done
