@@ -41,7 +41,7 @@ struct AutoRecordMeetingApp: Identifiable, Hashable {
         .init(id: "zoom", name: "Zoom", bundleIDs: ["us.zoom.xos"], symbol: "video.circle"),
         .init(id: "teams", name: "Microsoft Teams", bundleIDs: ["com.microsoft.teams2", "com.microsoft.teams"], symbol: "person.3"),
         .init(id: "wechat", name: "微信通话", bundleIDs: ["com.tencent.xinWeChat"], symbol: "phone.bubble"),
-        .init(id: "qq", name: "QQ 通话", bundleIDs: ["com.tencent.qq"], symbol: "phone"),
+        .init(id: "qq", name: "QQ 通话", bundleIDs: ["com.tencent.qq", "com.tencent.mqq"], symbol: "phone"),
     ]
 
     static func app(forBundleID bundleID: String) -> AutoRecordMeetingApp? {
