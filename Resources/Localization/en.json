@@ -561,6 +561,7 @@
   "填写模型 ID，按回车保存": "Enter a model ID and press Return to save",
   "声波暂不可用，仍可回放或拖动定位": "Waveform unavailable. You can still play or seek.",
   "声波正在生成，可直接播放": "Generating waveform. Playback is available.",
+  "我的声纹": "My Voiceprints",
   "声纹": "Voiceprints",
   "声纹人物": "Voiceprint people",
   "声纹匹配阈值": "Voiceprint match threshold",

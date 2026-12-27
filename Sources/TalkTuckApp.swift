@@ -414,7 +414,7 @@ struct MainView: View {
                                dot: (localModels.activeID != nil || cloudModels.enabledTextProvider != nil || cloudModels.enabledCustomTextProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .textModels }
                     railButton("语音模型", symbol: "waveform", active: utility == .speechModels,
                                dot: (state.speechModels.ready || cloudModels.enabledSpeechProvider != nil) ? nil : TalkTuckTheme.warning) { utility = .speechModels }
-                    railButton("声纹", symbol: "person.wave.2", active: utility == .voiceprints) { utility = .voiceprints }
+                    railButton("我的声纹", symbol: "person.wave.2", active: utility == .voiceprints) { utility = .voiceprints }
                     railButton("连接器", symbol: "puzzlepiece.extension", active: utility == .connectors) { utility = .connectors }
                     railButton("自动录制", symbol: "record.circle", active: utility == .autoRecord,
                                dot: state.autoRecord.stageIsRecording ? TalkTuckTheme.activeBadge : nil) { utility = .autoRecord }
