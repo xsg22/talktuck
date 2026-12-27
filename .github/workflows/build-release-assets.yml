@@ -34,6 +34,8 @@ jobs:
         with:
           python-version: '3.12'
           architecture: arm64
+      - name: Check release hygiene and sensitive information
+        run: zsh Scripts/release-gate.zsh --ci
       - name: Require complete UI acceptance before publishing
         if: ${{ github.event_name != 'push' && inputs.publish_release }}
         run: python3 Scripts/check-ui-acceptance.py

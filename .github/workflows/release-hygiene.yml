@@ -1,0 +1,37 @@
+name: Release hygiene
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Scan working tree for sensitive information
+        run: python3 Scripts/check-release-hygiene.py --tree
+      - name: Scan new commits in this push or pull request
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+          fi
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            echo "No valid base commit; working-tree scan already completed."
+            exit 0
+          fi
+          git cat-file -e "$base^{commit}"
+          python3 Scripts/check-release-hygiene.py --range "$base..HEAD"

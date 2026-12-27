@@ -54,10 +54,13 @@
 在独立构建工作区为 `.build`、`dist` 和依赖目录配置外部输出位置，并显式设置 `TMPDIR`、工具缓存；已有目录不得被构建脚本自动迁移。详见[构建与发布](Docs/发布流程.md)。
 
 ```zsh
+zsh Scripts/install-git-hooks.sh
 python3 Scripts/test-recording-entry.py
 zsh Scripts/test-library-management.zsh
 zsh Scripts/release.zsh --candidate
 ```
+
+`install-git-hooks.sh` 会安装本地 `pre-commit` / `commit-msg` 门禁，阻止提交敏感信息；预览版发布可运行 `zsh Scripts/publish-release.zsh preview --dry-run` 先检查门禁。完整说明见[构建与发布](Docs/发布流程.md)。
 
 本地候选构建不等于发布。完整 UI 与主功能发布门禁继续保留；历史执行原件已归档，不能作为新命名版本的通过证据。见[本轮迁移说明](Docs/统一命名迁移.md)和[UI 验收状态](Docs/UI验收.md)。
 

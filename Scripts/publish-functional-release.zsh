@@ -10,6 +10,7 @@ import re, sys
 assert re.fullmatch(r'v' + re.escape(sys.argv[1]) + r'-functional\.[1-9][0-9]*', sys.argv[2]), '标签必须对应当前版本的 functional 预发布'
 PY
 [[ -z "$(git status --porcelain)" ]] || { print -u2 '请先提交发布源码与验证材料，工作区必须干净。'; exit 1; }
+zsh Scripts/release-gate.zsh --tag "$releaseTag"
 python3 Scripts/check-functional-acceptance.py
 releaseHead="$(git rev-parse HEAD)"
 if git rev-parse --verify "$releaseTag^{commit}" >/dev/null 2>&1; then

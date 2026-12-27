@@ -7,6 +7,7 @@ if [[ "${1:-}" == --candidate && $# == 1 ]]; then candidate=1
 elif (( $# )); then print -u2 '用法：zsh Scripts/release.zsh [--candidate]'; exit 2
 fi
 python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), "请使用 Python 3.12 构建；最终用户不需要安装 Python"'
+zsh Scripts/release-gate.zsh --candidate
 if (( ! candidate )); then python3 Scripts/check-ui-acceptance.py; fi
 mkdir -p .build
 python3 Scripts/check-localization.py
