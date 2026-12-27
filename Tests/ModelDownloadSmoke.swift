@@ -7,8 +7,10 @@ final class Box: @unchecked Sendable {
     private let lock = NSLock()
     private(set) var maxBytes: Int64 = 0
     private(set) var sawSpeed = false
+    private(set) var regressed = false
     func record(_ update: ModelDownloadProgress) {
         lock.lock()
+        if update.bytes < maxBytes { regressed = true }
         maxBytes = max(maxBytes, update.bytes)
         if update.bytesPerSecond > 0 { sawSpeed = true }
         lock.unlock()
@@ -46,6 +48,7 @@ final class Box: @unchecked Sendable {
             throw error
         }
         let maxBytes = box.maxBytes
+        precondition(!box.regressed, "\(name): 换源/重试时进度不能往回跳")
         let installed = root.appendingPathComponent(file.path)
         let received = try Data(contentsOf: installed)
         precondition(received == payload, "\(name): 下载内容必须与来源一致")
@@ -100,6 +103,32 @@ final class Box: @unchecked Sendable {
         }
         precondition(failed, "两源都失败必须报错")
 
-        print("PASS: 双源测速择优、500 切源、校验失败换源、断点续传、双源失败不启用（真实本机 HTTP + Range）。")
+        // 6. 看门狗按「多久没收到新数据」计时：慢但一直在收数据的连接能下完；完全静默的连接尽快超时。
+        let client = ModelRangeClient(configuration: .ephemeral)
+        defer { client.invalidate() }
+        let trickleRange = ModelByteRange(offset: 0, length: 1_048_576, total: Int64(payload.count))
+        let trickleStarted = Date()
+        let trickle = try await client.fetch(trickleRange, from: base.appendingPathComponent("trickle/model.bin"), timeout: 1.0)
+        precondition(trickle.count == 1_048_576, "慢速但持续在走的连接必须能下完")
+        precondition(Date().timeIntervalSince(trickleStarted) > 2.5, "夹具应慢于旧的总时长看门狗上限（timeout+1 秒）")
+        let stallStarted = Date()
+        do {
+            _ = try await client.fetch(ModelByteRange(offset: 0, length: 1_048_576, total: Int64(payload.count)),
+                                        from: base.appendingPathComponent("stall/model.bin"), timeout: 1.0)
+            preconditionFailure("不回数据的来源必须超时")
+        } catch {
+            precondition(Date().timeIntervalSince(stallStarted) < 5, "静默来源必须按无进展超时尽快放弃")
+            precondition(error.localizedDescription.contains("超时"), "超时要报成超时而不是被当成用户取消：\(error.localizedDescription)")
+        }
+
+        // 7. 写盘前的磁盘空间预检：明显放不下时直接给出中文提示，不去下到一半。
+        do {
+            try ModelDownloadPlan.requireDiskSpace(for: 64 * 1024 * 1024 * 1024 * 1024, at: URL(fileURLWithPath: NSTemporaryDirectory()))
+            preconditionFailure("空间不够时必须提前报错")
+        } catch let error as OptionalModelError {
+            precondition(error.localizedDescription.contains("磁盘空间不足"), "磁盘空间不足提示：\(error.localizedDescription)")
+        }
+
+        print("PASS: 双源测速择优、500 切源、校验失败换源、断点续传、进度单调、空闲看门狗、磁盘空间预检、双源失败不启用（真实本机 HTTP + Range）。")
     }
 }

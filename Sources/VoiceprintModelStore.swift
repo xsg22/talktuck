@@ -69,11 +69,12 @@ struct VoiceprintModelManifest: Decodable {
     @Published private(set) var downloading = false
     @Published private(set) var downloadedBytes: Int64 = 0
     @Published private(set) var totalBytes: Int64 = 0
+    @Published private(set) var status = ""
     @Published private(set) var error: String?
 
     let root: URL
     private var task: Task<Void, Never>?
-    private var reply: String = ""
+    private var runID = UUID()
 
     var progress: Double { totalBytes > 0 ? min(1, Double(downloadedBytes) / Double(totalBytes)) : 0 }
     var modelDirectory: URL { root }
@@ -102,34 +103,37 @@ struct VoiceprintModelManifest: Decodable {
     func download() {
         guard !downloading, let manifest = self.manifest else { return }
         error = nil; downloading = true; downloadedBytes = 0; totalBytes = manifest.bytes
+        status = "正在选择更快的下载来源…"
+        let run = UUID(); runID = run
         task = Task { [weak self] in
             do {
-                try await self?.perform(manifest)
-                guard let self else { return }
-                guard !Task.isCancelled else { self.finish(error: nil); return }
+                try await self?.perform(manifest, run: run)
+                guard let self, self.runID == run else { return }
+                guard !Task.isCancelled else { self.finish(error: nil, run: run); return }
                 let receipt = self.root.appendingPathComponent("installed.json")
                 try Data(manifest.fingerprint.utf8).write(to: receipt, options: .atomic)
                 self.refresh()
-                self.finish(error: self.installed ? nil : "声纹模型校验未通过，请重试下载。")
+                self.finish(error: self.installed ? nil : "声纹模型校验未通过，请重试下载。", run: run)
             } catch is CancellationError {
-                self?.finish(error: nil)
+                self?.finish(error: nil, run: run)
             } catch {
-                self?.finish(error: error.localizedDescription)
+                self?.finish(error: error.localizedDescription, run: run)
             }
         }
     }
 
     func cancel() {
-        task?.cancel(); task = nil
-        downloading = false
+        // 只取消任务，由任务自己在 catch 里收尾并复位状态；如果这里先复位，旧任务收尾时会把紧接着新开的一轮下载状态清掉。
+        task?.cancel()
     }
 
-    private func finish(error: String?) {
+    private func finish(error: String?, run: UUID) {
+        guard runID == run else { return }
         downloading = false; task = nil
         if let error { self.error = error }
     }
 
-    private func perform(_ manifest: VoiceprintModelManifest) async throws {
+    private func perform(_ manifest: VoiceprintModelManifest, run: UUID) async throws {
         let manager = FileManager.default
         try manager.createDirectory(at: root, withIntermediateDirectories: true)
         let inChina = Locale.current.region?.identifier == "CN"
@@ -139,12 +143,27 @@ struct VoiceprintModelManifest: Decodable {
         })
         try await plan.install(at: root) { [weak self] update in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.runID == run, self.downloading else { return }
                 self.totalBytes = plan.totalBytes
                 self.downloadedBytes = update.bytes
+                self.status = Self.describe(update)
             }
         }
+        guard runID == run else { return }
         totalBytes = plan.totalBytes
         downloadedBytes = plan.totalBytes
+    }
+
+    /// 百分比在下载行右侧单独显示，这里只写阶段、速度和文件序号。
+    static func describe(_ update: ModelDownloadProgress) -> String {
+        switch update.phase {
+        case .connecting: return "正在选择更快的下载来源…"
+        case .switchingSource: return "正在切换下载来源，继续下载…"
+        case .downloading:
+            let speed = update.bytesPerSecond > 0 ? ByteCountFormatter.string(fromByteCount: update.bytesPerSecond, countStyle: .file) + "/s" : ""
+            let detail = [speed, "\(update.fileIndex)/\(update.fileCount)"].filter { !$0.isEmpty }.joined(separator: " · ")
+            return "正在下载声纹模型 · \(detail)"
+        case .verifying: return "正在校验声纹模型文件…"
+        }
     }
 }

@@ -92,9 +92,12 @@ struct ASRModelManifest: Decodable, Sendable {
                         guard let self, self.busy else { return }
                         self.progress = total > 0 ? min(0.99, Double(update.bytes) / Double(total)) : 0
                         switch update.phase {
-                        case .connecting: self.status = "正在选择更快的语音模型来源…"
-                        case .switchingSource: self.status = "正在切换语音模型来源，继续下载…"
-                        case .downloading: self.status = "正在下载语音模型 · \(Int(min(1, Double(update.bytes) / Double(max(total, 1))) * 100))%"
+                        case .connecting: self.status = "正在选择更快的下载来源…"
+                        case .switchingSource: self.status = "正在切换下载来源，继续下载…"
+                        case .downloading:
+                            let speed = update.bytesPerSecond > 0 ? ByteCountFormatter.string(fromByteCount: update.bytesPerSecond, countStyle: .file) + "/s" : ""
+                            let detail = [speed, "\(update.fileIndex)/\(update.fileCount)"].filter { !$0.isEmpty }.joined(separator: " · ")
+                            self.status = "正在下载语音模型 · \(detail)"
                         case .verifying: self.status = "正在校验语音模型文件…"
                         }
                     }

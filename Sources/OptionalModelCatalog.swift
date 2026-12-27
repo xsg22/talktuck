@@ -53,16 +53,37 @@ enum OptionalModelError: LocalizedError {
 }
 
 enum OptionalModelCatalog {
-    /// 只取官方llama.cpp文档列出的ggml-org仓库，按发布commit固定两个配套文件。
+    /// 解析结果：主清单 + 另一平台的同版本备用清单（只有文件完全一致才提供），用于双源并发测速。
+    struct Resolution: Sendable {
+        let primary: OptionalModelManifest
+        let alternate: OptionalModelManifest?
+    }
+
+    /// 国内先问 ModelScope、海外先问 Hugging Face（国内直连 huggingface.co 可能一直不回包，等它超时白耗 20 秒）；
+    /// 主源失败且属于可回退错误时再换另一平台，权限/证书/清单校验类错误照旧不换源。
     static func resolve(_ spec: OptionalModelSpec, session: URLSession = .shared,
-                        onFallback: @Sendable () -> Void = {}) async throws -> OptionalModelManifest {
+                        prefer: OptionalModelSource? = nil,
+                        onFallback: @Sendable () -> Void = {}) async throws -> Resolution {
+        let first = prefer ?? (Locale.current.region?.identifier == "CN" ? .modelScope : .huggingFace)
+        let second: OptionalModelSource = first == .huggingFace ? .modelScope : .huggingFace
         do {
-            let url = URL(string: "https://huggingface.co/api/models/" + spec.repository + "?blobs=true")!
-            return try parse(await fetch(url, session: session), spec: spec)
+            let primary = try await manifest(spec, from: first, session: session)
+            return Resolution(primary: primary, alternate: await alternateManifest(spec, primary: primary, session: session))
         } catch {
             guard shouldFallback(error) else { throw error }
             try Task.checkCancellation()
             onFallback()
+            let primary = try await manifest(spec, from: second, session: session)
+            return Resolution(primary: primary, alternate: await alternateManifest(spec, primary: primary, session: session))
+        }
+    }
+
+    static func manifest(_ spec: OptionalModelSpec, from source: OptionalModelSource, session: URLSession) async throws -> OptionalModelManifest {
+        switch source {
+        case .huggingFace:
+            let url = URL(string: "https://huggingface.co/api/models/" + spec.repository + "?blobs=true")!
+            return try parse(await fetch(url, session: session), spec: spec)
+        case .modelScope:
             return try await resolveModelScope(spec, session: session)
         }
     }
@@ -150,25 +171,23 @@ enum OptionalModelCatalog {
         }
         return OptionalModelManifest(modelID: spec.id, repository: spec.repository, revision: revision, files: files)
     }
-    /// 另一平台的同版本清单（Hugging Face ↔ ModelScope）。只有文件完全一致才返回，用于双源并发测速。
-    static func alternateManifest(_ spec: OptionalModelSpec, primary: OptionalModelManifest) async -> OptionalModelManifest? {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 12
-        config.timeoutIntervalForResource = 20
-        let quick = URLSession(configuration: config)
-        do {
-            let alternate: OptionalModelManifest
-            if primary.source == .huggingFace {
-                alternate = try await resolveModelScope(spec, session: quick)
-            } else {
-                let url = URL(string: "https://huggingface.co/api/models/" + spec.repository + "?blobs=true")!
-                alternate = try parse(await fetch(url, session: quick), spec: spec)
-            }
-            try assertSameFiles(primary, alternate)
+    /// 另一平台的同版本清单（Hugging Face ↔ ModelScope）。只有文件完全一致才返回，用于双源并发测速；
+    /// 最多等 `wait` 秒，拿不到就只用主源，不拖慢下载开始。
+    static func alternateManifest(_ spec: OptionalModelSpec, primary: OptionalModelManifest,
+                                  session: URLSession = .shared, wait: TimeInterval = 4) async -> OptionalModelManifest? {
+        let other: OptionalModelSource = primary.source == .huggingFace ? .modelScope : .huggingFace
+        let lookup = Task<OptionalModelManifest?, Never> {
+            guard let alternate = try? await manifest(spec, from: other, session: session) else { return nil }
+            guard (try? assertSameFiles(primary, alternate)) != nil else { return nil }
             return alternate
-        } catch {
-            return nil
         }
+        let timer = Task<Void, Never> {
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            lookup.cancel()
+        }
+        let result = await lookup.value
+        timer.cancel()
+        return result
     }
 
     static func downloadURL(_ file: OptionalModelFile, manifest: OptionalModelManifest) -> URL {        let base = manifest.source == .huggingFace ? "https://huggingface.co/" : "https://modelscope.cn/models/"

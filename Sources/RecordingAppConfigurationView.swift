@@ -8,7 +8,7 @@ struct RecordingAppConfigurationView: View {
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var section = "recording"
     @State private var newHotword = ""
-    @StateObject private var hotwordModel = HotwordModelStore()
+    @StateObject private var hotwordModel = HotwordModelStore.shared
     /// 内嵌在主窗口右侧面板时：顶部横向分节，不再带独立窗口的左侧栏和固定尺寸。
     var embedded = false
     init(state: AppState, initialSection: String = "recording", embedded: Bool = false) {
@@ -146,7 +146,11 @@ struct RecordingAppConfigurationView: View {
                         Button(L10n.text("取消下载")) { hotwordModel.cancel() }
                     }
                 }
-                if !hotwordModel.status.isEmpty { Text(L10n.text(hotwordModel.status)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
+                if !hotwordModel.status.isEmpty {
+                    Text(L10n.text(hotwordModel.status)).font(AppTypography.secondary)
+                        .foregroundStyle(hotwordModel.failed ? TalkTuckTheme.danger : TalkTuckTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }.task { hotwordModel.refresh() }
             TalkTuckCard(spacing: 10) {
                 Text(L10n.format("已确认 · {0}", String(state.hotwords.words.count))).font(AppTypography.heading)

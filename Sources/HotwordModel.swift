@@ -52,15 +52,20 @@ enum HotwordModelSpec {
     }
 }
 @MainActor final class HotwordModelStore: ObservableObject {
+    /// 设置页在切换侧栏/开关窗口时会被销毁重建，下载状态必须挂在单例上，否则旧任务在后台写文件、新页面又能再点一次下载。
+    static let shared = HotwordModelStore()
     @Published private(set) var busy = false
     @Published private(set) var status = ""
+    @Published private(set) var failed = false
     @Published private(set) var progress: Double = 0
     @Published private(set) var bytesPerSecond: Int64 = 0
     @Published private(set) var ready = HotwordModelSpec.present()
     private var task: Task<Void,Never>?
+    private init() {}
     func refresh() { ready = HotwordModelSpec.present() }
     func download() {
-        guard !busy else { return }; busy = true; progress = 0; bytesPerSecond = 0
+        guard !busy, !ready else { return }
+        busy = true; failed = false; progress = 0; bytesPerSecond = 0
         status = "正在下载本地提取模型…"
         let plan = HotwordModelSpec.plan
         task = Task { [weak self] in
@@ -74,8 +79,10 @@ enum HotwordModelSpec {
                 self.progress = 1; self.bytesPerSecond = 0
                 self.ready = true; self.status = "本地提取模型已就绪。"
             } catch is CancellationError {
+                self.bytesPerSecond = 0
                 self.status = "已取消下载，已下载的部分会保留，重试可继续。"
             } catch {
+                self.bytesPerSecond = 0; self.failed = true
                 self.status = "模型下载或校验未完成：\(error.localizedDescription)"
             }
         }
@@ -84,16 +91,18 @@ enum HotwordModelSpec {
         guard busy else { return }
         progress = plan.totalBytes > 0 ? min(1, Double(update.bytes) / Double(plan.totalBytes)) : 0
         bytesPerSecond = update.bytesPerSecond
-        status = Self.describe(update, plan: plan)
+        status = Self.describe(update)
     }
-    static func describe(_ update: ModelDownloadProgress, plan: ModelDownloadPlan) -> String {
-        let percent = plan.totalBytes > 0 ? Int(min(1, Double(update.bytes) / Double(plan.totalBytes)) * 100) : 0
-        let speed = update.bytesPerSecond > 0 ? " · " + ByteCountFormatter.string(fromByteCount: update.bytesPerSecond, countStyle: .file) + "/s" : ""
+    /// 百分比由界面单独显示；这里只写阶段、速度和文件序号，避免同一行出现两个百分比。
+    static func describe(_ update: ModelDownloadProgress) -> String {
         switch update.phase {
-        case .connecting: return "正在选择更快的下载来源 · \(percent)%"
-        case .switchingSource: return "正在切换下载来源 · \(percent)%"
-        case .downloading: return "正在下载本地提取模型 · \(percent)%\(speed) · \(update.fileIndex)/\(update.fileCount)"
-        case .verifying: return "正在校验本地提取模型 · \(percent)%"
+        case .connecting: return "正在选择更快的下载来源…"
+        case .switchingSource: return "正在切换下载来源，继续下载…"
+        case .downloading:
+            let speed = update.bytesPerSecond > 0 ? ByteCountFormatter.string(fromByteCount: update.bytesPerSecond, countStyle: .file) + "/s" : ""
+            let detail = [speed, "\(update.fileIndex)/\(update.fileCount)"].filter { !$0.isEmpty }.joined(separator: " · ")
+            return "正在下载本地提取模型 · \(detail)"
+        case .verifying: return "正在校验本地提取模型…"
         }
     }
     func cancel() { task?.cancel() }

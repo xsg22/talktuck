@@ -6,6 +6,8 @@ throttling so the downloader can be exercised without touching real weights:
 
   /fast/model.bin     normal speed
   /slow/model.bin     throttled to ~64 KB / 60 ms
+  /trickle/model.bin  64 KB every 0.25 s: total time far exceeds the idle timeout, gaps never do
+  /stall/model.bin     sends 256 KB then goes silent for 30 s (never closes)
   /bad/model.bin      HTTP 500
   /corrupt/model.bin  200/206 with correct Content-Range but wrong bytes
   /stats              JSON: {route: {"requests": n, "bytes": n}}
@@ -77,7 +79,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
         self.send_header("Accept-Ranges", "bytes")
         self.end_headers()
-        step = 65_536 if route == "slow" else len(body) or 1
+        if route == "stall":
+            try:
+                self.wfile.write(body[:256 * 1024])
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            time.sleep(30)
+            record(route, 256 * 1024)
+            return
+        step = 65_536 if route in ("slow", "trickle") else len(body) or 1
         for offset in range(0, len(body), step):
             chunk = body[offset:offset + step]
             try:
@@ -86,6 +97,8 @@ class Handler(BaseHTTPRequestHandler):
                 break
             if route == "slow":
                 time.sleep(0.06)
+            elif route == "trickle":
+                time.sleep(0.25)
         record(route, len(body))
 
 

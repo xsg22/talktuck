@@ -147,7 +147,7 @@ struct VoiceprintSettingsView: View {
                     .frame(width: 30, height: 30).background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.text("声纹模型 · 约 34 MB")).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
-                    Text(L10n.text("CAM++ 说话人向量与重叠检测模型，下载后保存在本机，用于录制和匹配声纹。"))
+                    Text(L10n.text(modelStore.downloading && !modelStore.status.isEmpty ? modelStore.status : "CAM++ 说话人向量与重叠检测模型，下载后保存在本机，用于录制和匹配声纹。"))
                         .font(.system(size: 11.5)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 12)

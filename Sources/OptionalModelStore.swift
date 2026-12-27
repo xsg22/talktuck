@@ -71,13 +71,16 @@ final class OptionalModelStore: ObservableObject {
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                 let directory = root.appendingPathComponent(spec.id, isDirectory: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let manifest = try await OptionalModelCatalog.resolve(spec, onFallback: { [weak self] in
+                let resolved = try await OptionalModelCatalog.resolve(spec, onFallback: { [weak self] in
                     Task { @MainActor in
                         guard let self, self.generation == id else { return }
-                        self.status = "Hugging Face暂不可用，正在读取ModelScope备用清单…"
+                        self.status = "首个模型清单来源不可用，正在读取备用清单…"
                     }
                 })
                 try Task.checkCancellation()
+                // 另一个平台的同版本清单（最多等 4 秒）一并返回：两个来源一起测速，快的优先并自动切换。
+                let manifest = resolved.primary
+                let alternate = resolved.alternate
                 totalBytes = manifest.totalBytes
                 let capacity = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
                 // 所有文件的安全空间预算，不依赖下载前的估算文案。
@@ -85,9 +88,6 @@ final class OptionalModelStore: ObservableObject {
                     throw OptionalModelError.message("磁盘空间不足，请至少预留 \(ByteCountFormatter.string(fromByteCount: manifest.totalBytes + 512 * 1024 * 1024, countStyle: .file))。")
                 }
                 try JSONEncoder().encode(manifest).write(to: directory.appendingPathComponent("manifest.json"), options: .atomic)
-                // 另一个平台的同版本清单若能取到，就两个来源一起测速，快的优先并自动切换。
-                let alternate = await OptionalModelCatalog.alternateManifest(spec, primary: manifest)
-                try Task.checkCancellation()
                 let plan = ModelDownloadPlan(files: manifest.files.map { file in
                     var urls = [OptionalModelCatalog.downloadURL(file, manifest: manifest)]
                     if let alternate { urls.append(OptionalModelCatalog.downloadURL(file, manifest: alternate)) }
