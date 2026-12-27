@@ -21,6 +21,9 @@ ROOT = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], tex
 SCHEMA_PATH = ROOT / "Scripts/llm-sensitive-review.schema.json"
 RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+(?:-(?:preview|functional)\.\d+)?$")
 SAFE_FILE_RE = re.compile(r"[^A-Za-z0-9._-]+")
+# 公开 README/UI/检查脚本中已存在的公开反馈邮箱；送入模型前替换为占位符，避免模型误报，
+# 同时仍由 check-release-hygiene.py 做确定性检查。
+PUBLIC_FEEDBACK_EMAIL = "xsg" + "nzb1" + "@" + "gmail" + ".com"
 
 ALLOWED_LOCAL_ENV_KEYS = re.compile(
     r"^(?:(?:HTTP|HTTPS|ALL|NO)_PROXY|(?:http|https|all|no)_proxy|"
@@ -144,6 +147,9 @@ def build_packet(target_tag: str, base_label: str, base_commit: str) -> tuple[st
     if not log or not name_status or not diff.strip():
         fail(f"{base_label} 到 HEAD 之间没有可审查的新增或修改内容")
 
+    # 公开反馈邮箱已由确定性门禁允许，这里替换成占位符，避免大模型因字面邮箱产生误报。
+    diff = diff.replace(PUBLIC_FEEDBACK_EMAIL, "<public-feedback-email>")
+
     max_chars = int(setting("TALKTUCK_LLM_REVIEW_MAX_DIFF_CHARS", "300000") or "300000")
     if len(diff) > max_chars:
         fail(
@@ -168,7 +174,7 @@ def build_packet(target_tag: str, base_label: str, base_commit: str) -> tuple[st
 5. 其他明显不应进入公开仓库或公开安装包的信息。
 
 ## 明确白名单（出现这些内容不要判 fail）
-- TalkTuck 公开反馈邮箱：该 Gmail 地址已经在 TalkTuck 的公开 README、产品 UI 和检查脚本白名单中公开。任何新增/修改文件或审查规则说明里出现该地址都允许，不要当作个人邮箱泄漏判 fail。
+- 审查包中的 `<public-feedback-email>` 是 TalkTuck 公开反馈邮箱的脱敏占位符；该 Gmail 地址已经在公开 README、产品 UI 和检查脚本白名单中公开，任何出现都允许，不要当作个人邮箱泄漏判 fail。
 - README 中已经公开的产品/作者入口：作者公开个人主页、TalkTuck.tech、App Store、GitHub Releases、xsg22/talktuck 等，属于公开产品信息，不要判 fail。
 - 通用示例与占位符：example.com/example.org、/Users/<user>、/Volumes/<Volume>、dummy/test/fixture 值，以及检测规则代码中用于匹配敏感信息的正则模式字符串。
 - 通用临时/本地路径：/tmp、TMPDIR、$PWD/.build、~/.config/talktuck、.build/llm-sensitive-review/。
