@@ -2,10 +2,11 @@
 """把 TalkTuck 声纹 Core ML 模型镜像上传到自建 ModelScope 仓库。
 
 用法:
-    MODELSCOPE_API_TOKEN=ms-xxxxxx python3 Scripts/upload-voiceprint-modelscope.py
+    TALKTUCK_VOICEPRINT_ASSETS=/path/to/VoiceprintAssets \
+      MODELSCOPE_API_TOKEN=ms-xxxxxx python3 Scripts/upload-voiceprint-modelscope.py
 
 说明:
-- 本地源文件默认取 iOS 仓库 `app/VoiceprintAssets`，也可用 `TALKTUCK_VOICEPRINT_ASSETS` 指定。
+- 本地源文件目录通过环境变量 `TALKTUCK_VOICEPRINT_ASSETS` 传入，不在代码中写死本机路径。
 - 以 macOS 清单 `Resources/VoiceprintModels.json` 为准，逐个校验本地文件字节数与 SHA-256。
 - 仓库不存在时创建公开模型仓库；上传后回读远端文件的 Revision 与哈希，全部一致后才更新清单。
 - 清单中每个文件追加 `chinaURL`（ModelScope 国内源， pinned commit）。
@@ -50,11 +51,10 @@ def sha256(path: pathlib.Path) -> str:
 
 
 def resolve_assets() -> pathlib.Path:
-    env = os.environ.get("TALKTUCK_VOICEPRINT_ASSETS")
-    if env:
-        assets = pathlib.Path(env).expanduser().resolve()
-    else:
-        assets = (pathlib.Path.home() / "Documents/projects/recordai/app/VoiceprintAssets").resolve()
+    env = os.environ.get("TALKTUCK_VOICEPRINT_ASSETS", "").strip()
+    if not env:
+        sys.exit("请通过环境变量 TALKTUCK_VOICEPRINT_ASSETS 指定本地 VoiceprintAssets 目录")
+    assets = pathlib.Path(env).expanduser().resolve()
     if not assets.is_dir():
         sys.exit(f"找不到本地声纹模型目录: {assets}")
     return assets

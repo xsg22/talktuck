@@ -1,6 +1,6 @@
 # TalkTuck macOS UI 规范
 
-改 macOS 页面、布局、分节、按钮或弹窗前先读这份；视觉 token 与各轮改版细节见 `Docs/design-v3-mac-ui.md`，iPhone 端见 `recordai/Docs/ios-ui-guidelines.md`。
+改 macOS 页面、布局、分节、按钮或弹窗前先读这份；视觉 token 与各轮改版细节见 `Docs/design-v3-mac-ui.md`，iPhone 端见 iOS 仓库的 `Docs/ios-ui-guidelines.md`。
 
 ## 1. 视觉语言
 
