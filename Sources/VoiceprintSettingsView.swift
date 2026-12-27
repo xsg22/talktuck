@@ -530,7 +530,7 @@ struct VoiceprintRecordingSheet: View {
     @State private var errorText: String?
 
     private var promptText: String {
-        L10n.text("今天我留了一点时间，慢慢走过熟悉的街道。我听见风吹过树叶，也记下了几件想和朋友分享的小事。")
+        L10n.text("今天我留了一点时间，慢慢走过熟悉的街道。我听见风吹过树叶。我还记下了几件小事，想和朋友分享。")
     }
 
     private var title: String {
