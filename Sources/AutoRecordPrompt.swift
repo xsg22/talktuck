@@ -7,7 +7,8 @@ import SwiftUI
 /// 用无边框、不抢焦点的浮动 `NSPanel` 呈现：会议窗口在前台甚至全屏时也能看到，
 /// 点按钮不会把会议窗口切走；和其他 App 共处所有桌面空间（`.canJoinAllSpaces` + `.fullScreenAuxiliary`）。
 /// 提醒只由 `AutoRecordService.prompt` 驱动，用户点「开始录音 / 忽略 / 结束录音 / 继续录制」
-/// 直接回调服务，状态机统一在 `AutoRecordService` 里维护。
+/// 直接回调服务，状态机统一在 `AutoRecordService` 里维护；提醒停留 10 秒没操作会按默认动作自动确认，
+/// 卡片里实时显示倒计时和进度条。
 @MainActor
 final class AutoRecordPromptController: NSObject {
     private let service: AutoRecordService
@@ -32,11 +33,7 @@ final class AutoRecordPromptController: NSObject {
             return
         }
         let panel = ensurePanel()
-        let view = AutoRecordPromptView(
-            prompt: prompt,
-            accept: { [weak self] in self?.service.acceptPrompt() },
-            decline: { [weak self] in self?.service.declinePrompt() }
-        )
+        let view = AutoRecordPromptView(service: service, prompt: prompt)
         let hosting = NSHostingView(rootView: view)
         let width: CGFloat = 384
         hosting.frame = NSRect(x: 0, y: 0, width: width, height: 120)
@@ -81,12 +78,11 @@ private final class AutoRecordPromptPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// 提醒卡片本体：图标 + 标题 / 说明 + 两个动作按钮。
+/// 提醒卡片本体：图标 + 标题 / 说明 + 倒计时 + 两个动作按钮。
 struct AutoRecordPromptView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
+    @ObservedObject var service: AutoRecordService
     let prompt: AutoRecordPrompt
-    let accept: () -> Void
-    let decline: () -> Void
 
     private var meeting: DetectedMeeting { prompt.meeting }
     private var isStart: Bool { if case .start = prompt { return true }; return false }
@@ -104,6 +100,15 @@ struct AutoRecordPromptView: View {
     private var acceptTitle: String { isStart ? L10n.text("开始录音") : L10n.text("结束录音") }
     private var declineTitle: String { isStart ? L10n.text("忽略") : L10n.text("继续录制") }
 
+    private var secondsLeft: Int { service.countdownSeconds }
+    private var countdownText: String {
+        isStart ? L10n.format("{0} 秒后自动开始录音", String(secondsLeft))
+                : L10n.format("{0} 秒后自动结束录音", String(secondsLeft))
+    }
+    private var progress: Double {
+        min(1, max(0, service.promptSecondsLeft / AutoRecordService.promptCountdown))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
@@ -119,7 +124,7 @@ struct AutoRecordPromptView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                Button(action: decline) {
+                Button(action: { service.declinePrompt() }) {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
                         .frame(width: 22, height: 22)
                         .background(TalkTuckTheme.quiet.opacity(0.9), in: Circle())
@@ -130,11 +135,21 @@ struct AutoRecordPromptView: View {
                 .accessibilityLabel(L10n.text(isStart ? "忽略本次提醒" : "关闭提醒，继续录制"))
             }
             HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                Button(declineTitle, action: decline)
+                HStack(spacing: 5) {
+                    Image(systemName: "timer").font(.system(size: 11, weight: .semibold))
+                    Text(countdownText)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .foregroundStyle(tint)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("auto-record-prompt-countdown")
+                Spacer(minLength: 6)
+                Button(declineTitle, action: { service.declinePrompt() })
                     .buttonStyle(TalkTuckSecondaryButtonStyle())
                     .accessibilityIdentifier("auto-record-prompt-decline")
-                Button(acceptTitle, action: accept)
+                Button(acceptTitle, action: { service.acceptPrompt() })
                     .buttonStyle(TalkTuckPrimaryButtonStyle())
                     .accessibilityIdentifier("auto-record-prompt-accept")
             }
@@ -146,6 +161,21 @@ struct AutoRecordPromptView: View {
         .overlay(alignment: .topLeading) {
             // 顶部一条细色带，区分「开始」与「结束」两种提醒。
             Capsule().fill(tint.opacity(0.85)).frame(width: 4, height: 28).padding(.leading, 1).padding(.top, 18)
+        }
+        .overlay(alignment: .bottom) {
+            // 底部倒计时进度条：随剩余秒数缩短，走完即自动确认。
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(TalkTuckTheme.border.opacity(0.45))
+                    Capsule().fill(tint.opacity(0.8)).frame(width: max(0, geo.size.width * progress))
+                }
+                .animation(.linear(duration: 0.2), value: progress)
+            }
+            .frame(height: 3)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 7)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .padding(2)
         .accessibilityElement(children: .contain)

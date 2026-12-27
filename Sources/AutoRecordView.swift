@@ -5,9 +5,15 @@ import SwiftUI
 struct AutoRecordView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
+    /// 直接观察监听服务：状态胶囊里的倒计时和录音态要逐秒刷新，不能只靠 AppState 转发。
+    @ObservedObject private var service: AutoRecordService
     @State private var openedSettings = false
 
-    private var service: AutoRecordService { state.autoRecord }
+    init(state: AppState) {
+        _state = ObservedObject(wrappedValue: state)
+        _service = ObservedObject(wrappedValue: state.autoRecord)
+    }
+
     /// 固定两列：8 个软件排 4 行，宽窗与最小窗口下都能把「触发与结束」留在首屏。
     private let appColumns = [
         GridItem(.flexible(), spacing: 8, alignment: .top),
@@ -20,7 +26,7 @@ struct AutoRecordView: View {
                 Text(L10n.text("自动录制"))
                     .font(.system(size: 23, weight: .semibold))
                     .foregroundStyle(TalkTuckTheme.ink)
-                Text(L10n.text("这些会议软件和网页版会议开始用麦克风时，TalkTuck 会在屏幕右上角提醒你确认是否录音，结束时也会问你要不要收尾。"))
+                Text(L10n.text("这些会议软件和网页版会议开始用麦克风时，TalkTuck 会在屏幕右上角弹出提醒，10 秒不操作自动开始；结束时同样提醒，10 秒不操作自动结束。"))
                     .font(AppTypography.secondary)
                     .foregroundStyle(TalkTuckTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -59,7 +65,7 @@ struct AutoRecordView: View {
                     .background(TalkTuckTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 6) {
                     Text(L10n.text("开启自动录制")).font(AppTypography.heading)
-                    Text(L10n.text("开启后，发现会议开始会在屏幕右上角询问你是否录音，确认后才开始；不抢焦点，也不打断会议。"))
+                    Text(L10n.text("开启后，会议开始和结束会在屏幕右上角提醒你，10 秒不操作自动确认；不抢焦点，也不打断会议。"))
                         .font(AppTypography.secondary)
                         .foregroundStyle(TalkTuckTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -319,6 +325,11 @@ struct AutoRecordView: View {
                     selection: Binding(get: { service.stopDelay }, set: { service.stopDelay = $0 })
                 )
             }
+            Divider().overlay(TalkTuckTheme.border.opacity(0.7))
+            Text(L10n.text("提醒停留 10 秒：不操作会自动开始录音或结束录音；期间可以点「忽略」「继续录制」或关闭，按你的选择来。"))
+                .font(AppTypography.secondary)
+                .foregroundStyle(TalkTuckTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .disabled(!service.enabled)
         .opacity(service.enabled ? 1 : 0.55)

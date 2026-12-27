@@ -2184,8 +2184,6 @@
   "豆包浏览器": "Doubao Browser",
   "{0}（网页版）": "{0} (web)",
   "检测到 {0}，稍后提醒你…": "Detected {0}, will ask you in a moment…",
-  "发现 {0}，等你确认是否录音": "Found {0} — waiting for you to confirm recording",
-  "会议已结束，等你确认是否结束录音": "Meeting ended — waiting for you to confirm stopping the recording",
   "正在录音：{0}": "Recording: {0}",
   "已为 {0} 开始录音": "Started recording for {0}",
   "已结束 {0} 的录音": "Stopped recording for {0}",
@@ -2202,8 +2200,6 @@
   "继续录制": "Keep recording",
   "忽略本次提醒": "Dismiss this prompt",
   "关闭提醒，继续录制": "Close and keep recording",
-  "这些会议软件和网页版会议开始用麦克风时，TalkTuck 会在屏幕右上角提醒你确认是否录音，结束时也会问你要不要收尾。": "When one of these apps or a web meeting starts using the microphone, TalkTuck asks in the top-right corner of the screen whether to record — and checks again when the meeting ends.",
-  "开启后，发现会议开始会在屏幕右上角询问你是否录音，确认后才开始；不抢焦点，也不打断会议。": "When on, TalkTuck asks in the top-right corner whether to record when a meeting starts, and only records after you confirm. It never steals focus or interrupts the meeting.",
   "网页版会议": "Web meetings",
   "浏览器里开网页版会议，只有这个浏览器正在占用麦克风、且窗口标题出现会议名称时才会提醒。": "For meetings joined in a browser: TalkTuck only asks when this browser is using the microphone and a window title contains the meeting name.",
   "支持网页版：腾讯会议、飞书、钉钉会议、Zoom、Microsoft Teams。": "Supported on the web: Tencent Meeting, Feishu, DingTalk Meetings, Zoom, Microsoft Teams.",
@@ -2211,5 +2207,14 @@
   "提醒时机": "When to ask",
   "检测到会议占用麦克风后先等一会再提醒，避免试麦时误弹。": "Wait a moment after a meeting takes the microphone before asking, so mic checks do not trigger a prompt.",
   "会议结束后先等一会再提醒，避免会议中途断开重连反复弹提醒。": "Wait a moment after the meeting ends before asking, so brief reconnects do not trigger repeated prompts.",
-  "录音会在菜单栏显示状态。会议里录的是别人的声音，开始前请确认对方知情。": "The menu bar shows the recording state. A meeting records other people's voices, so make sure they know before you start."
+  "录音会在菜单栏显示状态。会议里录的是别人的声音，开始前请确认对方知情。": "The menu bar shows the recording state. A meeting records other people's voices, so make sure they know before you start.",
+  "发现 {0}，{1} 秒后自动开始录音": "Found {0} — recording starts automatically in {1}s",
+  "会议已结束，{0} 秒后自动结束录音": "Meeting ended — recording stops automatically in {0}s",
+  "10 秒未操作，已自动为 {0} 开始录音": "No action for 10s — started recording for {0} automatically",
+  "10 秒未操作，已自动结束 {0} 的录音": "No action for 10s — stopped recording for {0} automatically",
+  "{0} 秒后自动开始录音": "Recording starts automatically in {0}s",
+  "{0} 秒后自动结束录音": "Recording stops automatically in {0}s",
+  "这些会议软件和网页版会议开始用麦克风时，TalkTuck 会在屏幕右上角弹出提醒，10 秒不操作自动开始；结束时同样提醒，10 秒不操作自动结束。": "When one of these apps or a web meeting starts using the microphone, TalkTuck pops up a reminder in the top-right corner and starts recording automatically after 10 seconds of no action. It reminds you the same way when the meeting ends and stops automatically after 10 seconds.",
+  "开启后，会议开始和结束会在屏幕右上角提醒你，10 秒不操作自动确认；不抢焦点，也不打断会议。": "When on, TalkTuck reminds you in the top-right corner when a meeting starts and ends, and confirms automatically after 10 seconds of no action. It never steals focus or interrupts the meeting.",
+  "提醒停留 10 秒：不操作会自动开始录音或结束录音；期间可以点「忽略」「继续录制」或关闭，按你的选择来。": "Each reminder stays for 10 seconds: with no action, recording starts or stops automatically. Meanwhile you can click Ignore, Keep recording, or close it to choose yourself."
 }

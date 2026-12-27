@@ -286,7 +286,8 @@ enum MicrophoneInputProbe {
 /// 只在总开关打开时启动轮询。识别到会议（桌面 App 或网页版）持续占用麦克风 `startDelay` 秒后，
 /// **不会直接开始录音**，而是发出一个 `prompt = .start(...)`，由右上角的提醒卡片让用户点
 /// 「开始录音」或「忽略」；会议结束、麦克风释放 `stopDelay` 秒后同样发出 `prompt = .stop(...)`，
-/// 由用户决定「结束录音」还是「继续录制」。
+/// 由用户决定「结束录音」还是「继续录制」。提醒会倒计时 `promptCountdown` 秒（10 秒），
+/// 期间没有任何操作就按默认动作自动确认：开始提醒 → 自动开始录音，结束提醒 → 自动结束录音。
 @MainActor
 final class AutoRecordService: ObservableObject {
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.xsg.talktuck", category: "AutoRecord")
@@ -327,9 +328,14 @@ final class AutoRecordService: ObservableObject {
     @Published var stopDelay: Double {
         didSet { UserDefaults.standard.set(stopDelay, forKey: Key.stopDelay) }
     }
+    /// 提醒停留的倒计时秒数：期间不操作就按默认动作自动确认。
+    static let promptCountdown: TimeInterval = 10
+
     @Published private(set) var stage: Stage = .off
     /// 正在屏幕右上角显示的询问（开始 / 结束）。由 `AutoRecordPromptController` 呈现。
     @Published private(set) var prompt: AutoRecordPrompt?
+    /// 当前提醒剩余的倒计时秒数（仅 `prompt != nil` 时有意义），用于浮窗与页面状态实时显示。
+    @Published private(set) var promptSecondsLeft: Double = 0
     /// 当前正在占用麦克风的会议 App（用于页面实时状态）。
     @Published private(set) var activeApps: [AutoRecordMeetingApp] = []
     /// 当前正在占用麦克风的浏览器（用于页面实时状态）。
@@ -348,6 +354,10 @@ final class AutoRecordService: ObservableObject {
     private var suppressUntilRelease = false
     /// 会议结束后用户选了「继续录制」：保持录音，不再重复询问，直到会议重新占用或手动结束。
     private var keepRecordingAfterEnd = false
+    /// 当前提醒的自动确认截止时间与倒计时刷新定时器。
+    private var promptDeadline: Date?
+    private var promptCountdownTimer: Timer?
+    private var autoAcceptingPrompt = false
 
     init() {
         let defaults = UserDefaults.standard
@@ -378,9 +388,12 @@ final class AutoRecordService: ObservableObject {
             if activeApps.isEmpty { return L10n.text("正在监听：等待会议开始占用麦克风") }
             return L10n.format("检测到 {0}，但未在监听列表里", activeApps.map(\.name).joined(separator: "、"))
         case .pending(let meeting): return L10n.format("检测到 {0}，稍后提醒你…", meeting.displayName)
-        case .prompting(let meeting): return L10n.format("发现 {0}，等你确认是否录音", meeting.displayName)
+        case .prompting(let meeting):
+            return L10n.format("发现 {0}，{1} 秒后自动开始录音", meeting.displayName, String(countdownSeconds))
         case .recording(let meeting):
-            if case .stop = prompt { return L10n.text("会议已结束，等你确认是否结束录音") }
+            if case .stop = prompt {
+                return L10n.format("会议已结束，{0} 秒后自动结束录音", String(countdownSeconds))
+            }
             return L10n.format("正在录音：{0}", meeting.displayName)
         case .blocked(let reason): return reason
         }
@@ -388,6 +401,8 @@ final class AutoRecordService: ObservableObject {
 
     var stageIsRecording: Bool { if case .recording = stage { return true }; return false }
     var stageRecordingMeeting: DetectedMeeting? { if case .recording(let meeting) = stage { return meeting }; return nil }
+    /// 倒计时取整显示（向上取整，10 → 1 秒，避免提前显示 0）。
+    var countdownSeconds: Int { max(0, Int(ceil(promptSecondsLeft))) }
 
     func setEnabled(_ next: Bool) { if enabled != next { enabled = next } }
 
@@ -408,12 +423,53 @@ final class AutoRecordService: ObservableObject {
 
     // MARK: 提醒回应
 
-    /// 用户在右上角提醒里点了「开始录音」/「结束录音」。
+    /// 弹出提醒并开始 10 秒倒计时；倒计时结束仍没动作就自动确认默认动作。
+    private func showPrompt(_ next: AutoRecordPrompt) {
+        prompt = next
+        promptDeadline = Date().addingTimeInterval(Self.promptCountdown)
+        promptSecondsLeft = Self.promptCountdown
+        startPromptCountdown()
+    }
+
+    /// 收起提醒并停掉倒计时（用户点了按钮、会议状态变化或关闭自动录制）。
+    private func clearPrompt() {
+        promptCountdownTimer?.invalidate(); promptCountdownTimer = nil
+        promptDeadline = nil
+        promptSecondsLeft = 0
+        if prompt != nil { prompt = nil }
+    }
+
+    private func startPromptCountdown() {
+        promptCountdownTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.countdownTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        promptCountdownTimer = timer
+    }
+
+    private func countdownTick() {
+        guard prompt != nil, let deadline = promptDeadline else {
+            promptCountdownTimer?.invalidate(); promptCountdownTimer = nil
+            return
+        }
+        let left = deadline.timeIntervalSinceNow
+        promptSecondsLeft = max(0, left)
+        guard left <= 0 else { return }
+        // 倒计时结束：按默认动作自动确认（开始提醒 → 开始录音；结束提醒 → 结束录音）。
+        promptCountdownTimer?.invalidate(); promptCountdownTimer = nil
+        autoAcceptingPrompt = true
+        acceptPrompt()
+        autoAcceptingPrompt = false
+    }
+
+    /// 用户在右上角提醒里点了「开始录音」/「结束录音」，或倒计时结束自动确认。
     func acceptPrompt() {
         guard let prompt else { return }
+        let wasAutomatic = autoAcceptingPrompt
+        clearPrompt()
         switch prompt {
         case .start(let meeting):
-            self.prompt = nil
             guard enabled, currentTarget()?.id == meeting.id else {
                 stage = .idle; pendingSince = nil; return
             }
@@ -422,30 +478,33 @@ final class AutoRecordService: ObservableObject {
                 lastTrigger = Date()
                 releasedSince = nil
                 keepRecordingAfterEnd = false
-                lastMessage = L10n.format("已为 {0} 开始录音", meeting.displayName)
-                Self.log.notice("auto_record start confirmed app=\(meeting.app.id, privacy: .public) web=\(meeting.isWeb, privacy: .public)")
+                lastMessage = wasAutomatic
+                    ? L10n.format("10 秒未操作，已自动为 {0} 开始录音", meeting.displayName)
+                    : L10n.format("已为 {0} 开始录音", meeting.displayName)
+                Self.log.notice("auto_record start confirmed app=\(meeting.app.id, privacy: .public) web=\(meeting.isWeb, privacy: .public) auto=\(wasAutomatic, privacy: .public)")
             } else {
                 // 起不来（忙碌、缺权限）就等这一轮释放，避免反复失败刷提醒。
                 stage = .blocked(L10n.text("检测到会议麦克风占用，但当前无法开始录音（可能正在其他录音或处理中）"))
                 suppressUntilRelease = true
             }
         case .stop(let meeting):
-            self.prompt = nil
             stage = .idle
             pendingSince = nil
             releasedSince = nil
             suppressUntilRelease = true
             keepRecordingAfterEnd = false
             onStop?()
-            lastMessage = L10n.format("已结束 {0} 的录音", meeting.displayName)
-            Self.log.notice("auto_record stop confirmed app=\(meeting.app.id, privacy: .public)")
+            lastMessage = wasAutomatic
+                ? L10n.format("10 秒未操作，已自动结束 {0} 的录音", meeting.displayName)
+                : L10n.format("已结束 {0} 的录音", meeting.displayName)
+            Self.log.notice("auto_record stop confirmed app=\(meeting.app.id, privacy: .public) auto=\(wasAutomatic, privacy: .public)")
         }
     }
 
     /// 用户在右上角提醒里点了「忽略」/「继续录制」，或者关掉了提醒。
     func declinePrompt() {
         guard let prompt else { return }
-        self.prompt = nil
+        clearPrompt()
         switch prompt {
         case .start(let meeting):
             stage = .idle
@@ -477,7 +536,7 @@ final class AutoRecordService: ObservableObject {
     private func stopMonitoring(resetStage: Bool) {
         timer?.invalidate(); timer = nil
         pendingSince = nil; releasedSince = nil; suppressUntilRelease = false; keepRecordingAfterEnd = false
-        prompt = nil
+        clearPrompt()
         if resetStage { stage = .off; activeApps = []; activeBrowserIDs = [] }
     }
 
@@ -486,12 +545,12 @@ final class AutoRecordService: ObservableObject {
         if isRecording {
             if case .recording = stage {} else { stage = .idle }
             pendingSince = nil
-            prompt = nil
+            clearPrompt()
             suppressUntilRelease = true
             keepRecordingAfterEnd = false
         } else if case .recording = stage {
             // 自动录音被用户结束：等麦克风释放后再重新武装。
-            stage = .idle; releasedSince = nil; suppressUntilRelease = true; keepRecordingAfterEnd = false; prompt = nil
+            stage = .idle; releasedSince = nil; suppressUntilRelease = true; keepRecordingAfterEnd = false; clearPrompt()
         }
     }
 
@@ -499,15 +558,15 @@ final class AutoRecordService: ObservableObject {
     /// 避免会议已经断开后还弹「是否结束录音」。
     func noteRecordingEnded() {
         if case .recording = stage {
-            stage = .idle; releasedSince = nil; prompt = nil; suppressUntilRelease = true; keepRecordingAfterEnd = false
+            stage = .idle; releasedSince = nil; clearPrompt(); suppressUntilRelease = true; keepRecordingAfterEnd = false
         } else if case .prompting = stage {
-            stage = .idle; pendingSince = nil; prompt = nil; suppressUntilRelease = true
+            stage = .idle; pendingSince = nil; clearPrompt(); suppressUntilRelease = true
         }
     }
 
-    /// 仅用于预览 / 自动化验收：直接把界面置于某个提醒状态。
+    /// 仅用于预览 / 自动化验收：直接把界面置于某个提醒状态（同样带 10 秒倒计时自动确认）。
     func previewSetPrompt(_ next: AutoRecordPrompt?) {
-        prompt = next
+        if let next { showPrompt(next) } else { clearPrompt() }
         switch next {
         case .start(let meeting):
             stage = .prompting(meeting)
@@ -533,14 +592,14 @@ final class AutoRecordService: ObservableObject {
             if recording.id == target?.id {
                 releasedSince = nil
                 keepRecordingAfterEnd = false
-                if case .stop = prompt { prompt = nil }
+                if case .stop = prompt { clearPrompt() }
             } else if keepRecordingAfterEnd {
                 // 用户已选「继续录制」：保持录音，直到会议重新占用或用户手动结束。
             } else {
                 if releasedSince == nil { releasedSince = Date() }
                 if let releasedSince, Date().timeIntervalSince(releasedSince) >= stopDelay {
                     if prompt != .stop(recording) {
-                        prompt = .stop(recording)
+                        showPrompt(.stop(recording))
                         Self.log.notice("auto_record stop prompt app=\(recording.app.id, privacy: .public) web=\(recording.isWeb, privacy: .public)")
                     }
                 }
@@ -551,7 +610,7 @@ final class AutoRecordService: ObservableObject {
         if case .prompting(let asking) = stage {
             // 提醒还挂着：会议仍在就保持；会议先结束了就撤回提醒。
             if target?.id != asking.id {
-                if case .start = prompt { prompt = nil }
+                if case .start = prompt { clearPrompt() }
                 stage = .idle
                 pendingSince = nil
                 if target == nil { suppressUntilRelease = false }
@@ -573,7 +632,7 @@ final class AutoRecordService: ObservableObject {
         guard Date().timeIntervalSince(pendingSince) >= startDelay else { return }
         self.pendingSince = nil
         stage = .prompting(target)
-        prompt = .start(target)
+        showPrompt(.start(target))
         Self.log.notice("auto_record start prompt app=\(target.app.id, privacy: .public) web=\(target.isWeb, privacy: .public)")
     }
 
