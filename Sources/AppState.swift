@@ -1065,14 +1065,14 @@ final class AppState: ObservableObject {
                         let prepared = try await Self.prepareCloudAudio(url: url, recordingID: id)
                         let duration = try await Task.detached(priority: .utility) { try CaptureRecovery.audioDuration(prepared) }.value
                         guard duration.isFinite, duration >= 0 else { throw TranscriptionError.message("录音时长无效。") }
-                        let channels = try await Task.detached(priority: .utility) {
+                        let channels = await Task.detached(priority: .utility) {
                             (try? Int(AVAudioFile(forReading: prepared).fileFormat.channelCount)) ?? 1
                         }.value
                         let transcript = try await CloudSpeechTranscriber.transcribe(
                             provider: cloud.provider, values: cloud.values, region: cloud.region, model: cloud.model,
                             language: selectedLanguage, channelCount: channels, duration: duration, audio: prepared,
                             onProgress: { [weak self] message in
-                                await MainActor.run {
+                                Task { @MainActor [weak self] in
                                     guard let self, self.transcriptionGeneration == generation, self.busy, self.transcriptPhase == .recognizing else { return }
                                     self.status = message + " · 第 \(index + 1)/\(urls.count) 段录音"
                                 }

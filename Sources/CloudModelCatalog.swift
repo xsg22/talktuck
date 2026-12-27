@@ -822,7 +822,7 @@ enum CloudKeyStore {
     }
     /// 与 iPhone `deleteCustomProvider` 一致：清理 Key、同意状态与思考强度偏好，并取消选中。
     func deleteCustomProvider(_ id: UUID) {
-        CloudKeyStore.delete(.text(CloudCustomProviderStore.keyID(id)))
+        _ = CloudKeyStore.delete(.text(CloudCustomProviderStore.keyID(id)))
         defaults.removeObject(forKey: CloudCustomProviderStore.consentKey(id))
         defaults.removeObject(forKey: CloudCustomProviderStore.effortKey(id))
         if isCustomSelected(id) { setTextEnabled(nil) }
@@ -931,13 +931,13 @@ enum CloudKeyStore {
         defaults.removeObject(forKey: Self.textKey)
         textEnabled = nil
         for provider in CloudSpeechProvider.allCases {
-            CloudKeyStore.delete(.speech(provider.rawValue))
+            _ = CloudKeyStore.delete(.speech(provider.rawValue))
             defaults.removeObject(forKey: "talktuck.cloud-asr.\(provider.rawValue).concurrency")
         }
         defaults.removeObject(forKey: Self.speechKey)
         speechEnabled = nil
         for provider in customProviders {
-            CloudKeyStore.delete(.text(CloudCustomProviderStore.keyID(provider.id)))
+            _ = CloudKeyStore.delete(.text(CloudCustomProviderStore.keyID(provider.id)))
             defaults.removeObject(forKey: CloudCustomProviderStore.consentKey(provider.id))
             defaults.removeObject(forKey: CloudCustomProviderStore.effortKey(provider.id))
         }

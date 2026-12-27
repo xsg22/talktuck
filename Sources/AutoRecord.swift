@@ -239,9 +239,11 @@ enum MicrophoneInputProbe {
     private static func bundleID(_ object: AudioObjectID) -> String? {
         var addr = address(kAudioProcessPropertyBundleID)
         var size = UInt32(MemoryLayout<CFString?>.size)
-        var value: CFString? = nil
-        guard AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &value) == noErr else { return nil }
-        guard let bundleID = value as String?, !bundleID.isEmpty else { return nil }
+        let buffer = UnsafeMutablePointer<CFString?>.allocate(capacity: 1)
+        defer { buffer.deinitialize(count: 1); buffer.deallocate() }
+        buffer.initialize(to: nil)
+        guard AudioObjectGetPropertyData(object, &addr, 0, nil, &size, buffer) == noErr else { return nil }
+        guard let bundleID = buffer.pointee as String?, !bundleID.isEmpty else { return nil }
         return bundleID
     }
 

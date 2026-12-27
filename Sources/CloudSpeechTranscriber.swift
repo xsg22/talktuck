@@ -201,7 +201,6 @@ enum CloudSpeechTranscriber {
 
             var lines: [String] = []
             var segments: [CloudSpeechSegment] = []
-            let durationMs = Int(max(0, duration) * 1000)
             for item in transcripts {
                 if let sentences = item["sentences"] as? [[String: Any]] {
                     for sentence in sentences {
