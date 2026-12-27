@@ -168,8 +168,8 @@ def build_packet(target_tag: str, base_label: str, base_commit: str) -> tuple[st
 5. 其他明显不应进入公开仓库或公开安装包的信息。
 
 ## 明确白名单（出现这些内容不要判 fail）
-- 公开反馈邮箱 xsgnzb1@gmail.com：它已经在 TalkTuck 的公开 README、产品 UI 和检查脚本白名单中公开。任何新增/修改文件里出现该地址都允许，哪怕它是 Gmail 地址、出现在新增的检查脚本中，也不要当作个人邮箱泄漏判 fail。
-- README 中已经公开的产品/作者入口：https://xueshengguo.com/ 个人主页、TalkTuck.tech、App Store、GitHub Releases、xsg22/talktuck 等，属于公开产品信息。
+- TalkTuck 公开反馈邮箱：该 Gmail 地址已经在 TalkTuck 的公开 README、产品 UI 和检查脚本白名单中公开。任何新增/修改文件或审查规则说明里出现该地址都允许，不要当作个人邮箱泄漏判 fail。
+- README 中已经公开的产品/作者入口：作者公开个人主页、TalkTuck.tech、App Store、GitHub Releases、xsg22/talktuck 等，属于公开产品信息，不要判 fail。
 - 通用示例与占位符：example.com/example.org、/Users/<user>、/Volumes/<Volume>、dummy/test/fixture 值，以及检测规则代码中用于匹配敏感信息的正则模式字符串。
 - 通用临时/本地路径：/tmp、TMPDIR、$PWD/.build、~/.config/talktuck、.build/llm-sensitive-review/。
 - 发布脚本在运行时读取未跟踪的本机配置（如 ~/.config/talktuck/site-deploy.env、~/.config/talktuck/llm-review.env）获取 SSH/代理等设置，并在内存中使用、不打印、不提交，这是正常设计；仓库里只有通用路径名和读取代码，没有真实配置值时不要判 fail。
