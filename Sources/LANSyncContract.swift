@@ -250,19 +250,42 @@ struct LANSyncDailyReviewBatch: Codable, Equatable {
     }
 }
 
-/// 一条可匹配的声纹样本（只传 192 维向量与质量，不传声纹音频；本机样本音频只留在原设备）。
+/// 一条可匹配的声纹样本（192 维向量与质量）。新版附带样本录音片段的总字节数，
+/// 音频本身按 `LANSyncVoiceprintAudioChunk` 分块跟在人物批次之后传输；旧版客户端不带该字段。
 struct LANSyncVoiceprintSample: Codable, Equatable {
     let id: UUID
     let model: String
     let vector: [Float]
     let quality: Float
     let created: Date
+    var audioByteCount: Int? = nil
 
     func validate() throws {
         guard model == "campplus-v2-f316edbc", vector.count == 192, vector.allSatisfy(\.isFinite),
               quality.isFinite, quality >= 0, quality <= 1 else { throw LANSyncFailure.invalidManifest }
         let norm = vector.reduce(Float.zero) { $0 + $1 * $1 }.squareRoot()
         guard norm.isFinite, norm >= 0.98, norm <= 1.02 else { throw LANSyncFailure.invalidManifest }
+        if let audioByteCount {
+            guard audioByteCount >= 44, audioByteCount <= LANSyncVoiceprintAudioChunk.maximumBytes else { throw LANSyncFailure.invalidManifest }
+        }
+    }
+}
+
+/// 声纹样本录音片段的分块：16 kHz 单声道 PCM WAV 超过单条 128 KB 的同步上限，
+/// 因此按固定偏移分块跟在人物批次之后发送；接收端按 `offset` 拼接，`final` 块写完后即可试听。
+struct LANSyncVoiceprintAudioChunk: Codable, Equatable {
+    static let maximumBytes = 2 * 1024 * 1024
+    let sampleID: UUID
+    let offset: Int
+    let totalBytes: Int
+    let final: Bool
+    let bytes: Data
+
+    func validate() throws {
+        guard totalBytes >= 44, totalBytes <= Self.maximumBytes,
+              offset >= 0, !bytes.isEmpty,
+              bytes.count <= totalBytes, offset <= totalBytes - bytes.count,
+              final == (offset + bytes.count == totalBytes) else { throw LANSyncFailure.invalidManifest }
     }
 }
 
@@ -284,7 +307,8 @@ struct LANSyncVoiceprintPerson: Codable, Equatable {
 }
 
 /// 声纹库按人物分批同步：第一批 `reset` 清掉上一轮同步内容，最后一批 `final` 标记完整快照结束。
-/// 人物和元数据随每批携带，接收端按 `revision` 逐批合并，保留本机新录的样本。
+/// 人物和元数据随每批携带，接收端按 `revision` 逐批合并，保留本机新录的样本；
+/// 样本录音片段作为独立分块批次紧跟对应人物批次发送。
 struct LANSyncVoiceprintBatch: Codable, Equatable {
     static let maximumSamplesPerPerson = 10
     let schemaVersion: Int
@@ -296,10 +320,16 @@ struct LANSyncVoiceprintBatch: Codable, Equatable {
     var matchingThreshold: Int? = nil
     var automatic: Bool? = nil
     var person: LANSyncVoiceprintPerson? = nil
+    var audioChunk: LANSyncVoiceprintAudioChunk? = nil
 
     func validate() throws {
-        guard schemaVersion == 1, final || person != nil,
-              reset || final || person != nil else { throw LANSyncFailure.invalidManifest }
+        guard schemaVersion == 1 else { throw LANSyncFailure.invalidManifest }
+        if let audioChunk {
+            guard !reset, !final, person == nil else { throw LANSyncFailure.invalidManifest }
+            try audioChunk.validate()
+        } else {
+            guard final || person != nil, reset || final || person != nil else { throw LANSyncFailure.invalidManifest }
+        }
         if let matchingThreshold, !(1...95).contains(matchingThreshold) { throw LANSyncFailure.invalidManifest }
         if let person { try person.validate() }
     }

@@ -54,6 +54,9 @@ enum VoiceprintEnrollmentError: Error, LocalizedError, Equatable {
     @Published var playingSample: UUID?
     private var player: AVAudioPlayer?
     private var cancellables = Set<AnyCancellable>()
+    /// 正在接收的 iPhone 声纹录音分块，以及与样本元数据核对过的片段总字节数。
+    private var syncAudioBuffers: [UUID: Data] = [:]
+    private var syncAudioTotals: [UUID: Int] = [:]
 
     var people: [VoiceprintPerson] { state.people }
     var myProfile: VoiceprintPerson? { people.first { $0.id == state.myPersonID } }
@@ -90,6 +93,13 @@ enum VoiceprintEnrollmentError: Error, LocalizedError, Equatable {
     private var libraryURL: URL { root.appendingPathComponent("library.json") }
     private var clipDirectory: URL { root.appendingPathComponent("clips", isDirectory: true) }
     func clipURL(_ id: UUID) -> URL { clipDirectory.appendingPathComponent(id.uuidString + ".wav") }
+
+    /// 清理不再被任何样本引用的声纹片段文件，避免删除仍被共享的片段。
+    private func removeUnusedClips(_ ids: [UUID], keeping people: [VoiceprintPerson]) {
+        for id in Set(ids) where !people.contains(where: { $0.samples.contains(where: { $0.audioClipID == id }) }) {
+            try? FileManager.default.removeItem(at: clipURL(id))
+        }
+    }
 
     private func load() {
         do {
@@ -182,8 +192,10 @@ enum VoiceprintEnrollmentError: Error, LocalizedError, Equatable {
         guard let index = state.people.firstIndex(where: { $0.id == id }) else { return }
         var next = state
         let removed = next.people.remove(at: index)
-        for sample in removed.samples where next.localSampleIDs.contains(sample.id) {
-            try? FileManager.default.removeItem(at: clipURL(sample.id))
+        let clipIDs = removed.samples.compactMap(\.audioClipID)
+        for sample in removed.samples {
+            syncAudioBuffers.removeValue(forKey: sample.id)
+            syncAudioTotals.removeValue(forKey: sample.id)
         }
         next.localSampleIDs.subtract(removed.samples.map(\.id))
         next.localPersonIDs.remove(id)
@@ -191,6 +203,7 @@ enum VoiceprintEnrollmentError: Error, LocalizedError, Equatable {
         if next.myPersonID == id { next.myPersonID = nil }
         next.revision = UUID()
         save(next)
+        removeUnusedClips(clipIDs, keeping: next.people)
         if let playing = playingSample, removed.samples.contains(where: { $0.id == playing }) { stopSample() }
     }
 
@@ -198,10 +211,13 @@ enum VoiceprintEnrollmentError: Error, LocalizedError, Equatable {
         guard let index = state.people.firstIndex(where: { $0.id == personID }),
               let sampleIndex = state.people[index].samples.firstIndex(where: { $0.id == sampleID }) else { return }
         var next = state
-        next.people[index].samples.remove(at: sampleIndex)
-        if next.localSampleIDs.remove(sampleID) != nil { try? FileManager.default.removeItem(at: clipURL(sampleID)) }
+        let removed = next.people[index].samples.remove(at: sampleIndex)
+        next.localSampleIDs.remove(sampleID)
         next.revision = UUID()
         save(next)
+        if let clipID = removed.audioClipID { removeUnusedClips([clipID], keeping: next.people) }
+        syncAudioBuffers.removeValue(forKey: sampleID)
+        syncAudioTotals.removeValue(forKey: sampleID)
         if playingSample == sampleID { stopSample() }
     }
 
@@ -333,17 +349,23 @@ enum VoiceprintEnrollmentError: Error, LocalizedError, Equatable {
     // MARK: iPhone 声纹库同步
 
     /// 合并一批来自 iPhone 的声纹数据。第一批（reset）清掉上一轮的同步内容但保留本机新录样本；
+    /// 候选样本带 `audioByteCount` 时，后续分块到达后写入 `clipURL(sample.id)` 即可试听。
     /// 最后一批（final）记录同步完成时间。返回是否还有未完成的批次。
     @discardableResult
     func applySync(_ batch: LANSyncVoiceprintBatch) -> Bool {
         var next = state
+        var clipsToDiscard: [UUID] = []
         if batch.reset {
             // 同步内容整体替换：移除上一轮同步来且本机没有新增样本的人物，保留本机声纹和本机新增样本。
+            syncAudioBuffers.removeAll()
+            syncAudioTotals.removeAll()
             let keepLocal = next.localPersonIDs
             var kept: [VoiceprintPerson] = []
             for var person in next.people {
                 let hadSynced = next.syncedPersonIDs.contains(person.id)
                 if hadSynced {
+                    let removed = person.samples.filter { !next.localSampleIDs.contains($0.id) }
+                    clipsToDiscard.append(contentsOf: removed.compactMap(\.audioClipID))
                     person.samples = person.samples.filter { next.localSampleIDs.contains($0.id) }
                 }
                 if hadSynced, !keepLocal.contains(person.id), person.samples.isEmpty { continue }
@@ -360,9 +382,16 @@ enum VoiceprintEnrollmentError: Error, LocalizedError, Equatable {
         if let incoming = batch.person {
             next.syncedPersonIDs.insert(incoming.id)
             let samples = incoming.samples.map { item in
-                VoiceprintSample(id: item.id, model: item.model, vector: item.vector, quality: item.quality, created: item.created)
+                VoiceprintSample(id: item.id, model: item.model, vector: item.vector, quality: item.quality, created: item.created,
+                                 audioClipID: item.audioByteCount == nil ? nil : item.id)
+            }
+            for item in incoming.samples {
+                if let total = item.audioByteCount { syncAudioTotals[item.id] = total } else { syncAudioTotals.removeValue(forKey: item.id) }
             }
             if let index = next.people.firstIndex(where: { $0.id == incoming.id }) {
+                // 同一人物再次同步时旧样本会被替换，清理上一轮同步片段的文件。
+                let replaced = next.people[index].samples.filter { !next.localSampleIDs.contains($0.id) }
+                clipsToDiscard.append(contentsOf: replaced.compactMap(\.audioClipID))
                 next.people[index].name = incoming.name
                 next.people[index].enabled = incoming.enabled
                 next.people[index].aliases = incoming.aliases?.isEmpty == false ? incoming.aliases : nil
@@ -379,19 +408,64 @@ enum VoiceprintEnrollmentError: Error, LocalizedError, Equatable {
         if batch.final {
             next.syncedRevision = batch.revision
             next.syncedAt = Date()
+            syncAudioBuffers.removeAll()
+            syncAudioTotals.removeAll()
         }
         next.revision = UUID()
         save(next)
+        removeUnusedClips(clipsToDiscard, keeping: next.people)
         return !batch.final
     }
 
-    /// 关闭同步内容中的「声纹」时，移除所有由 iPhone 同步来的内容，保留本机录制的人物与样本。
+    /// 接收一段来自 iPhone 的声纹样本录音分块：按偏移顺序拼接，最后一块校验 WAV 后原子落盘。
+    /// 样本元数据已经预留 `audioClipID == sample.id`，落盘后试听按钮立即生效。
+    func applySyncAudio(_ chunk: LANSyncVoiceprintAudioChunk) throws {
+        try chunk.validate()
+        let hasSyncedSample = state.people.contains { person in
+            state.syncedPersonIDs.contains(person.id) &&
+                person.samples.contains { $0.id == chunk.sampleID && $0.audioClipID == chunk.sampleID }
+        }
+        guard !state.localSampleIDs.contains(chunk.sampleID),
+              syncAudioTotals[chunk.sampleID] == chunk.totalBytes,
+              hasSyncedSample else {
+            syncAudioBuffers.removeValue(forKey: chunk.sampleID)
+            throw LANSyncFailure.invalidManifest
+        }
+        var buffer = syncAudioBuffers[chunk.sampleID] ?? Data()
+        guard chunk.offset == buffer.count, chunk.offset + chunk.bytes.count <= chunk.totalBytes else {
+            syncAudioBuffers.removeValue(forKey: chunk.sampleID)
+            throw LANSyncFailure.invalidManifest
+        }
+        buffer.append(chunk.bytes)
+        guard chunk.final else {
+            guard buffer.count < chunk.totalBytes else {
+                syncAudioBuffers.removeValue(forKey: chunk.sampleID)
+                throw LANSyncFailure.invalidManifest
+            }
+            syncAudioBuffers[chunk.sampleID] = buffer
+            return
+        }
+        syncAudioBuffers.removeValue(forKey: chunk.sampleID)
+        guard buffer.count == chunk.totalBytes, VoiceprintAudio.isValidClip(buffer) else { throw LANSyncFailure.invalidManifest }
+        do {
+            try FileManager.default.createDirectory(at: clipDirectory, withIntermediateDirectories: true)
+            try buffer.write(to: clipURL(chunk.sampleID), options: [.atomic, .completeFileProtectionUnlessOpen])
+        } catch {
+            throw LANSyncFailure.invalidFile
+        }
+        syncAudioTotals.removeValue(forKey: chunk.sampleID)
+        revision += 1
+    }
+
+    /// 关闭同步内容中的「声纹」时，移除所有由 iPhone 同步来的内容及片段，保留本机录制的人物与样本。
     func dropSyncedVoiceprints() {
         guard !state.syncedPersonIDs.isEmpty || state.syncedAt != nil else { return }
         var next = state
         var kept: [VoiceprintPerson] = []
+        var clipIDs: [UUID] = []
         for var person in next.people {
             let local = person.samples.filter { next.localSampleIDs.contains($0.id) }
+            clipIDs.append(contentsOf: person.samples.filter { !next.localSampleIDs.contains($0.id) }.compactMap(\.audioClipID))
             if next.localPersonIDs.contains(person.id) || !local.isEmpty {
                 person.samples = local
                 kept.append(person)
@@ -404,6 +478,9 @@ enum VoiceprintEnrollmentError: Error, LocalizedError, Equatable {
         if let mine = next.myPersonID, !kept.contains(where: { $0.id == mine }) { next.myPersonID = nil }
         next.revision = UUID()
         save(next)
+        removeUnusedClips(clipIDs, keeping: next.people)
+        syncAudioBuffers.removeAll()
+        syncAudioTotals.removeAll()
         stopSample()
     }
 

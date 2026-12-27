@@ -197,6 +197,23 @@ final class VoiceprintAudio {
         var littleEndian = value.littleEndian
         withUnsafeBytes(of: &littleEndian) { data.append(contentsOf: $0) }
     }
+
+    /// 校验同步来的声纹片段是 16 kHz 单声道 16-bit PCM WAV，避免落盘后无法试听。
+    static func isValidClip(_ data: Data) -> Bool {
+        guard data.count >= 44, data.count <= 2 * 1024 * 1024 else { return false }
+        let base = data.startIndex
+        func byte(_ offset: Int) -> UInt8 { data[base + offset] }
+        func u16(_ offset: Int) -> UInt16 { UInt16(byte(offset)) | UInt16(byte(offset + 1)) << 8 }
+        func u32(_ offset: Int) -> UInt32 {
+            UInt32(byte(offset)) | UInt32(byte(offset + 1)) << 8 | UInt32(byte(offset + 2)) << 16 | UInt32(byte(offset + 3)) << 24
+        }
+        func text(_ offset: Int) -> String {
+            String(decoding: (0..<4).map { byte(offset + $0) }, as: UTF8.self)
+        }
+        return text(0) == "RIFF" && u32(4) == UInt32(data.count - 8) && text(8) == "WAVE" &&
+            text(12) == "fmt " && u32(16) == 16 && u16(20) == 1 && u16(22) == 1 &&
+            u32(24) == 16_000 && u16(34) == 16 && text(36) == "data" && u32(40) == UInt32(data.count - 44)
+    }
 }
 
 enum VoiceprintAnalysis {

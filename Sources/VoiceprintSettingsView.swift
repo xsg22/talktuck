@@ -471,7 +471,7 @@ struct VoiceprintSettingsView: View {
     }
 
     private var footerNote: some View {
-        Text(L10n.text("同步会带上完整声纹库：人物、别名、启用状态与可用声纹样本（不含声纹录音文件）。在这台 Mac 新录的样本会保留在声纹库里，不会被下次同步覆盖。模型来自 FluidInference 开源 CoreML 版本（CAM++ / Pyannote）。"))
+        Text(L10n.text("同步会带上完整声纹库：人物、别名、启用状态、可用声纹样本及样本录音片段，可在这台 Mac 上试听。在这台 Mac 新录的样本会保留在声纹库里，不会被下次同步覆盖。模型来自 FluidInference 开源 CoreML 版本（CAM++ / Pyannote）。"))
             .font(.system(size: 11.5)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
     }
 

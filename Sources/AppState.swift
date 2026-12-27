@@ -605,6 +605,11 @@ final class AppState: ObservableObject {
                 self.lanSyncMessage = "声纹已按同步设置关闭。"
                 return
             }
+            if let chunk = batch.audioChunk {
+                try self.voiceprints.applySyncAudio(chunk)
+                self.lanSyncMessage = "正在接收声纹样本。"
+                return
+            }
             let pending = self.voiceprints.applySync(batch)
             if batch.final {
                 self.markLANSyncReceived()
