@@ -177,7 +177,7 @@ import CryptoKit
         }
     }
 
-    private nonisolated static func installPhotos(_ input: LANSyncRecord, photoFiles: [URL], target: URL) throws {
+    nonisolated static func installPhotos(_ input: LANSyncRecord, photoFiles: [URL], target: URL) throws {
         guard !photoFiles.isEmpty else { return }
         let manager = FileManager.default
         let folder = target.appendingPathComponent("Photos", isDirectory: true)
@@ -201,13 +201,13 @@ import CryptoKit
         try BalancedAudioIO.syncDirectory(folder)
     }
 
-    private nonisolated static func syncFile(_ url: URL) throws {
+    nonisolated static func syncFile(_ url: URL) throws {
         let file = try FileHandle(forWritingTo: url)
         defer { try? file.close() }
         try file.synchronize()
     }
 
-    private nonisolated static func project(_ input: LANSyncRecord, audioFiles: [String]) -> MeetingRecord {
+    nonisolated static func project(_ input: LANSyncRecord, audioFiles: [String]) -> MeetingRecord {
         var result = MeetingRecord(id: input.id, title: input.title, created: input.createdAt,
             text: "", language: input.language, duration: Double(input.durationMs) / 1000,
             summary: input.summary, audioFiles: audioFiles,

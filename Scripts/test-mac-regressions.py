@@ -41,7 +41,7 @@ CORE = [
 EXTRA = [
     ("progressive-real", "ProgressiveRealPipelineSmoke", True),
     ("cli-fixture", "AgentCLIFixture", False), ("account", "TalkTuckAccountSmoke", True),
-    ("hotword-sync", "HotwordSyncE2E", True), ("offline-asr", "OfflineASR", False),
+    ("hotword-sync", "HotwordSyncE2E", True), ("cloud-sync", "CloudSyncSmoke", True), ("offline-asr", "OfflineASR", False),
     ("format-asr", "RecordingFormatSmoke", True), ("append-asr", "RecordingAppendSmoke", True),
     ("canonical-capture", "MacCanonicalCaptureSmoke", True), ("canonical-long", "MacCanonicalLongCaptureSmoke", True),
     ("segmented-manifest", "MacSegmentedManifestSmoke", False), ("segmented-track", "MacSegmentedTrackSmoke", False),

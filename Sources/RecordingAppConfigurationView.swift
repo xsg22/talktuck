@@ -15,11 +15,12 @@ struct RecordingAppConfigurationView: View {
         self.state = state; self.embedded = embedded; _section = State(initialValue: initialSection)
     }
     /// 「本地模型」「连接器」「iPhone 同步」已分别收进侧栏对应页面，这里不再重复。
-    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.badge.plus"), ("data", "本机资料", "externaldrive"), ("about", "关于", "info.circle")]
+    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.badge.plus"), ("data", "本机资料", "externaldrive"), ("icloud", "iCloud 同步", "icloud"), ("about", "关于", "info.circle")]
     @ViewBuilder private var sectionContent: some View {
         switch section {
         case "hotwords": hotwordSettings
         case "data": data
+        case "icloud": ICloudSyncSettingsSection()
         case "about": about
         default: recording
         }

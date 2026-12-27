@@ -25,6 +25,13 @@ private let feedbackDiagnosticLog = Logger(subsystem: Bundle.main.bundleIdentifi
         attach(ApplicationServices.state)
         RecordingShortcut.shared.attach(ApplicationServices.state)
         ApplicationServices.state.startPairedLANSyncIfNeeded()
+        ApplicationServices.state.startICloudSync()
+    }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        ICloudSyncCoordinator.shared.setActive(true)
+    }
+    func applicationWillResignActive(_ notification: Notification) {
+        ICloudSyncCoordinator.shared.setActive(false)
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard let state else { return true }

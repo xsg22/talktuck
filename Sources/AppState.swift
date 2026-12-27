@@ -491,6 +491,12 @@ final class AppState: ObservableObject {
         if storageURL == nil || cloudAccount != nil { startAccountRestoration() }
     }
 
+    /// 应用启动后把 iCloud 文件夹同步挂到本地库与生命周期上（仅真实 App 入口调用）。
+    func startICloudSync() {
+        guard let library else { return }
+        ICloudSyncCoordinator.shared.attach(library: library, storageRoot: storage)
+    }
+
     private var accountRestorationTask: Task<Void, Never>?
 
     /// Application services must run even when SwiftUI has not presented a window.
