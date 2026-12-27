@@ -8,8 +8,8 @@ usage() {
   zsh Scripts/publish-release.zsh preview [--dry-run] [--site]
   zsh Scripts/publish-release.zsh functional v<版本>-functional.<N>
 
-preview：本地门禁 → 回归/构建/校验 → 推送 main 与标签 → GitHub prerelease（可选更新官网）。
-functional：功能门禁 → 推送 functional 标签，由 GitHub Actions 重新构建、回归、校验并发布。
+preview：本地门禁（含大模型新增内容敏感信息审查）→ 回归/构建/校验 → 推送 main 与标签 → GitHub prerelease（可选更新官网）。
+functional：功能门禁（含大模型新增内容敏感信息审查）→ 推送 functional 标签，由 GitHub Actions 重新构建、回归、校验并发布。
 EOF
 }
 

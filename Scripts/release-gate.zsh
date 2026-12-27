@@ -13,7 +13,8 @@ usage() {
 候选模式：检查敏感信息、禁止文件与当前工作区，不要求干净或标签。
 CI 模式：检查敏感信息与禁止文件，不检查分支/工作区。
 发布模式：额外要求 main 分支、干净工作区、版本/tag/发布说明/README 一致，
-          并扫描基线提交到 HEAD 的所有新增内容。
+          扫描基线提交到 HEAD 的所有新增内容，并调用大模型审查上一个发布
+          tag 到 HEAD 的新增内容是否包含敏感信息（需本机已登录 codex CLI）。
 EOF
 }
 
@@ -82,4 +83,6 @@ else
     python3 Scripts/check-release-hygiene.py --tree --tag "$tag"
 fi
 
-print "发布门禁通过：${tag}（敏感信息、禁止文件、版本/发布说明/README、干净工作区）。"
+python3 Scripts/llm-sensitive-review.py --tag "$tag"
+
+print "发布门禁通过：${tag}（敏感信息、大模型新增内容审查、禁止文件、版本/发布说明/README、干净工作区）。"

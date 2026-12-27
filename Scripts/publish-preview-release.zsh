@@ -7,7 +7,7 @@ usage() {
 用法：zsh Scripts/publish-preview-release.zsh [--dry-run] [--site]
 
 从干净的 main 发布当前版本的 preview 预发布包：
-1. 发布门禁（敏感信息、禁止文件、版本/tag/发布说明/README、提交范围）
+1. 发布门禁（敏感信息、大模型新增内容审查、禁止文件、版本/tag/发布说明/README、提交范围）
 2. 本地回归、构建、签名与包校验（Scripts/release.zsh --candidate）
 3. 推送 main、创建并推送 v<版本>-preview.<构建号> 标签
 4. 创建 GitHub prerelease，上传 DMG/PKG 和 SHA-256 四个资产
