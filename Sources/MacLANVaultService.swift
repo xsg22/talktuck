@@ -20,6 +20,7 @@ import Foundation
         var attachmentDigests: [String]
         var deleteAttachmentDigests: [String]
         var knownDigests: [String]
+        var manifestByteCount: Int64?
     }
 
     private let library: MeetingLibrary
@@ -69,7 +70,7 @@ import Foundation
         self.engine = CloudSyncEngine(transport: transport, store: localStore, ledger: ledger)
     }
 
-    /// `LANSyncRPC` 的 vaultHandler 入口。返回值直接作为 RPC 响应的 Data（≤48KB 分片或小响应头）。
+    /// `LANSyncRPC` 的 vaultHandler 入口。返回值直接作为 RPC 响应的 Data（≤64KB 分片或小响应头）。
     func handle(_ data: Data) async throws -> Data {
         let command = try JSONDecoder().decode(LANVaultCommand.self, from: data)
         switch command.action {
@@ -217,7 +218,8 @@ import Foundation
             uploadFiles: command.uploadFiles ?? [],
             attachmentDigests: command.attachmentDigests ?? [],
             deleteAttachmentDigests: command.deleteAttachmentDigests ?? [],
-            knownDigests: command.knownDigests ?? [])
+            knownDigests: command.knownDigests ?? [],
+            manifestByteCount: command.manifestByteCount)
     }
 
     private func appendSaveChunk(_ command: LANVaultCommand) throws {
@@ -234,14 +236,33 @@ import Foundation
 
     private func commitSave() async throws -> Data {
         guard let pending = pendingSave else { throw CloudSyncError.transport("lan_save_missing") }
+        var cleanupDigests = pending.uploadFiles.map(\.sha256)
         defer {
             pendingSave = nil
-            cleanupUploads(pending.uploadFiles.map(\.sha256))
+            cleanupUploads(cleanupDigests)
         }
-        let envelope = try JSONDecoder().decode(CloudSyncEnvelope.self, from: pending.envelopeData)
+        let manifest: LANVaultSaveManifest?
+        let envelopeData: Data
+        if let manifestByteCount = pending.manifestByteCount {
+            guard manifestByteCount >= 0, manifestByteCount <= Int64(pending.envelopeData.count) else {
+                throw CloudSyncError.transport("lan_save_manifest_range")
+            }
+            let split = Int(manifestByteCount)
+            manifest = try JSONDecoder().decode(LANVaultSaveManifest.self, from: pending.envelopeData.prefix(split))
+            envelopeData = Data(pending.envelopeData.dropFirst(split))
+            cleanupDigests = (manifest?.uploadFiles ?? pending.uploadFiles).map(\.sha256)
+        } else {
+            manifest = nil
+            envelopeData = pending.envelopeData
+        }
+        let uploadFiles = manifest?.uploadFiles ?? pending.uploadFiles
+        let attachmentDigests = manifest?.attachmentDigests ?? pending.attachmentDigests
+        let deleteAttachmentDigests = manifest?.deleteAttachmentDigests ?? pending.deleteAttachmentDigests
+        let knownDigests = manifest?.knownDigests ?? pending.knownDigests
+        let envelope = try JSONDecoder().decode(CloudSyncEnvelope.self, from: envelopeData)
         try envelope.validate()
         var files: [CloudSyncAssetFile] = []
-        for meta in pending.uploadFiles {
+        for meta in uploadFiles {
             let sha = meta.sha256.lowercased()
             guard let state = uploads[sha], fileManager.fileExists(atPath: state.url.path) else {
                 throw CloudSyncError.transport("lan_save_upload_missing")
@@ -255,9 +276,9 @@ import Foundation
             envelope: envelope,
             payload: payload,
             uploadFiles: files,
-            attachmentDigests: pending.attachmentDigests,
-            deleteAttachmentDigests: pending.deleteAttachmentDigests,
-            knownDigests: Set(pending.knownDigests.map { $0.lowercased() }),
+            attachmentDigests: attachmentDigests,
+            deleteAttachmentDigests: deleteAttachmentDigests,
+            knownDigests: Set(knownDigests.map { $0.lowercased() }),
             expectedVersion: pending.expectedVersion)
         let result = try await vaultTransport.save(request)
         let reply: LANVaultSaveReply

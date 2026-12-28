@@ -5,7 +5,7 @@ private struct LANSyncEnvelope: Codable {
     var request: LANSyncRequest?
     var accepted: Bool?
     var reuseAudio: Bool? = nil
-    /// 可选响应字节：目前只给 CloudSync 局域网 Vault 命令按块回传数据（≤48KB 分片）。
+    /// 可选响应字节：目前只给 CloudSync 局域网 Vault 命令按块回传数据（≤64KB 分片）。
     var response: Data? = nil
 
     init(id: UUID, request: LANSyncRequest? = nil, accepted: Bool? = nil, reuseAudio: Bool? = nil, response: Data? = nil) {
@@ -51,7 +51,7 @@ private struct LANSyncEnvelope: Codable {
         return reply.reuseAudio
     }
 
-    /// 发送一次 CloudSync 局域网 Vault 命令并返回服务器回传的原始字节（≤48KB 分片）。
+    /// 发送一次 CloudSync 局域网 Vault 命令并返回服务器回传的原始字节（≤64KB 分片）。
     func requestVault(_ payload: Data) async throws -> Data {
         guard payload.count <= 120 * 1024 else { throw Failure.malformed }
         let reply = try await sendRequest(LANSyncRequest(kind: .vault, bytes: payload), timeoutSeconds: 600)

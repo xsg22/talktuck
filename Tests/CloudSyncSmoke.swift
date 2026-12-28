@@ -1626,19 +1626,24 @@ private final class TestLANVaultClient {
 
     func save(_ request: CloudSyncSaveRequest) async throws -> LANVaultSaveReply {
         for file in request.uploadFiles { try await upload(file: file.fileURL, sha: file.sha256, byteCount: file.byteCount) }
-        let envelopeData = try JSONEncoder().encode(request.envelope)
-        _ = try await execute(LANVaultCommand(
-            action: .saveBegin,
-            expectedVersion: request.expectedVersion,
+        let manifestData = try JSONEncoder().encode(LANVaultSaveManifest(
             uploadFiles: request.uploadFiles.map { LANVaultFileMeta(sha256: $0.sha256, byteCount: $0.byteCount) },
             attachmentDigests: request.attachmentDigests,
             deleteAttachmentDigests: request.deleteAttachmentDigests,
-            knownDigests: Array(request.knownDigests),
-            byteCount: Int64(envelopeData.count)))
+            knownDigests: Array(request.knownDigests)))
+        let envelopeData = try JSONEncoder().encode(request.envelope)
+        var blob = Data()
+        blob.append(manifestData)
+        blob.append(envelopeData)
+        _ = try await execute(LANVaultCommand(
+            action: .saveBegin,
+            expectedVersion: request.expectedVersion,
+            byteCount: Int64(blob.count),
+            manifestByteCount: Int64(manifestData.count)))
         var offset = 0
-        while offset < envelopeData.count {
-            let end = min(offset + LANVaultTransport.chunkBytes, envelopeData.count)
-            _ = try await execute(LANVaultCommand(action: .saveChunk, offset: Int64(offset), bytes: envelopeData.subdata(in: offset..<end)))
+        while offset < blob.count {
+            let end = min(offset + LANVaultTransport.chunkBytes, blob.count)
+            _ = try await execute(LANVaultCommand(action: .saveChunk, offset: Int64(offset), bytes: blob.subdata(in: offset..<end)))
             offset = end
         }
         let replyData = try await execute(LANVaultCommand(action: .saveCommit))

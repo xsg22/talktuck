@@ -50,10 +50,12 @@ struct LANVaultCommand: Codable {
     var length: Int? = nil
     var sha256: String? = nil
     var byteCount: Int64? = nil
+    /// 新版 `saveBegin` 的总字节数包含“保存清单 + 信封”；清单在前，信封在后，均按 `saveChunk` 分片上传。
+    var manifestByteCount: Int64? = nil
     var bytes: Data? = nil
 }
 
-/// `readResponse/file` 之外命令的响应头：Mac 把完整响应缓存在服务端，再按 48KB 分片取回，
+/// `readResponse/file` 之外命令的响应头：Mac 把完整响应缓存在服务端，再按 64KB 分片取回，
 /// 避免大清单或大信封超过单条 128KB 通道消息上限。
 struct LANVaultHeader: Codable {
     var length: Int
@@ -81,6 +83,14 @@ struct LANVaultFetchResponse: Codable {
     var token: Data?
 }
 
+/// 保存请求的元数据清单：录音附件多达成百上千个时，单独和信封一起分片上传，避免 `saveBegin` 单条命令超过 128KB。
+struct LANVaultSaveManifest: Codable {
+    var uploadFiles: [LANVaultFileMeta]
+    var attachmentDigests: [String]
+    var deleteAttachmentDigests: [String]
+    var knownDigests: [String]
+}
+
 struct LANVaultSaveReply: Codable {
     /// "saved" 或 "conflict"
     var outcome: String
@@ -101,6 +111,6 @@ struct LANVaultFinishReply: Codable {
 }
 
 enum LANVaultTransport {
-    /// 单块文件分片 48KB：JSON base64 后约 64KB，加上信封字段仍低于 128KB 上限。
-    static let chunkBytes = 48 * 1024
+    /// 单块文件分片 64KB：命令与响应各经过一层 JSON base64，最坏约 116KB，仍低于 128KB 通道上限。
+    static let chunkBytes = 64 * 1024
 }
