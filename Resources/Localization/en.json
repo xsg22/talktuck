@@ -2268,5 +2268,17 @@
   "在同一 Wi-Fi 下与 iPhone 配对，录音、转写、摘要、每日回顾与声纹库会双向同步。": "Pair with iPhone on the same Wi-Fi; recordings, transcripts, summaries, daily reviews and the voiceprint library sync both ways.",
   "录音、转写、摘要、重点与照片会在两台设备间双向同步，保持两边一致。": "Recordings, transcripts, summaries, highlights and photos sync both ways so both devices stay in sync.",
   "等待 iPhone 同步。": "Waiting for iPhone to sync.",
-  "与 iPhone 同步完成。": "Synced with iPhone."
+  "与 iPhone 同步完成。": "Synced with iPhone.",
+  "实体不一致": "Entity mismatch",
+  "未删除的记录缺少 payload": "Non-deleted record is missing payload",
+  "payload 类型不一致": "Payload type mismatch",
+  "缺少 payload": "Missing payload",
+  "录音-%02d": "Recording-%02d",
+  "照片-%02d": "Photo-%02d",
+  "未命名录音": "Untitled recording",
+  "转写.md": "Transcript.md",
+  "总结.md": "Summary.md",
+  "- 录音时间：{0}": "- Recorded at: {0}",
+  "- 时长：{0}": "- Duration: {0}",
+  "（暂无转写内容）": "(No transcript yet)"
 }
