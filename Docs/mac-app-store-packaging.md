@@ -40,36 +40,3 @@ python3 Scripts/mac-appstore-upload.py '/Volumes/<Volume>/Codex/mas-build-1.0-3/
 
 将 Apple 签发的 `AuthKey_KEY_ID.p8` 放在该私钥目录，限制目录及文件访问；不要把密钥放进源码仓库或聊天。脚本验证包和 SHA-256，然后调用 Apple `altool`，仅在显式执行时上传，日志放在该任务的 `evidence/`。上传成功不等于处理完成或已提交审核；需要在 App Store Connect 完成剩余流程。尚未配置 API 密钥时可继续使用 Transporter，此脚本不会创建密钥。
 
-## 提审问询：com.apple.security.network.server
-
-Mac App Store 1.0 (5) 收到过一次自动化拒绝：审核消息指签名包含 `com.apple.security.network.server` 但“未发现匹配的功能”，要求要么移除，要么回复说明用途并写入 App Store Connect 的 App Review Information。这是自动化检查没有识别出 MultipeerConnectivity 的 UDP 接收和内置本地模型的回环监听，不是权限配置错误。**不要为了过审删除该权限**——删除后沙盒版「iPhone 同步」无法广播、也接不上已配对的 iPhone（Apple DTS 在 Developer Forums thread 836723 确认，沙盒 Mac 应用使用 MultipeerConnectivity 需要同时保留 `network.server` 与 `network.client`）。
-
-处理步骤：
-
-1. 在该条被拒消息下点「回复 App 审核」，提交英文说明（模板见下）。
-2. 在 App Store Connect 该版本的「App Review Information」备注里写入同样内容；有条件时附上一段 iPhone 与 Mac 在同一 Wi-Fi 下配对并接收录音的录屏。
-3. 如果 Apple 仍要求移除权限，再评估是接受沙盒版失去 Wi-Fi 同步接收，还是把局域网接收迁移到 Network framework 的 `NWListener`（仍需要 `network.server`，但属于可被静态检查识别的监听 API；MultipeerConnectivity 在 Xcode 27 beta 已弃用）。
-
-回复英文模板：
-
-```text
-Hello App Review Team,
-
-TalkTuck does need com.apple.security.network.server for two user-facing features:
-
-1. iPhone sync over local Wi-Fi (sidebar > "iPhone sync")
-The sandboxed Mac app receives recordings, transcripts, summaries, daily reviews and the voiceprint library from the iPhone companion app (TalkTuck, App Store ID 6833743118) on the same Wi-Fi network. The Mac app is the receiving side: it advertises the Bonjour service _tt-lansync._tcp / _tt-lansync._udp (declared under NSBonjourServices, with NSLocalNetworkUsageDescription in Info.plist) and uses Apple's MultipeerConnectivity framework (MCNearbyServiceAdvertiser + MCSession) to accept invitations from the iPhone and receive the transfer. MultipeerConnectivity is UDP-based; under App Sandbox, accepting these incoming local network connections requires com.apple.security.network.server (along with com.apple.security.network.client), as noted in the entitlement documentation for UDP apps. Apple Developer Technical Support confirmed this for sandboxed Mac apps using MultipeerConnectivity (Developer Forums thread 836723).
-The app does not run a web, FTP or public server. It only accepts an iPhone that the user paired by confirming a 6-digit code shown on both devices, and the user can pause receiving or unpair on the same page at any time.
-
-2. On-device AI summaries with the bundled local model (sidebar > "Local models")
-The app bundles a llama.cpp-based engine (Contents/Resources/Engine/Gemma/llama-server). When a local model is enabled, the app launches it as a child process; it listens only on a random 127.0.0.1 loopback port with a per-launch random API key and stops when idle. This loopback listener also requires com.apple.security.network.server.
-
-How to verify:
-- iPhone sync: with the iPhone companion app installed on the same Wi-Fi, open TalkTuck on iPhone > Settings > "Sync to Mac" > choose this Mac, compare the 6-digit code on both devices and confirm. Recordings from the iPhone then appear under "iPhone sync" on the Mac. [A screen recording of this flow is attached / can be provided on request.]
-- Local model: open "Local models" in the Mac app, accept the model license, download a local model, and generate a summary for a recording; the bundled engine serves it on 127.0.0.1.
-
-Please let us know if you need any additional information.
-
-Best regards,
-TalkTuck
-```
