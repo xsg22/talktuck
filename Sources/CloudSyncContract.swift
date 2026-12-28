@@ -259,6 +259,25 @@ struct CloudSyncDownloadBundle: Equatable {
     var files: [CloudSyncAssetFile]
 }
 
+/// iCloud 清单还是未下载占位时，用录音目录名里的 8 位 UUID 前缀标识暂不可读的实体；
+/// 只延后这一条，不让单条未落盘的清单阻塞整轮同步或覆盖本地改动。
+enum CloudSyncPendingMetadata {
+    static let recordingPrefix = "recording-prefix:"
+
+    static func recordingPrefixKey(id: UUID) -> String {
+        recordingPrefix + String(id.uuidString.lowercased().prefix(8))
+    }
+
+    static func recordingPrefixKey(folderName: String) -> String? {
+        guard folderName.hasSuffix("]"), let open = folderName.lastIndex(of: "[") else { return nil }
+        let start = folderName.index(after: open)
+        let end = folderName.index(before: folderName.endIndex)
+        let hex = folderName[start..<end]
+        guard hex.count == 8, hex.allSatisfy(\.isHexDigit) else { return nil }
+        return recordingPrefix + hex.lowercased()
+    }
+}
+
 /// 本地库为每个实体提供的轻量状态：不读取大文件，只用摘要判断是否变化。
 struct CloudSyncLocalSnapshot: Equatable {
     var kind: CloudSyncKind

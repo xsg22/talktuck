@@ -105,15 +105,17 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
 
     func fetchChanges(since token: Data?) async throws -> CloudSyncFetchResult {
         requestMetadataDownloads()
-        try await waitForMetadataDownload(timeout: 10)
+        // 给刚触发的下载一个很短的窗口；其余未落盘的清单按目录延后，不能阻塞整轮同步。
+        await waitForMetadataDownload(timeout: 2)
+        if Task.isCancelled { throw CloudSyncError.transport("icloud_download_pending") }
         return try withAccess(root) {
             try ensureHiddenLayout()
             let previous = token.flatMap { try? CloudSyncCodec.decode(Token.self, from: $0) }
-            let resolved = try scanAll()
+            var metadataPending = Set<String>()
+            let resolved = try scanAll(pendingMetadata: &metadataPending)
             var nextVersions: [String: String] = [:]
             var envelopes: [CloudSyncFetchedEnvelope] = []
-            var pendingKeys: [String] = []
-            var attachmentRequestBudget = 32
+            var pendingKeys: [String] = Array(metadataPending)
             let orderedItems = resolved.values.sorted { $0.envelope.key < $1.envelope.key }
 
             for item in orderedItems {
@@ -134,10 +136,8 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
                             // iCloud 目录里可能先同步出清单和文本、音频还在上传或只是未下载占位。不要把单条
                             // 未齐的录音变成整轮 transport:attachment_missing；跳过它且不写进 token，
                             // 下一轮附件真正下载/上传完成后还会重新拉到同版本并应用。
-                            if attachmentRequestBudget > 0 {
-                                requestDownloadIfNeeded(url)
-                                attachmentRequestBudget -= 1
-                            }
+                            // 不要按预算只请求前 N 条：每轮都从头开始会让排在后面的录音永远轮不到下载。
+                            requestDownloadIfNeeded(url)
                             incomplete = true
                             break
                         }
@@ -161,7 +161,8 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
     func downloadAttachments(digests: [String]) async throws -> [CloudSyncAssetFile] {
         try withAccess(root) {
             try ensureHiddenLayout()
-            let resolved = try scanAll()
+            var metadataPending = Set<String>()
+            let resolved = try scanAll(pendingMetadata: &metadataPending)
             var index: [String: CloudSyncAssetFile] = [:]
             var datalessDigests = Set<String>()
             for item in resolved.values where !item.envelope.deleted && item.folderURL != nil {
@@ -200,7 +201,14 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
             let envelope = request.envelope
             try envelope.validate()
             try ensureHiddenLayout()
-            let resolvedAll = try scanAll()
+            var metadataPending = Set<String>()
+            let resolvedAll = try scanAll(pendingMetadata: &metadataPending)
+            if metadataPending.contains(envelope.key)
+                || (envelope.kind == .recording
+                    && metadataPending.contains(CloudSyncPendingMetadata.recordingPrefixKey(id: envelope.entityID))) {
+                // 同名实体在 iCloud 里的清单还没落盘：看不到现有版本时绝不能当不存在覆盖。
+                throw CloudSyncApplyDeferred.busy
+            }
             let existing = resolvedAll[envelope.key]
 
             if envelope.deleted {
@@ -386,12 +394,40 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
     // MARK: - 读取/合并冲突副本
 
     /// 扫描录音目录、隐藏分组与墓碑，处理 iCloud 可能产生的冲突副本，按实体选出最新且收敛后的状态。
-    private func scanAll() throws -> [String: Resolved] {
+    private func manifestFileURLs(in folder: URL) -> [URL] {
+        let names = (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.filter { $0.hasPrefix(Self.manifestPrefix) && $0.hasSuffix(".json") }
+            .map { folder.appendingPathComponent($0) }
+    }
+
+    private func unmaterializedManifestExists(in folder: URL) -> Bool {
+        manifestFileURLs(in: folder).contains { fileManager.fileExists(atPath: $0.path) && !isMaterialized($0) }
+    }
+
+    private static func entityKey(fromFileName name: String) -> String? {
+        guard name.hasSuffix(".json") else { return nil }
+        let stem = String(name.dropLast(5))
+        guard let dot = stem.firstIndex(of: ".") else { return nil }
+        let kindName = String(stem[..<dot])
+        let idText = String(stem[stem.index(after: dot)...])
+        guard let kind = CloudSyncKind(rawValue: kindName), let id = UUID(uuidString: idText) else { return nil }
+        return CloudSyncEnvelope.key(kind, id)
+    }
+
+    private func scanAll(pendingMetadata: inout Set<String>) throws -> [String: Resolved] {
         var byKey: [String: Resolved] = [:]
 
         // 录音目录：同一 UUID 可能有多个目录（或带冲突副本的清单），先逐条读取再合并。
         var groupedManifests: [String: [(folder: URL, manifest: VaultManifest, version: String, data: Data, mtime: Date)]] = [:]
         for folder in try recordingFolderList() {
+            if unmaterializedManifestExists(in: folder) {
+                // 占位清单不能读（读取会 EDEADLK/阻塞），也不要当成不存在；按录音目录名里的
+                // 8 位 UUID 前缀只延后这一条。规范目录名都带此后缀，缺失后缀的非规范目录直接跳过。
+                if let pending = CloudSyncPendingMetadata.recordingPrefixKey(folderName: folder.lastPathComponent) {
+                    pendingMetadata.insert(pending)
+                }
+                continue
+            }
             let manifests = try readManifests(in: folder)
             for item in manifests {
                 let key = item.manifest.envelope.key
@@ -406,6 +442,10 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
 
         // 分组实体。
         for file in try listJSONFiles(in: groupsDirectory) {
+            if !isMaterialized(file) {
+                if let key = Self.entityKey(fromFileName: file.lastPathComponent) { pendingMetadata.insert(key) }
+                continue
+            }
             guard let data = try? readIfExists(file),
                   let envelope = try? CloudSyncCodec.decode(CloudSyncEnvelope.self, from: data),
                   (try? envelope.validate()) != nil, envelope.kind == .group else { continue }
@@ -417,6 +457,10 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
         // 墓碑：与活跃实体按时间取新；旧墓碑在活跃更新后会被忽略并清理。
         let keysBeforeTombstones = Set(byKey.keys)
         for file in try listJSONFiles(in: tombstonesDirectory) {
+            if !isMaterialized(file) {
+                if let key = Self.entityKey(fromFileName: file.lastPathComponent) { pendingMetadata.insert(key) }
+                continue
+            }
             guard let data = try? readIfExists(file),
                   let envelope = try? CloudSyncCodec.decode(CloudSyncEnvelope.self, from: data),
                   (try? envelope.validate()) != nil, envelope.deleted else { continue }
@@ -674,7 +718,9 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
                 result.append(folder)
                 continue
             }
-            if let data = try? readIfExists(folder.appendingPathComponent(Self.manifestName)),
+            let manifestURL = folder.appendingPathComponent(Self.manifestName)
+            if fileManager.fileExists(atPath: manifestURL.path), !isMaterialized(manifestURL) { continue }
+            if let data = try? readIfExists(manifestURL),
                let manifest = try? CloudSyncCodec.decode(VaultManifest.self, from: data),
                manifest.envelope.entityID == id {
                 result.append(folder)
@@ -885,11 +931,12 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
     ]
 
     /// 判断 iCloud 占位文件是否已真实落到本机。非 iCloud 目录（局域网 Vault、测试临时目录）始终视为可用。
-    private func downloadState(for url: URL) -> (isUbiquitous: Bool, isCurrent: Bool) {
+    private func downloadState(for url: URL) -> (isUbiquitous: Bool, isCurrent: Bool, isDownloading: Bool) {
         guard let values = try? url.resourceValues(forKeys: Self.ubiquityResourceKeys),
-              values.isUbiquitousItem == true else { return (false, true) }
-        if values.ubiquitousItemDownloadingError != nil { return (true, false) }
-        return (true, values.ubiquitousItemDownloadingStatus == .current)
+              values.isUbiquitousItem == true else { return (false, true, false) }
+        if values.ubiquitousItemDownloadingError != nil { return (true, false, false) }
+        return (true, values.ubiquitousItemDownloadingStatus == .current,
+                values.ubiquitousItemIsDownloading == true)
     }
 
     private func isMaterialized(_ url: URL) -> Bool {
@@ -900,7 +947,7 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
     private func requestDownloadIfNeeded(_ url: URL) {
         guard fileManager.fileExists(atPath: url.path) else { return }
         let state = downloadState(for: url)
-        guard state.isUbiquitous, !state.isCurrent else { return }
+        guard state.isUbiquitous, !state.isCurrent, !state.isDownloading else { return }
         let now = Date()
         if let last = downloadRequests[url.path], now.timeIntervalSince(last) < 15 { return }
         downloadRequests[url.path] = now
@@ -935,9 +982,9 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
         }
     }
 
-    /// 清单是判断实体是否存在、能否安全覆盖的依据，必须先下载到本机再扫描；超时则安全中止，
-    /// 由协调器作为可恢复延后重试，避免把未下载的远端清单当成“不存在”而覆盖。
-    private func waitForMetadataDownload(timeout: TimeInterval) async throws {
+    /// 触发未落盘清单的下载并短暂等待；超时后由 scanAll 把这些实体逐条记入 pendingMetadata，
+    /// 其余实体照常同步。未落盘的清单绝不会当成“不存在”去覆盖。
+    private func waitForMetadataDownload(timeout: TimeInterval) async {
         let deadline = Date().addingTimeInterval(timeout)
         while true {
             let pending = withAccess(root) {
@@ -949,11 +996,8 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
             withAccess(root) {
                 for url in pending { requestDownloadIfNeeded(url) }
             }
-            if Task.isCancelled || Date() >= deadline {
-                throw CloudSyncError.transport("icloud_download_pending")
-            }
+            if Task.isCancelled || Date() >= deadline { return }
             try? await Task.sleep(nanoseconds: 500_000_000)
-            if Task.isCancelled { throw CloudSyncError.transport("icloud_download_pending") }
         }
     }
 

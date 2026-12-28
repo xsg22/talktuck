@@ -183,6 +183,7 @@ actor CloudSyncEngine {
             }
             var ingestDeferred = false
             for item in orderedEnvelopes {
+                if Self.isPendingMetadata(item.envelope, in: pendingKeys) { continue }
                 report.pulled += 1
                 if try await ingest(item, snapshot: byKey[item.envelope.key], report: &report) {
                     ingestDeferred = true
@@ -200,7 +201,7 @@ actor CloudSyncEngine {
 
             // 2. 上传本地变化（含墓碑）；云端附件未齐的实体等远端补齐后再合并上传。
             for snapshot in try await store.localSnapshots() {
-                if pendingKeys.contains(snapshot.key) { continue }
+                if pendingKeys.contains(snapshot.key) || Self.isPendingMetadata(snapshot, in: pendingKeys) { continue }
                 do {
                     try await push(snapshot, report: &report)
                 } catch CloudSyncApplyDeferred.busy {
@@ -230,6 +231,14 @@ actor CloudSyncEngine {
             }
             throw error
         }
+    }
+
+    private static func isPendingMetadata(_ envelope: CloudSyncEnvelope, in pendingKeys: Set<String>) -> Bool {
+        envelope.kind == .recording && pendingKeys.contains(CloudSyncPendingMetadata.recordingPrefixKey(id: envelope.entityID))
+    }
+
+    private static func isPendingMetadata(_ snapshot: CloudSyncLocalSnapshot, in pendingKeys: Set<String>) -> Bool {
+        snapshot.kind == .recording && pendingKeys.contains(CloudSyncPendingMetadata.recordingPrefixKey(id: snapshot.entityID))
     }
 
     // MARK: 拉取合并

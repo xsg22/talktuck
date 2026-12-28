@@ -547,6 +547,8 @@ private final class FakeCloud: CloudSyncTransport {
     var zoneAvailable = true
     var prepareError: CloudSyncError?
     var afterFetchHook: (() -> Void)?
+    /// 模拟 iCloud 清单仍是未下载占位：本轮返回这些 pending key，但不返回对应实体。
+    var pendingKeys: [String] = []
     private(set) var saveCalls = 0
     private(set) var uploadedFileCount = 0
     private(set) var deletedAttachmentCount = 0
@@ -588,7 +590,12 @@ private final class FakeCloud: CloudSyncTransport {
             envelopes.append(CloudSyncFetchedEnvelope(envelope: stored.envelope, payload: payload, files: files,
                                                       recordVersion: versionToken(stored.version)))
         }
-        let result = CloudSyncFetchResult(envelopes: envelopes, deletedKeys: [], token: Data("seq:\(sequence)".utf8))
+        let pending = Set(pendingKeys)
+        let result = CloudSyncFetchResult(
+            envelopes: envelopes.filter { !pending.contains($0.envelope.key) },
+            deletedKeys: [],
+            token: Data("seq:\(sequence)".utf8),
+            pendingKeys: pendingKeys)
         afterFetchHook?()
         return result
     }
@@ -1009,6 +1016,46 @@ private func testBusyRecordDefersApplyWithoutAdvancingCursor() async throws {
     check(b.recording(r2) == nil && b.isDeleted(r2), "r2 应被删除并保留本地墓碑")
     check(engineBReloaded().state.changeToken != tokenAfterUpdate, "删除完成后应推进游标")
     check(engineBReloaded().state.lastSyncAt == tt(900), "删除完成后应记录成功时间")
+}
+
+private func testPendingMetadataDefersOneRecordingWithoutBlockingOthers() async throws {
+    let root = try makeRoot("metadata-pending")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let cloud = try FakeCloud(dir: root.appendingPathComponent("cloud"))
+    let a = try FakeDevice(label: "A", root: root.appendingPathComponent("A"))
+    let b = try FakeDevice(label: "B", root: root.appendingPathComponent("B"))
+    let ledgerA = CloudSyncLedger(directory: root.appendingPathComponent("ledgerA"), scope: "test-scope")
+    let ledgerB = CloudSyncLedger(directory: root.appendingPathComponent("ledgerB"), scope: "test-scope")
+    let engineA = CloudSyncEngine(transport: cloud, store: a, ledger: ledgerA, now: { tt(100) })
+    let engineB = CloudSyncEngine(transport: cloud, store: b, ledger: ledgerB, now: { tt(100) })
+
+    let r1 = try a.createRecording(title: "占位录音", audio: [try a.audioFile("r1")], at: tt(10))
+    let r2 = try a.createRecording(title: "就绪录音", audio: [try a.audioFile("r2")], at: tt(10))
+    _ = try await engineA.sync()
+    _ = try await engineB.sync()
+    try a.editRecording(r1, at: tt(20)) { $0.mutateFields { $0.title = "远端一" } }
+    try a.editRecording(r2, at: tt(20)) { $0.mutateFields { $0.title = "远端二" } }
+    _ = try await engineA.sync()
+    // B 本地也改了 r1：清单占位时不能上传覆盖远端，只能延后。
+    try b.editRecording(r1, at: tt(25)) { $0.mutateFields { $0.title = "本地一" } }
+    cloud.pendingKeys = [CloudSyncPendingMetadata.recordingPrefixKey(id: r1)]
+    let savesBefore = cloud.saveCalls
+
+    let first = try await engineB.sync()
+    check(first.applied == 1, "未占位的 r2 应照常应用，实际 \(first.applied)")
+    check(first.deferred == 1, "占位的 r1 应计入延后，实际 \(first.deferred)")
+    check(b.recording(r1)?.record.title == "本地一", "占位的 r1 不应被远端旧版覆盖")
+    check(b.recording(r2)?.record.title == "远端二", "未占位的 r2 应收到远端更新")
+    check(cloud.saveCalls == savesBefore, "清单占位的录音本轮不应上传覆盖远端")
+    check(a.recording(r1)?.record.title == "远端一", "远端 r1 在占位结束前不应被覆盖")
+
+    cloud.pendingKeys = []
+    let second = try await engineB.sync()
+    check(second.deferred == 0, "占位结束后不应再延后")
+    check(cloud.entities[CloudSyncEnvelope.key(.recording, r1)] != nil, "占位结束后应恢复同步 r1")
+    let converged = try await engineA.sync()
+    check(converged.deferred == 0, "A 端应收到 B 的本地修改收敛")
+    check(a.recording(r1)?.record.title == "本地一", "r1 的本地新修改应在占位结束后合并上传")
 }
 
 private func testBusyDuringSaveConflictRestoresBaseline() async throws {
@@ -2063,6 +2110,7 @@ private func testLANVaultServiceBidirectional() async throws {
         try await testBidirectionalEditsPropagate()
         try await testSaveConflictMergesAndRetries()
         try await testBusyRecordDefersApplyWithoutAdvancingCursor()
+        try await testPendingMetadataDefersOneRecordingWithoutBlockingOthers()
         try await testBusyDuringSaveConflictRestoresBaseline()
         try await testDeletePropagatesAndConcurrentEditSurvives()
         try await testEditAfterDeleteRevives()
