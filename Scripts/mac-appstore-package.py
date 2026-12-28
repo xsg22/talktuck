@@ -76,6 +76,10 @@ def verify_embedded_profile(app, profile):
         raise ValueError('Embedded provisioning profile differs from the selected profile')
     entitlements = plistlib.loads(subprocess.check_output(
         ['codesign','-d','--entitlements',':-',str(app)], stderr=subprocess.DEVNULL))
+    # Do not remove com.apple.security.network.server: in the sandbox it is required by the
+    # MultipeerConnectivity UDP receive path (paired iPhone -> Mac Wi-Fi sync) and by the bundled
+    # local Gemma engine listening on 127.0.0.1. Mac App Store 1.0 (5) was flagged by Apple's
+    # automated entitlement check; respond as described in Docs/mac-app-store-packaging.md.
     expected = {'com.apple.application-identifier':profile['application_identifier'],
                 'com.apple.developer.team-identifier':profile['team_id'],
                 'com.apple.security.app-sandbox':True, 'com.apple.security.device.audio-input':True,
@@ -187,6 +191,7 @@ def main():
             profile_target = app/'Contents/embedded.provisionprofile'
             profile_target.write_bytes(profile['bytes'])
             profile_target.chmod(0o644)
+            # Keep network.server; see the note in verify_embedded_profile.
             main_ent = {'com.apple.application-identifier':profile['application_identifier'],
                         'com.apple.developer.team-identifier':profile['team_id'],
                         'com.apple.security.app-sandbox':True,'com.apple.security.device.audio-input':True,
