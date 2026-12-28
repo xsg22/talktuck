@@ -341,6 +341,10 @@ private final class FakeDevice: CloudSyncLocalStore {
     var blobURLs: [String: URL] = [:]
     private(set) var applied: [String] = []
     private(set) var deletionsApplied: [String] = []
+    /// 模拟正忙录音：不出现在 localSnapshots 中，且应用远端更新/删除时抛出延后错误。
+    var hiddenKeys: Set<String> = []
+    var deferredKeys: Set<String> = []
+    var deferredDeletionKeys: Set<String> = []
 
     init(label: String, root: URL) throws {
         self.label = label
@@ -475,13 +479,13 @@ private final class FakeDevice: CloudSyncLocalStore {
     // CloudSyncLocalStore
     func localSnapshots() async throws -> [CloudSyncLocalSnapshot] {
         var result: [CloudSyncLocalSnapshot] = []
-        for (_, item) in items {
+        for (key, item) in items where !hiddenKeys.contains(key) {
             result.append(CloudSyncLocalSnapshot(kind: item.envelope.kind, entityID: item.envelope.entityID,
                                                  updatedAt: item.envelope.updatedAt,
                                                  payloadDigest: try CloudSyncCodec.payloadDigest(item.payload),
                                                  fieldDigests: try CloudSyncCodec.fieldDigests(item.payload)))
         }
-        for (_, tomb) in tombstones {
+        for (key, tomb) in tombstones where !hiddenKeys.contains(key) {
             result.append(CloudSyncLocalSnapshot(kind: tomb.kind, entityID: tomb.entityID, updatedAt: tomb.deletedAt,
                                                  deleted: true, deletedAt: tomb.deletedAt,
                                                  payloadDigest: "", fieldDigests: [:]))
@@ -513,6 +517,7 @@ private final class FakeDevice: CloudSyncLocalStore {
     }
 
     func applyRemote(_ bundle: CloudSyncDownloadBundle) async throws {
+        if deferredKeys.contains(bundle.envelope.key) { throw CloudSyncApplyDeferred.busy }
         applied.append(bundle.envelope.key)
         for file in bundle.files { storeBlobIfNeeded(sha: file.sha256, source: file.fileURL) }
         guard let payload = bundle.payload else { return }
@@ -522,6 +527,7 @@ private final class FakeDevice: CloudSyncLocalStore {
 
     func applyDeletion(kind: CloudSyncKind, id: UUID, deletedAt: Date) async throws {
         let key = CloudSyncEnvelope.key(kind, id)
+        if deferredDeletionKeys.contains(key) { throw CloudSyncApplyDeferred.busy }
         deletionsApplied.append(key)
         items.removeValue(forKey: key)
         tombstones[key] = Tombstone(kind: kind, entityID: id, deletedAt: deletedAt)
@@ -921,6 +927,143 @@ private func testZoneDeletedRecovery() async throws {
     _ = try await engineB.sync()
     check(b.recording(recID)?.record.title == "云端被清空的录音", "新设备应拉到重建后的录音")
     check(b.blobURLs[audio.sha256] != nil, "新设备应拉到重建后的附件")
+}
+
+private func testBusyRecordDefersApplyWithoutAdvancingCursor() async throws {
+    let root = try makeRoot("busy-defer")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let cloud = try FakeCloud(dir: root.appendingPathComponent("cloud"))
+    let a = try FakeDevice(label: "A", root: root.appendingPathComponent("A"))
+    let b = try FakeDevice(label: "B", root: root.appendingPathComponent("B"))
+    let ledgerBPath = root.appendingPathComponent("ledgerB")
+    var nowValue = tt(500)
+    let ledgerA = CloudSyncLedger(directory: root.appendingPathComponent("ledgerA"), scope: "test-scope")
+    let ledgerB = CloudSyncLedger(directory: ledgerBPath, scope: "test-scope")
+    let engineA = CloudSyncEngine(transport: cloud, store: a, ledger: ledgerA, now: { tt(10_000) })
+    let engineB = CloudSyncEngine(transport: cloud, store: b, ledger: ledgerB, now: { nowValue })
+    let engineBReloaded: () -> CloudSyncLedger = { CloudSyncLedger(directory: ledgerBPath, scope: "test-scope") }
+
+    let r1 = try a.createRecording(title: "忙录音", audio: [try a.audioFile("r1")], at: tt(10))
+    let r2 = try a.createRecording(title: "其他录音", audio: [try a.audioFile("r2")], at: tt(10))
+    _ = try await engineA.sync()
+    let initialB = try await engineB.sync()
+    check(initialB.applied == 2, "B 初始应应用两条录音")
+    let tokenBefore = ledgerB.state.changeToken
+    check(tokenBefore != nil, "初始同步后应有拉取游标")
+
+    // A 更新两条录音并同步；B 的 r1 正处于录制/转写占用，r2 正常。
+    try a.editRecording(r1, at: tt(20)) { $0.mutateFields { $0.title = "远端标题" } }
+    try a.editRecording(r2, at: tt(20)) { $0.mutateFields { $0.title = "其他标题" } }
+    _ = try await engineA.sync()
+    let key1 = CloudSyncEnvelope.key(.recording, r1)
+    let key2 = CloudSyncEnvelope.key(.recording, r2)
+    b.hiddenKeys.insert(key1)
+    b.deferredKeys.insert(key1)
+    nowValue = tt(600)
+
+    let firstBusy = try await engineB.sync()
+    check(firstBusy.pulled == 2, "本轮应拉到两条远端更新，实际 \(firstBusy.pulled)")
+    check(firstBusy.applied == 1, "不忙的 r2 应照常应用，实际 \(firstBusy.applied)")
+    check(firstBusy.deferred == 1, "r1 应逐条延后，实际 \(firstBusy.deferred)")
+    check(b.recording(r1)?.record.title == "忙录音", "忙碌的 r1 不应被覆盖")
+    check(b.recording(r2)?.record.title == "其他标题", "r2 应应用远端标题")
+    check(engineBReloaded().state.changeToken == tokenBefore, "有延后实体时不能推进拉取游标")
+    check(engineBReloaded().state.lastSyncAt == tt(500), "有延后实体时不应记录完整成功时间")
+
+    // 仍忙碌时重试：游标不动，r1 继续延后且不重复应用 r2。
+    let appliedBeforeSecond = b.applied.count
+    let secondBusy = try await engineB.sync()
+    check(secondBusy.pulled == 2 && secondBusy.applied == 0 && secondBusy.deferred == 1,
+          "忙碌期间重试应只继续延后 r1，不重复应用 r2")
+    check(b.applied.count == appliedBeforeSecond, "重试轮不应再次应用任何实体")
+
+    // 忙碌结束：不推进过游标，下一轮重新拉到 r1 并成功应用。
+    b.hiddenKeys.remove(key1)
+    b.deferredKeys.remove(key1)
+    nowValue = tt(700)
+    let recovered = try await engineB.sync()
+    check(recovered.deferred == 0, "忙碌结束后不应再延后")
+    check(recovered.applied == 1, "r1 应在重试轮应用一次，实际 \(recovered.applied)")
+    check(b.recording(r1)?.record.title == "远端标题", "r1 应拿到延后的远端标题")
+    check(engineBReloaded().state.changeToken != tokenBefore, "全部应用后应推进拉取游标")
+    check(engineBReloaded().state.lastSyncAt == tt(700), "全部完成后应记录成功时间")
+
+    // 删除也遵循同一延后语义：忙碌的 r2 不能把远端删除静默丢掉。
+    let tokenAfterUpdate = engineBReloaded().state.changeToken
+    a.deleteRecording(r2, at: tt(30))
+    _ = try await engineA.sync()
+    b.hiddenKeys.insert(key2)
+    b.deferredDeletionKeys.insert(key2)
+    nowValue = tt(800)
+    let deletionBusy = try await engineB.sync()
+    check(deletionBusy.pulled == 1 && deletionBusy.deferred == 1, "远端删除遇到忙碌记录应延后")
+    check(b.recording(r2)?.record.title == "其他标题", "忙碌期间不应删除本地录音")
+    check(engineBReloaded().state.changeToken == tokenAfterUpdate, "延后删除时不应推进游标")
+    check(engineBReloaded().state.lastSyncAt == tt(700), "延后删除时不应记录完整成功时间")
+
+    b.hiddenKeys.remove(key2)
+    b.deferredDeletionKeys.remove(key2)
+    nowValue = tt(900)
+    let deletionRecovered = try await engineB.sync()
+    check(deletionRecovered.deferred == 0, "忙碌结束后删除应完成")
+    check(b.recording(r2) == nil && b.isDeleted(r2), "r2 应被删除并保留本地墓碑")
+    check(engineBReloaded().state.changeToken != tokenAfterUpdate, "删除完成后应推进游标")
+    check(engineBReloaded().state.lastSyncAt == tt(900), "删除完成后应记录成功时间")
+}
+
+private func testBusyDuringSaveConflictRestoresBaseline() async throws {
+    let root = try makeRoot("busy-conflict")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let cloud = try FakeCloud(dir: root.appendingPathComponent("cloud"))
+    let a = try FakeDevice(label: "A", root: root.appendingPathComponent("A"))
+    let b = try FakeDevice(label: "B", root: root.appendingPathComponent("B"))
+    let ledgerAPath = root.appendingPathComponent("ledgerA")
+    let engineA = makeEngine(cloud: cloud, device: a, ledgerDir: ledgerAPath)
+    let engineB = makeEngine(cloud: cloud, device: b, ledgerDir: root.appendingPathComponent("ledgerB"))
+
+    let recID = try a.createRecording(title: "原标题", summary: "原总结", audio: [try a.audioFile("c1")], at: tt(10))
+    _ = try await engineA.sync()
+    _ = try await engineB.sync()
+    let key = CloudSyncEnvelope.key(.recording, recID)
+    let baselineEntry = CloudSyncLedger(directory: ledgerAPath, scope: "test-scope").state.entries[key]
+
+    // A 改标题；B 改总结并在 A 拉取后抢先保存到云端；A 上传时进入冲突合并路径，但 A 的本地应用正忙。
+    try a.editRecording(recID, at: tt(20)) { $0.mutateFields { $0.title = "A 的标题" } }
+    try b.editRecording(recID, at: tt(30)) { $0.mutateFields { $0.summary.summary = "B 的总结" } }
+    let bBundle = b.currentBundle(kind: .recording, id: recID)!
+    var hookFired = false
+    cloud.afterFetchHook = {
+        guard !hookFired else { return }
+        hookFired = true
+        _ = try? cloud.forceSave(bBundle.envelope)
+    }
+    a.deferredKeys.insert(key)
+
+    let deferred = try await engineA.sync()
+    check(hookFired, "应触发并发写入")
+    check(deferred.conflicts >= 1, "应进入保存冲突路径")
+    check(deferred.deferred == 1, "冲突合并结果写回本地遇忙应延后，实际 \(deferred.deferred)")
+    check(deferred.pushed == 0, "延后期间不应假装上传成功")
+    check(a.recording(recID)?.record.title == "A 的标题", "A 本地应保留自己的标题")
+    check(a.recording(recID)?.record.summary == "原总结", "忙碌期间不应写入冲突合并结果")
+    let restored = CloudSyncLedger(directory: ledgerAPath, scope: "test-scope").state.entries[key]
+    check(restored == baselineEntry, "冲突路径延后时必须把账本恢复到冲突前的基线")
+
+    // 解除忙碌：下一轮拉取云端 B 版本并合并 A 的标题，随后上传最终合并结果。
+    a.deferredKeys.remove(key)
+    cloud.afterFetchHook = nil
+    let retried = try await engineA.sync()
+    check(retried.deferred == 0, "解除忙碌后不应再延后")
+    check(retried.applied == 1, "应把合并结果写回 A 本地")
+    check(retried.pushed == 1, "应上传最终合并结果")
+    check(a.recording(recID)?.record.title == "A 的标题", "A 本地应保留标题")
+    check(a.recording(recID)?.record.summary == "B 的总结", "A 本地应合并进 B 的总结")
+    let cloudPayload = try cloud.cloudPayload(recID)
+    check(cloudPayload?.record.title == "A 的标题" && cloudPayload?.record.summary == "B 的总结",
+          "云端应收敛到双方修改的合并结果")
+    let finalB = try await engineB.sync()
+    check(finalB.applied == 1, "B 应拉到最终合并版本")
+    check(b.recording(recID)?.record.title == "A 的标题", "B 应拿到 A 的标题")
 }
 
 private func testMissingLocalAttachmentIsDownloaded() async throws {
@@ -1841,6 +1984,8 @@ private func testLANVaultServiceBidirectional() async throws {
         try await testFirstSyncAndNewDevicePull()
         try await testBidirectionalEditsPropagate()
         try await testSaveConflictMergesAndRetries()
+        try await testBusyRecordDefersApplyWithoutAdvancingCursor()
+        try await testBusyDuringSaveConflictRestoresBaseline()
         try await testDeletePropagatesAndConcurrentEditSurvives()
         try await testEditAfterDeleteRevives()
         try await testZoneDeletedRecovery()

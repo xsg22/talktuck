@@ -147,6 +147,9 @@ import CryptoKit
     func applyDeletion(kind: CloudSyncKind, id: UUID, deletedAt: Date) async throws {
         switch kind {
         case .recording:
+            if let existing = existingRecord(id: id), Self.isBusy(existing) {
+                throw CloudSyncApplyDeferred.busy
+            }
             let inTrash = ((try? library.listTrashed().contains(where: { $0.id == id })) ?? false)
             if !inTrash, (try? library.load(id, includingHidden: true)) != nil {
                 try library.trash(id)
@@ -356,6 +359,15 @@ import CryptoKit
 
     // MARK: - 应用：录音
 
+    private static func isBusy(_ record: MeetingRecord) -> Bool {
+        record.status == .recording || record.status == .transcribing || !record.pendingAudioFiles.isEmpty
+    }
+
+    private func existingRecord(id: UUID) -> MeetingRecord? {
+        if let active = try? library.load(id, includingHidden: true) { return active }
+        return (try? library.listTrashed())?.first(where: { $0.id == id })
+    }
+
     private func applyRecording(_ payload: CloudRecordingPayload, files: [CloudSyncAssetFile]) async throws {
         let incoming = payload.record
         try incoming.validate()
@@ -370,11 +382,14 @@ import CryptoKit
 
         var record: MeetingRecord
         if existsTrashed {
+            if let trashed = existingRecord(id: id), Self.isBusy(trashed) {
+                throw CloudSyncApplyDeferred.busy
+            }
             record = try library.restoreTrashed(id)
         } else {
             record = try library.load(id, includingHidden: true)
+            if Self.isBusy(record) { throw CloudSyncApplyDeferred.busy }
         }
-        if record.status == .recording || record.status == .transcribing || !record.pendingAudioFiles.isEmpty { return }
 
         let localTemplate = (try? makeProjection(record, now: now()))?.template
         let localFields = localTemplate.map { CloudSyncRecordingFields(record: $0, isStarred: record.isStarred, groupId: record.groupID) }

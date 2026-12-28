@@ -108,6 +108,8 @@ struct LANVaultFinishReply: Codable {
     var pulled: Int? = nil
     var applied: Int? = nil
     var pushed: Int? = nil
+    /// Mac 端本轮因本地录音/转写占用而延后应用的实体数；iPhone 据此安排延迟重试。
+    var deferred: Int? = nil
 }
 
 enum LANVaultTransport {

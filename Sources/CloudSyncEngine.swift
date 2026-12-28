@@ -118,6 +118,8 @@ actor CloudSyncEngine {
         var pushed = 0
         var uploadedFiles = 0
         var conflicts = 0
+        /// 本轮因本地录音/转写占用而延后应用的实体数；大于 0 时调用方应稍后重试。
+        var deferred = 0
         var finishedAt = Date.distantPast
     }
 
@@ -173,26 +175,34 @@ actor CloudSyncEngine {
             let orderedEnvelopes = fetch.envelopes.sorted { lhs, rhs in
                 (lhs.envelope.kind == .group ? 0 : 1) < (rhs.envelope.kind == .group ? 0 : 1)
             }
+            var ingestDeferred = false
             for item in orderedEnvelopes {
                 report.pulled += 1
-                try await ingest(item, snapshot: byKey[item.envelope.key], report: &report)
+                if try await ingest(item, snapshot: byKey[item.envelope.key], report: &report) {
+                    ingestDeferred = true
+                }
             }
             for key in fetch.deletedKeys {
                 // 云端记录被物理删除：只清账本、不删本地；本地若还在，下一轮 push 会重新上传（保守，不丢数据）。
                 ledger.state.entries.removeValue(forKey: key)
             }
-            ledger.state.changeToken = fetch.token
+            // 有实体延后应用时不推进游标：下一轮重新拉到这条远端更新，避免只推进游标导致的静默丢弃。
+            if !ingestDeferred { ledger.state.changeToken = fetch.token }
             try ledger.save()
 
             // 2. 上传本地变化（含墓碑）。
             for snapshot in try await store.localSnapshots() {
-                try await push(snapshot, report: &report)
+                do {
+                    try await push(snapshot, report: &report)
+                } catch CloudSyncApplyDeferred.busy {
+                    report.deferred += 1
+                }
             }
 
             // 3. 清理不再被任何实体引用的“已上传”摘要。
             let referenced = Set(ledger.state.entries.values.flatMap(\.attachmentDigests))
             ledger.state.pruneUploadedAssets(keeping: referenced)
-            ledger.state.lastSyncAt = now()
+            if report.deferred == 0 { ledger.state.lastSyncAt = now() }
             ledger.state.lastErrorCode = nil
             lastErrorCode = nil
             try ledger.save()
@@ -215,7 +225,8 @@ actor CloudSyncEngine {
 
     // MARK: 拉取合并
 
-    private func ingest(_ item: CloudSyncFetchedEnvelope, snapshot: CloudSyncLocalSnapshot?, report: inout Report) async throws {
+    /// 返回 true 表示这条远端实体因本地忙碌被延后，调用方必须保留游标与旧账本基线以便重试。
+    private func ingest(_ item: CloudSyncFetchedEnvelope, snapshot: CloudSyncLocalSnapshot?, report: inout Report) async throws -> Bool {
         let remote = item.envelope
         try remote.validate()
         let remotePayload = try remote.decodedPayload()
@@ -232,15 +243,28 @@ actor CloudSyncEngine {
                                            attachmentDigests: remoteDigests, syncedAt: now())
 
         guard let snapshot else {
-            // 本地没有这条实体。
+            // 本地没有这条实体，或者它正忙而没有出现在 localSnapshots 中。
             if remote.deleted {
+                do {
+                    try await store.applyDeletion(kind: remote.kind, id: remote.entityID,
+                                                  deletedAt: remote.deletedAt ?? remote.updatedAt)
+                } catch CloudSyncApplyDeferred.busy {
+                    report.deferred += 1
+                    return true
+                }
                 ledger.state.setEntry(nil, kind: remote.kind, id: remote.entityID)
             } else {
-                try await store.applyRemote(try await prepareDownload(envelope: remote, payload: remotePayload, files: item.files))
+                let bundle = try await prepareDownload(envelope: remote, payload: remotePayload, files: item.files)
+                do {
+                    try await store.applyRemote(bundle)
+                } catch CloudSyncApplyDeferred.busy {
+                    report.deferred += 1
+                    return true
+                }
                 report.applied += 1
                 ledger.state.setEntry(adopted, kind: remote.kind, id: remote.entityID)
             }
-            return
+            return false
         }
 
         var localEnvelope: CloudSyncEnvelope?
@@ -255,7 +279,7 @@ actor CloudSyncEngine {
             localFiles = bundle.files
         }
         // 本地在同步过程中消失：本轮跳过，下一轮按新快照处理。
-        guard let localEnvelope else { return }
+        guard let localEnvelope else { return false }
 
         let merged = try CloudSyncMerge.merge(local: localEnvelope, localPayload: localPayload,
                                               remote: remote, remotePayload: remotePayload, base: entry?.base)
@@ -264,33 +288,46 @@ actor CloudSyncEngine {
         if merged.envelope == remote {
             // 云端结果胜出或与本地一致：本地应用云端。
             if localEnvelope != remote {
-                if remote.deleted {
-                    try await store.applyDeletion(kind: remote.kind, id: remote.entityID,
-                                                  deletedAt: remote.deletedAt ?? remote.updatedAt)
-                } else {
-                    try await store.applyRemote(try await prepareDownload(envelope: remote, payload: remotePayload, files: item.files))
+                do {
+                    if remote.deleted {
+                        try await store.applyDeletion(kind: remote.kind, id: remote.entityID,
+                                                      deletedAt: remote.deletedAt ?? remote.updatedAt)
+                    } else {
+                        let bundle = try await prepareDownload(envelope: remote, payload: remotePayload, files: item.files)
+                        try await store.applyRemote(bundle)
+                    }
+                } catch CloudSyncApplyDeferred.busy {
+                    report.deferred += 1
+                    return true
                 }
                 report.applied += 1
             }
             ledger.state.setEntry(adopted, kind: remote.kind, id: remote.entityID)
-            return
+            return false
         }
 
         // 合并结果保留了本地改动（或同时包含两端内容）：必要时先写回本地。
         // 账本记录的是云端现状，随后的 push 会把合并结果按条件保存到云端。
         if merged.envelope != localEnvelope {
-            if merged.envelope.deleted {
-                try await store.applyDeletion(kind: remote.kind, id: remote.entityID,
-                                              deletedAt: merged.envelope.deletedAt ?? merged.envelope.updatedAt)
-            } else {
-                try await store.applyRemote(try await prepareDownload(envelope: merged.envelope, payload: merged.payload,
-                                                                     files: Self.mergeFiles(localFiles, item.files)))
+            do {
+                if merged.envelope.deleted {
+                    try await store.applyDeletion(kind: remote.kind, id: remote.entityID,
+                                                  deletedAt: merged.envelope.deletedAt ?? merged.envelope.updatedAt)
+                } else {
+                    let bundle = try await prepareDownload(envelope: merged.envelope, payload: merged.payload,
+                                                           files: Self.mergeFiles(localFiles, item.files))
+                    try await store.applyRemote(bundle)
+                }
+            } catch CloudSyncApplyDeferred.busy {
+                report.deferred += 1
+                return true
             }
             report.applied += 1
         }
         ledger.state.setEntry(CloudSyncLedgerEntry(kind: remote.kind, base: remoteBase, recordVersion: item.recordVersion,
                                                    attachmentDigests: remoteDigests, syncedAt: entry?.syncedAt ?? now()),
                               kind: remote.kind, id: remote.entityID)
+        return false
     }
 
     // MARK: 上传
@@ -371,24 +408,38 @@ actor CloudSyncEngine {
 
                 if merged.envelope == server.envelope {
                     // 云端胜出：本地应用云端结果。
-                    if server.envelope.deleted {
-                        try await store.applyDeletion(kind: server.envelope.kind, id: server.envelope.entityID,
-                                                      deletedAt: server.envelope.deletedAt ?? server.envelope.updatedAt)
-                    } else {
-                        try await store.applyRemote(try await prepareDownload(envelope: server.envelope, payload: serverPayload,
-                                                                             files: Self.mergeFiles(server.files, files)))
+                    do {
+                        if server.envelope.deleted {
+                            try await store.applyDeletion(kind: server.envelope.kind, id: server.envelope.entityID,
+                                                          deletedAt: server.envelope.deletedAt ?? server.envelope.updatedAt)
+                        } else {
+                            let bundle = try await prepareDownload(envelope: server.envelope, payload: serverPayload,
+                                                                   files: Self.mergeFiles(server.files, files))
+                            try await store.applyRemote(bundle)
+                        }
+                    } catch CloudSyncApplyDeferred.busy {
+                        ledger.state.setEntry(entry, kind: server.envelope.kind, id: server.envelope.entityID)
+                        try? ledger.save()
+                        throw CloudSyncApplyDeferred.busy
                     }
                     report.applied += 1
                     return
                 }
                 if merged.envelope != envelope {
                     // 合并结果与本次尝试上传的本地内容不同：先写回本地，再重试上传合并结果。
-                    if merged.envelope.deleted {
-                        try await store.applyDeletion(kind: server.envelope.kind, id: server.envelope.entityID,
-                                                      deletedAt: merged.envelope.deletedAt ?? merged.envelope.updatedAt)
-                    } else {
-                        try await store.applyRemote(try await prepareDownload(envelope: merged.envelope, payload: merged.payload,
-                                                                             files: Self.mergeFiles(files, server.files)))
+                    do {
+                        if merged.envelope.deleted {
+                            try await store.applyDeletion(kind: server.envelope.kind, id: server.envelope.entityID,
+                                                          deletedAt: merged.envelope.deletedAt ?? merged.envelope.updatedAt)
+                        } else {
+                            let bundle = try await prepareDownload(envelope: merged.envelope, payload: merged.payload,
+                                                                   files: Self.mergeFiles(files, server.files))
+                            try await store.applyRemote(bundle)
+                        }
+                    } catch CloudSyncApplyDeferred.busy {
+                        ledger.state.setEntry(entry, kind: server.envelope.kind, id: server.envelope.entityID)
+                        try? ledger.save()
+                        throw CloudSyncApplyDeferred.busy
                     }
                     report.applied += 1
                 }

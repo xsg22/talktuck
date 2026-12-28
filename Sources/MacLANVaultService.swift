@@ -109,7 +109,8 @@ import Foundation
         case .finish:
             let report = try await runLocalEngineSync()
             cleanupAllUploads()
-            let reply = LANVaultFinishReply(message: nil, pulled: report.pulled, applied: report.applied, pushed: report.pushed)
+            let reply = LANVaultFinishReply(message: nil, pulled: report.pulled, applied: report.applied,
+                                            pushed: report.pushed, deferred: report.deferred)
             let header = try storeResponse(try JSONEncoder().encode(reply))
             onFinish()
             return header

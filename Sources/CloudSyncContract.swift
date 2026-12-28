@@ -277,6 +277,12 @@ struct CloudSyncLocalSnapshot: Equatable {
 
 // MARK: - 错误
 
+/// 本地适配器暂时不能应用远端内容（录音写入、转写、音频租约占用等）。
+/// 引擎捕获后保留该实体的旧账本基线与拉取游标，下一轮重新拉取并重试，而不是把远端更新标记为已应用。
+enum CloudSyncApplyDeferred: Error, Equatable {
+    case busy
+}
+
 enum CloudSyncError: Error, Equatable {
     case notConfigured
     /// 原因：`no_account` / `restricted` / `temporarily_unavailable` / `could_not_determine` / `unknown`。

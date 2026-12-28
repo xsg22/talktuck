@@ -157,11 +157,19 @@ import Combine
         do {
             // iCloud 与 Wi‑Fi 局域网通道共用本地库和 local-state.json，同一时间只允许一轮引擎改本地库。
             // 删除墓碑不按单通道账本清理：另一条通道可能还没把这次删除同步给对端。
-            _ = try await CloudSyncRunGate.shared.run { try await active.engine.sync() }
+            let report = try await CloudSyncRunGate.shared.run { try await active.engine.sync() }
             let issue = await CloudSyncICloudHealth.issueAsync(at: folderURL)
             if let issue {
                 // 本地已写入，但 iCloud 上传失败（常见于储存空间已满）；不能当作同步成功。
                 updateError(issue.code)
+                scheduleUploadHealthCheck(folderURL: folderURL)
+                if report.deferred > 0 { scheduleSync(after: 30) }
+                return
+            }
+            if report.deferred > 0 {
+                // 本机有录音正在录制/转写/合并：本轮已同步其他实体，不记成功时间，稍后自动重试。
+                updateError(nil)
+                scheduleSync(after: 30)
                 scheduleUploadHealthCheck(folderURL: folderURL)
                 return
             }
