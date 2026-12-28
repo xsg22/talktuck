@@ -496,15 +496,22 @@ import CryptoKit
 
     private func applyAudio(_ incoming: LANSyncRecord, files: [CloudSyncAssetFile], to record: inout MeetingRecord) throws {
         if incoming.audioRemoved == true || incoming.audio.isEmpty {
-            for url in (try? library.audioURLs(for: record)) ?? [] { try? FileManager.default.removeItem(at: url) }
+            let oldURLs = (try? library.audioURLs(for: record)) ?? []
+            let meeting = library.directory(for: record.id)
+            let captureDirs = Self.captureDirectories(for: record, in: meeting)
+            for url in oldURLs { try? FileManager.default.removeItem(at: url) }
+            for dir in captureDirs { try? FileManager.default.removeItem(at: dir) }
             record.audioFiles = []
             record.audioDurations = [:]
             record.pendingAudioFiles = []
+            record.importedCaptureSessions = [:]
+            record.captureWarnings = []
             record.audioRemoved = true
             record.syncedAudio = nil
+            record.continuousSegmentFiles = []
             return
         }
-        // 暂只写回单文件普通音频；多段 / 平衡归档暂不替换本地音频。
+        // 单文件普通音频（含 iPhone 合并后的 Watch 录音）；多段归档不在这里替换。
         guard incoming.audio.count == 1, let part = incoming.audio.first,
               incoming.entryPoint == part.components, part.components.count == 1,
               let source = files.first(where: { $0.sha256 == part.sha256 })?.fileURL else { return }
@@ -513,22 +520,45 @@ import CryptoKit
         let suffix = URL(fileURLWithPath: name).pathExtension.lowercased()
         guard !suffix.isEmpty, suffix.count <= 12, suffix.allSatisfy({ $0.isLetter || $0.isNumber }) else { return }
         try LANSyncIntegrity.verify(source, against: part)
-        for url in (try? library.audioURLs(for: record)) ?? [] { try? FileManager.default.removeItem(at: url) }
         let oldURLs = (try? library.audioURLs(for: record)) ?? []
-        record.audioFiles = []
-        record.audioDurations = [:]
-        record.pendingAudioFiles = []
-        record.audioRemoved = false
-        record.syncedAudio = nil
-        record.continuousSegmentFiles = []
+        let meeting = library.directory(for: record.id)
+        let captureDirs = Self.captureDirectories(for: record, in: meeting)
         var updated = record
+        updated.audioFiles = []
+        updated.audioDurations = [:]
+        updated.pendingAudioFiles = []
+        updated.audioRemoved = false
+        updated.syncedAudio = nil
+        updated.continuousSegmentFiles = []
+        updated.importedCaptureSessions = [:]
+        updated.captureWarnings = []
         let destination = try library.importAudio(source, into: &updated, recordingDuration: nil, persist: false)
         guard let managedName = updated.audioFiles.last else { return }
         updated.audioDurations[managedName] = Double(incoming.durationMs) / 1000
         updated.duration = Double(incoming.durationMs) / 1000
         record = updated
+        // Only drop the legacy Watch segments after the new m4a is installed,
+        // so a failed copy never leaves the meeting without playable audio.
+        for url in oldURLs { try? FileManager.default.removeItem(at: url); digester.invalidate(url) }
+        for dir in captureDirs { try? FileManager.default.removeItem(at: dir) }
+        let captureRoot = meeting.appendingPathComponent("Capture", isDirectory: true)
+        if let contents = try? FileManager.default.contentsOfDirectory(atPath: captureRoot.path), contents.isEmpty {
+            try? FileManager.default.removeItem(at: captureRoot)
+        }
         digester.invalidate(destination)
-        for url in oldURLs { digester.invalidate(url) }
+    }
+
+    private static func captureDirectories(for record: MeetingRecord, in meeting: URL) -> [URL] {
+        var sessions = Set(record.importedCaptureSessions.keys)
+        for name in record.audioFiles where name.hasPrefix("capture_") && name.hasSuffix(".aacarchive") {
+            let raw = String(name.dropFirst(8).dropLast(11))
+            if let id = UUID(uuidString: raw), raw == id.uuidString { sessions.insert(raw) }
+        }
+        let capture = meeting.appendingPathComponent("Capture", isDirectory: true)
+        return sessions.compactMap { raw in
+            guard let id = UUID(uuidString: raw) else { return nil }
+            return capture.appendingPathComponent(id.uuidString, isDirectory: true)
+        }
     }
 
     // MARK: - 状态同步

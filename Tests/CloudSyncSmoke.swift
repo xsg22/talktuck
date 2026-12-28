@@ -1555,6 +1555,59 @@ private func testMacAdapterBidirectionalSync() async throws {
     check(aRecAfter.groupID == nil, "A 录音的分组引用应保持为空")
 }
 
+@MainActor
+private func testMacAdapterReplacesLegacyCaptureArchiveWithSingleAudio() async throws {
+    let root = try makeRoot("mac-adapter-capture-replace")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = root.appendingPathComponent("iCloud/TalkTuck", isDirectory: true)
+
+    let a = try makeMacAdapterDevice("A", root: root, folder: folder)
+    let b = try makeMacAdapterDevice("B", root: root, folder: folder)
+
+    // A 准备一条 iPhone 合并后的单音频记录，并生成云端上传包。
+    let recID = try makeMacSeedRecording(a.library, root: root, title: "已合并的 Watch 录音")
+    let aRecord = try a.library.load(recID)
+    let aAudioData = try Data(contentsOf: try a.library.audioURLs(for: aRecord)[0])
+    guard let upload = try await a.local.localBundle(kind: .recording, id: recID) else {
+        check(false, "A 应生成单音频上传包"); return
+    }
+
+    // B 本机仍保存旧版 Watch capture 归档：capture_<session>.aacarchive + Capture/<session>/。
+    let session = UUID()
+    let captureName = "capture_\(session.uuidString).aacarchive"
+    var old = MeetingRecord(id: recID, title: "旧 Watch 录音", text: "", language: "zh", seconds: 0,
+                            duration: 10, updated: Date(timeIntervalSince1970: 1_000))
+    old.audioFiles = [captureName]
+    old.importedCaptureSessions = [session.uuidString: captureName]
+    old.audioDurations = [captureName: 10]
+    old.captureWarnings = ["旧采集提示"]
+    let meeting = b.library.directory(for: recID)
+    let archiveURL = try MeetingLibrary.managedAudioURL(captureName, in: meeting)
+    let sessionDir = archiveURL.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: sessionDir, withIntermediateDirectories: true)
+    try Data("{\"legacy\":true}".utf8).write(to: archiveURL)
+    try Data("old-segment".utf8).write(to: sessionDir.appendingPathComponent("segment-0001.m4a"))
+    old = try b.library.save(old)
+    check(FileManager.default.fileExists(atPath: sessionDir.path), "旧 Capture 目录应存在于替换前")
+
+    // B 收到合并后的单音频：安装新 m4a 后应清理旧 capture 归档与 Capture 目录。
+    try await b.local.applyRemote(CloudSyncDownloadBundle(
+        envelope: upload.envelope, payload: upload.payload, files: upload.files))
+
+    let updated = try b.library.load(recID)
+    check(updated.audioFiles.count == 1 && !updated.audioFiles[0].hasPrefix("capture_"),
+          "B 应把旧 capture 归档替换为单音频，实际 \(updated.audioFiles)")
+    check(updated.importedCaptureSessions.isEmpty && updated.captureWarnings.isEmpty,
+          "替换后应清空 capture 会话与旧告警")
+    check(updated.continuousSegmentFiles.isEmpty, "替换后不应保留旧连续分段引用")
+    check(!FileManager.default.fileExists(atPath: sessionDir.path), "旧 Capture/<session> 目录应被删除")
+    check(!FileManager.default.fileExists(atPath: meeting.appendingPathComponent("Capture").path),
+          "空 Capture 根目录应被删除")
+    let bAudioURL = try b.library.audioURLs(for: updated)[0]
+    let bAudioData = try Data(contentsOf: bAudioURL)
+    check(bAudioData == aAudioData, "新单音频字节应与来源一致")
+}
+
 
 // MARK: - 局域网 Vault 服务（macOS 端协议 + 双向同步）
 
@@ -1804,6 +1857,7 @@ private func testLANVaultServiceBidirectional() async throws {
         try await testVaultTransportMigratesLegacyLayout()
         print("CloudSyncSmoke: macOS 本地库适配器…")
         try await testMacAdapterBidirectionalSync()
+        try await testMacAdapterReplacesLegacyCaptureArchiveWithSingleAudio()
         print("CloudSyncSmoke: 局域网 Vault 服务…")
         try await testLANVaultServiceBidirectional()
         print("CloudSyncSmoke: PASS")
