@@ -213,7 +213,10 @@ final class AppState: ObservableObject {
     let voiceprints: VoiceprintLibrary
     @Published private(set) var lanSyncMessage = "等待 iPhone 同步。"
     @Published private(set) var lanSyncActive = false
+    /// 旧版 iPhone 仍在用已下线的录音暂存协议；同步页据此提示升级 iPhone App。
+    @Published private(set) var lanSyncNeedsIPhoneUpgrade = false
     private var lanSyncIdleTask: Task<Void, Never>?
+    private var lanSyncRestartTask: Task<Void, Never>?
     lazy var lanSyncChannel = LANSyncChannel(role: .receiver)
     private var lanSyncRPC: LANSyncRPC?
     private var lanVaultService: MacLANVaultService?
@@ -521,7 +524,7 @@ final class AppState: ObservableObject {
         return retry
     }
 
-    deinit { accountRestorationTask?.cancel(); lanSyncIdleTask?.cancel() }
+    deinit { accountRestorationTask?.cancel(); lanSyncIdleTask?.cancel(); lanSyncRestartTask?.cancel() }
 
     private func configureLibrarySync() {
         guard let library else { return }
@@ -552,6 +555,7 @@ final class AppState: ObservableObject {
 
     func startLANSync() {
         guard LANSyncPreferences.shared.receiveEnabled else { return }
+        lanSyncRestartTask?.cancel(); lanSyncRestartTask = nil
         do {
             if lanSyncRPC == nil {
                 lanSyncRPC = try makeLANSyncReceiver(channel: lanSyncChannel)
@@ -564,6 +568,7 @@ final class AppState: ObservableObject {
     /// 暂停接收：停止查找与广播，已配对设备之后仍可重新连接。
     func stopLANSync() {
         lanSyncIdleTask?.cancel(); lanSyncIdleTask = nil; lanSyncActive = false
+        lanSyncRestartTask?.cancel(); lanSyncRestartTask = nil
         lanSyncChannel.stop()
     }
 
@@ -633,12 +638,32 @@ final class AppState: ObservableObject {
                     self.lanSyncMessage = "正在接收声纹库。"
                 }
             },
+            onLegacyRecordRequest: { [weak self] in
+                self?.noteLegacyLANSyncClient()
+            },
             onActivity: { [weak self] in
                 self?.noteLANSyncActivity()
             },
-            vaultHandler: { data in
-                try await service.handle(data)
+            vaultHandler: { [weak self] data in
+                if self?.lanSyncNeedsIPhoneUpgrade == true { self?.lanSyncNeedsIPhoneUpgrade = false }
+                return try await service.handle(data)
             })
+    }
+
+    /// 旧版 iPhone 发来已下线的录音暂存协议：提示升级，并在断开旧连接后恢复被发现状态，
+    /// 这样用户升级 iPhone App 后不需要重新打开同步页就能继续同步。
+    private func noteLegacyLANSyncClient() {
+        if !lanSyncNeedsIPhoneUpgrade {
+            lanSyncNeedsIPhoneUpgrade = true
+            FeedbackDiagnostics.shared.record("lan-sync", "iphone-app-upgrade-required")
+        }
+        lanSyncRestartTask?.cancel()
+        lanSyncRestartTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self, LANSyncPreferences.shared.receiveEnabled else { return }
+            self.lanSyncRestartTask = nil
+            self.startLANSync()
+        }
     }
 
     /// 一次同步会连续提交多条录音、每日回顾和声纹批次；合并活动状态，避免文案在「正在保存 / 已保存」之间闪动。

@@ -24,6 +24,8 @@ private struct LANSyncEnvelope: Codable {
     private let publishDailyReviews: (([LANSyncDailyReview]) async throws -> Void)?
     private let vaultHandler: ((Data) async throws -> Data)?
     private let publishVoiceprints: ((LANSyncVoiceprintBatch) async throws -> Void)?
+    /// 新 Mac 的接收端已改为双向 Vault；旧版 iPhone 发来录音暂存协议时回调给界面提示升级。
+    private let onLegacyRecordRequest: (() -> Void)?
     private let onActivity: (() -> Void)?
     private var receiver: LANSyncReceiver?
     private var receiving = false
@@ -35,10 +37,12 @@ private struct LANSyncEnvelope: Codable {
     init(channel: LANSyncChannel, stagingRoot: URL? = nil, canReuse: ((LANSyncRecord) async throws -> Bool)? = nil, publish: ((LANSyncRecord, [URL]) async throws -> Void)? = nil,
          publishDailyReviews: (([LANSyncDailyReview]) async throws -> Void)? = nil,
          publishVoiceprints: ((LANSyncVoiceprintBatch) async throws -> Void)? = nil,
+         onLegacyRecordRequest: (() -> Void)? = nil,
          onActivity: (() -> Void)? = nil,
          vaultHandler: ((Data) async throws -> Data)? = nil) {
         self.channel = channel; self.stagingRoot = stagingRoot; self.publish = publish; self.canReuse = canReuse
         self.publishDailyReviews = publishDailyReviews; self.publishVoiceprints = publishVoiceprints
+        self.onLegacyRecordRequest = onLegacyRecordRequest
         self.onActivity = onActivity; self.vaultHandler = vaultHandler
         channel.receive = { [weak self] data in self?.handle(data) }
     }
@@ -168,6 +172,7 @@ private struct LANSyncEnvelope: Codable {
             return
         }
         guard let stagingRoot, let publish else {
+            onLegacyRecordRequest?()
             channel.stop(); cancel(); return
         }
         if receiver == nil { receiver = LANSyncReceiver(root: stagingRoot, canReuse: canReuse, publish: publish) }

@@ -124,6 +124,17 @@ struct MacLANSyncView: View {
                 .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .accessibilityIdentifier("lan-verification-panel")
             }
+            if state.lanSyncNeedsIPhoneUpgrade {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(L10n.text("检测到旧版 iPhone App，需要升级 iPhone App 后才能同步。"))
+                        .font(.system(size: 13, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(TalkTuckTheme.danger)
+                .accessibilityIdentifier("lan-sync-iphone-upgrade-required")
+            }
             if let error = state.lanSyncError { Text(L10n.text(error)).foregroundStyle(TalkTuckTheme.danger) }
             Divider().overlay(TalkTuckTheme.border)
             HStack(alignment: .top, spacing: 24) {

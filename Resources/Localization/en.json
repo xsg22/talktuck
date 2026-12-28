@@ -1365,6 +1365,7 @@
   "检查连接": "Check connection",
   "检查麦克风并选择可用的输入设备": "Check your microphone and choose an input device",
   "检测到人声重叠，请只让一人说话后重录。": "Overlapping voices detected. Only one person should speak, then record again.",
+  "检测到旧版 iPhone App，需要升级 iPhone App 后才能同步。": "An older iPhone app was detected. Update TalkTuck on your iPhone before syncing.",
   "检测到声音": "Audio detected",
   "检测到的说话片段太短，请用平常语速重录。": "The detected speech clips are too short. Record again at a normal pace.",
   "概览": "Overview",
