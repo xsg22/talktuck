@@ -35,6 +35,17 @@ struct CloudSyncLocalState: Codable, Equatable {
 
 /// `local-state.json` 的读写器；由各端适配器在本地串行使用（iOS 在 MainActor，macOS 在 MainActor）。
 final class CloudSyncLocalStateStore {
+    /// 同一进程内按目录共享同一份内存状态：iCloud 与 Wi‑Fi/局域网两条同步通道使用同一份
+    /// `local-state.json`（字段级时间、删除墓碑），但各自维护独立的 `CloudSyncLedger`。
+    private static var sharedStores: [String: CloudSyncLocalStateStore] = [:]
+    @MainActor static func shared(directory: URL) -> CloudSyncLocalStateStore {
+        let key = directory.standardizedFileURL.path
+        if let existing = sharedStores[key] { return existing }
+        let created = CloudSyncLocalStateStore(directory: directory)
+        sharedStores[key] = created
+        return created
+    }
+
     private let fileURL: URL
     private let directory: URL
     private var cached: CloudSyncLocalState?

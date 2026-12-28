@@ -70,6 +70,41 @@ protocol CloudSyncLocalStore: AnyObject {
     func applyDeletion(kind: CloudSyncKind, id: UUID, deletedAt: Date) async throws
 }
 
+// MARK: - 通道串行闸门
+
+/// 同一台设备可能同时开启 iCloud 与 Wi‑Fi/局域网两条双向通道；它们共用本地库与
+/// `local-state.json`，所以同一时间只允许一轮引擎同步改本地库，避免两个引擎交错写回。
+@MainActor final class CloudSyncRunGate {
+    static let shared = CloudSyncRunGate()
+    private var running = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run<T>(_ operation: () async throws -> T) async throws -> T {
+        if running {
+            await withCheckedContinuation { continuation in waiters.append(continuation) }
+        } else {
+            running = true
+        }
+        do {
+            let value = try await operation()
+            finish()
+            return value
+        } catch {
+            finish()
+            throw error
+        }
+    }
+
+    private func finish() {
+        if waiters.isEmpty {
+            running = false
+        } else {
+            let next = waiters.removeFirst()
+            next.resume()
+        }
+    }
+}
+
 // MARK: - 同步引擎
 
 /// 与传输无关的双向同步引擎：

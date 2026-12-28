@@ -12,6 +12,7 @@ import Combine
         static let enabled = "icloudSync.enabled"
         static let folderPath = "icloudSync.folderPath"
         static let lastErrorCode = "icloudSync.lastErrorCode"
+        static let lastSyncedAt = "icloudSync.lastSyncedAt"
     }
 
     @Published private(set) var lastSyncedAt: Date?
@@ -22,11 +23,11 @@ import Combine
         let folderPath: String
         let ledger: CloudSyncLedger
         let localStore: MacCloudSyncLocalStore
-        let transport: CloudSyncFolderTransport
+        let transport: CloudSyncVaultTransport
         let engine: CloudSyncEngine
 
         init(folderPath: String, ledger: CloudSyncLedger, localStore: MacCloudSyncLocalStore,
-             transport: CloudSyncFolderTransport, engine: CloudSyncEngine) {
+             transport: CloudSyncVaultTransport, engine: CloudSyncEngine) {
             self.folderPath = folderPath
             self.ledger = ledger
             self.localStore = localStore
@@ -54,6 +55,9 @@ import Combine
         self.library = library
         self.storageRoot = storageRoot
         self.defaults = defaults
+        if let timestamp = defaults.object(forKey: Keys.lastSyncedAt) as? Double, timestamp > 0 {
+            lastSyncedAt = Date(timeIntervalSince1970: timestamp)
+        }
         guard !started else { return }
         started = true
         lastConfigSignature = configSignature()
@@ -151,16 +155,17 @@ import Combine
             }
         }
         do {
-            _ = try await active.engine.sync()
+            // iCloud 与 Wi‑Fi 局域网通道共用本地库和 local-state.json，同一时间只允许一轮引擎改本地库。
+            // 删除墓碑不按单通道账本清理：另一条通道可能还没把这次删除同步给对端。
+            _ = try await CloudSyncRunGate.shared.run { try await active.engine.sync() }
             let issue = await CloudSyncICloudHealth.issueAsync(at: folderURL)
-            active.localStore.pruneTombstones(ledgerEntries: active.ledger.state.entries)
             if let issue {
                 // 本地已写入，但 iCloud 上传失败（常见于储存空间已满）；不能当作同步成功。
                 updateError(issue.code)
                 scheduleUploadHealthCheck(folderURL: folderURL)
                 return
             }
-            lastSyncedAt = Date()
+            markSynced()
             updateError(nil)
             // 上传错误由系统异步写入，稍后再复查一次，接住延迟出现的空间满提示。
             scheduleUploadHealthCheck(folderURL: folderURL)
@@ -185,10 +190,21 @@ import Combine
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard let self, self.defaults.bool(forKey: Keys.enabled), self.session?.folderPath == path else { return }
-                guard let issue = await CloudSyncICloudHealth.issueAsync(at: folderURL) else { return }
-                if self.lastErrorCode != issue.code { self.updateError(issue.code) }
+                let issue = await CloudSyncICloudHealth.issueAsync(at: folderURL)
+                if let issue {
+                    if self.lastErrorCode != issue.code { self.updateError(issue.code) }
+                } else if self.lastErrorCode == CloudSyncICloudIssue.storageFull.code || self.lastErrorCode == CloudSyncICloudIssue.uploadFailed.code {
+                    // 清理空间后系统重新上传成功；延后复查确认无错误后清除旧提示并记下成功时间。
+                    self.markSynced()
+                    self.updateError(nil)
+                }
             }
         }
+    }
+
+    private func markSynced(_ date: Date = Date()) {
+        lastSyncedAt = date
+        defaults.set(date.timeIntervalSince1970, forKey: Keys.lastSyncedAt)
     }
 
     private func session(for folderURL: URL, storageRoot: URL, library: MeetingLibrary) -> Session {
@@ -197,12 +213,11 @@ import Combine
         let directory = storageRoot.appendingPathComponent("CloudSync", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         CloudSyncLocalFile.excludeFromBackup(directory)
-        let scope = "icloud-folder:" + path
-        let stateStore = CloudSyncLocalStateStore(directory: directory)
+        let scope = "icloud-vault:" + path
+        let stateStore = CloudSyncLocalStateStore.shared(directory: directory)
         let ledger = CloudSyncLedger(directory: directory, scope: scope)
-        let transport = CloudSyncFolderTransport(configuration: .init(
-            root: folderURL, createIfMissing: true,
-            stateFile: directory.appendingPathComponent("folder-state.json")))
+        let transport = CloudSyncVaultTransport(configuration: .init(
+            root: folderURL, createIfMissing: true, migrateLegacyLayout: false))
         let localStore = MacCloudSyncLocalStore(library: library, stateStore: stateStore)
         let engine = CloudSyncEngine(transport: transport, store: localStore, ledger: ledger)
         let created = Session(folderPath: path, ledger: ledger, localStore: localStore, transport: transport, engine: engine)

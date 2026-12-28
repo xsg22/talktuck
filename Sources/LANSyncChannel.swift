@@ -17,6 +17,8 @@ import UIKit
     @Published private(set) var ready = false
     @Published private(set) var status = "未连接"
     var receive: ((Data) -> Void)?
+    /// 当前已连接并完成验证的对端设备 ID（用于给局域网同步账本分作用域）。
+    var connectedPeerID: String? { peerID?.uuidString }
     var onReady: (() -> Void)?
     var onDisconnected: (() -> Void)?
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.talktuck", category: "LANSync")

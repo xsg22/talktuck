@@ -6,6 +6,7 @@ import AppKit
 /// 偏好键与 iPhone 端 `ICloudSyncSettings` 保持一致：icloudSync.enabled / icloudSync.folderPath。
 struct ICloudSyncSettingsSection: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
+    @ObservedObject private var coordinator = ICloudSyncCoordinator.shared
     @AppStorage("icloudSync.enabled") private var isEnabled = false
     @AppStorage("icloudSync.folderPath") private var folderPath = ""
     @AppStorage("icloudSync.lastErrorCode") private var lastErrorCode = ""
@@ -30,6 +31,30 @@ struct ICloudSyncSettingsSection: View {
                             .font(AppTypography.secondary)
                             .foregroundStyle(statusIsWarning ? TalkTuckTheme.warning : TalkTuckTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if isEnabled, coordinator.isSyncing || coordinator.lastSyncedAt != nil {
+                        HStack(spacing: 6) {
+                            if coordinator.isSyncing {
+                                ProgressView().controlSize(.mini)
+                                Text(L10n.text("正在同步…"))
+                            } else if let date = coordinator.lastSyncedAt {
+                                Image(systemName: "clock").font(.system(size: 11))
+                                Text(L10n.format("上次同步：{0}", date.formatted(date: .abbreviated, time: .shortened)))
+                            }
+                        }
+                        .font(AppTypography.secondary)
+                        .foregroundStyle(TalkTuckTheme.muted)
+                        .accessibilityIdentifier("icloud-sync-last-synced")
+                    }
+                    if isEnabled, statusIsWarning {
+                        Button(L10n.text("立即同步")) {
+                            Task {
+                                await ICloudSyncCoordinator.shared.syncNow()
+                                refreshFolderState()
+                            }
+                        }
+                        .disabled(coordinator.isSyncing)
+                        .accessibilityIdentifier("icloud-sync-retry")
                     }
                 }
                 Spacer(minLength: 12)

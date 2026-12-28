@@ -211,9 +211,12 @@ final class AppState: ObservableObject {
     let dailyReviews: SyncedDailyReviews
     /// 个人声纹库：同步自 iPhone 的完整声纹、本机录制样本与本地转写后的说话人匹配。
     let voiceprints: VoiceprintLibrary
-    @Published private(set) var lanSyncMessage = "等待 iPhone 发送录音。"
+    @Published private(set) var lanSyncMessage = "等待 iPhone 同步。"
+    @Published private(set) var lanSyncActive = false
+    private var lanSyncIdleTask: Task<Void, Never>?
     lazy var lanSyncChannel = LANSyncChannel(role: .receiver)
     private var lanSyncRPC: LANSyncRPC?
+    private var lanVaultService: MacLANVaultService?
     @Published private(set) var lanSyncError: String?
     /// 最近一次从 iPhone 收到录音或每日回顾的时间；保存在本机偏好里供同步页展示。
     @Published private(set) var lanLastReceivedAt: Date? = UserDefaults.standard.object(forKey: "lanSync.lastReceivedAt.v1") as? Date
@@ -518,7 +521,7 @@ final class AppState: ObservableObject {
         return retry
     }
 
-    deinit { accountRestorationTask?.cancel() }
+    deinit { accountRestorationTask?.cancel(); lanSyncIdleTask?.cancel() }
 
     private func configureLibrarySync() {
         guard let library else { return }
@@ -559,71 +562,108 @@ final class AppState: ObservableObject {
     }
 
     /// 暂停接收：停止查找与广播，已配对设备之后仍可重新连接。
-    func stopLANSync() { lanSyncChannel.stop() }
+    func stopLANSync() {
+        lanSyncIdleTask?.cancel(); lanSyncIdleTask = nil; lanSyncActive = false
+        lanSyncChannel.stop()
+    }
 
     func makeLANSyncReceiver(channel: LANSyncChannel) throws -> LANSyncRPC {
         guard let library else { throw MacLANSyncImporter.Failure.unavailable }
-        lanSyncMessage = "等待 iPhone 发送录音。"
-        let root = storage.appendingPathComponent("LANIncoming", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let importer = MacLANSyncImporter(library: library)
+        lanSyncMessage = "等待 iPhone 同步。"
         let preferences = LANSyncPreferences.shared
-        return LANSyncRPC(channel: channel, stagingRoot: root, canReuse: { record in
-            let started = ContinuousClock.now
-            // 只按本机实际保存的内容核对原音；关闭照片后不会因为照片没落盘而反复重传原音。
-            let reusable = try await importer.canReuseAudio(preferences.filtered(record))
-            let elapsed = started.duration(to: .now).components
-            FeedbackDiagnostics.shared.record("lan-sync", reusable ? "audio-reuse-verified" : "audio-required", fields: ["schema": 1, "durationMs": max(0, elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)])
-            return reusable
-        }) { [weak self] record, files in
-            guard let self, self.saveEdits() else { throw MacLANSyncImporter.Failure.unavailable }
-            // 按「同步内容」选项裁掉关闭的项目，再写入本机。
-            let incoming = preferences.filtered(record, files: files)
-            FeedbackDiagnostics.shared.record("lan-sync", "receive-started", fields: ["schema": 1, "reused": files.isEmpty])
-            self.lanSyncMessage = "正在保存接收的录音。"
-            do {
-                try await importer.install(incoming.record, files: incoming.files)
-                self.reloadSyncProjection()
+        let service: MacLANVaultService
+        if let existing = lanVaultService {
+            service = existing
+        } else {
+            service = MacLANVaultService(
+                library: library,
+                storageRoot: storage,
+                onProjectionChange: { [weak self] in
+                    guard let self else { return }
+                    self.noteLANSyncActivity()
+                    self.reloadSyncProjection()
+                },
+                onFinish: { [weak self] in
+                    guard let self else { return }
+                    self.reloadSyncProjection()
+                    self.markLANSyncReceived()
+                    self.lanSyncMessage = "与 iPhone 同步完成。"
+                    self.noteLANSyncActivity()
+                    FeedbackDiagnostics.shared.record("lan-sync", "vault-sync-completed")
+                })
+            lanVaultService = service
+        }
+        return LANSyncRPC(
+            channel: channel,
+            stagingRoot: nil,
+            canReuse: nil,
+            publish: nil,
+            publishDailyReviews: { [weak self] reviews in
+                guard let self else { throw MacLANSyncImporter.Failure.unavailable }
+                self.noteLANSyncActivity()
+                guard preferences.receiveDailyReviews else {
+                    self.dailyReviews.removeAll()
+                    self.lanSyncMessage = "每日回顾已按同步设置关闭。"
+                    return
+                }
+                try self.dailyReviews.merge(reviews)
                 self.markLANSyncReceived()
-                self.lanSyncMessage = "录音已保存到本机。"
-                FeedbackDiagnostics.shared.record("lan-sync", "receive-completed")
-            } catch {
-                if let failure = error as? MacLANSyncImporter.Failure, case .conflict = failure { self.lanSyncMessage = "录音与本机已有资料冲突，已保留本机内容。" }
-                else { self.lanSyncMessage = "录音未能保存，请检查存储空间后重试。" }
-                FeedbackDiagnostics.shared.record("lan-sync", "receive-failed")
-                throw error
-            }
-        } publishDailyReviews: { [weak self] reviews in
-            guard let self else { throw MacLANSyncImporter.Failure.unavailable }
-            guard preferences.receiveDailyReviews else {
-                self.dailyReviews.removeAll()
-                self.lanSyncMessage = "每日回顾已按同步设置关闭。"
-                return
-            }
-            try self.dailyReviews.merge(reviews)
-            self.markLANSyncReceived()
-            self.lanSyncMessage = "每日回顾已更新。"
-            FeedbackDiagnostics.shared.record("lan-sync", "daily-review-received", fields: ["schema": 1, "count": reviews.count])
-        } publishVoiceprints: { [weak self] batch in
-            guard let self else { throw MacLANSyncImporter.Failure.unavailable }
-            guard preferences.receiveVoiceprints else {
-                self.voiceprints.dropSyncedVoiceprints()
-                self.lanSyncMessage = "声纹已按同步设置关闭。"
-                return
-            }
-            if let chunk = batch.audioChunk {
-                try self.voiceprints.applySyncAudio(chunk)
-                self.lanSyncMessage = "正在接收声纹样本。"
-                return
-            }
-            let pending = self.voiceprints.applySync(batch)
-            if batch.final {
-                self.markLANSyncReceived()
-                self.lanSyncMessage = "声纹库已更新。"
-                FeedbackDiagnostics.shared.record("lan-sync", "voiceprints-received", fields: ["schema": 1, "people": self.voiceprints.people.count])
-            } else if pending {
-                self.lanSyncMessage = "正在接收声纹库。"
-            }
+                self.lanSyncMessage = "每日回顾已更新。"
+                FeedbackDiagnostics.shared.record("lan-sync", "daily-review-received", fields: ["schema": 1, "count": reviews.count])
+            },
+            publishVoiceprints: { [weak self] batch in
+                guard let self else { throw MacLANSyncImporter.Failure.unavailable }
+                self.noteLANSyncActivity()
+                guard preferences.receiveVoiceprints else {
+                    self.voiceprints.dropSyncedVoiceprints()
+                    self.lanSyncMessage = "声纹已按同步设置关闭。"
+                    return
+                }
+                if let chunk = batch.audioChunk {
+                    try self.voiceprints.applySyncAudio(chunk)
+                    self.lanSyncMessage = "正在接收声纹样本。"
+                    return
+                }
+                let pending = self.voiceprints.applySync(batch)
+                if batch.final {
+                    self.markLANSyncReceived()
+                    self.lanSyncMessage = "声纹库已更新。"
+                    FeedbackDiagnostics.shared.record("lan-sync", "voiceprints-received", fields: ["schema": 1, "people": self.voiceprints.people.count])
+                } else if pending {
+                    self.lanSyncMessage = "正在接收声纹库。"
+                }
+            },
+            onActivity: { [weak self] in
+                self?.noteLANSyncActivity()
+            },
+            vaultHandler: { data in
+                try await service.handle(data)
+            })
+    }
+
+    /// 一次同步会连续提交多条录音、每日回顾和声纹批次；合并活动状态，避免文案在「正在保存 / 已保存」之间闪动。
+    private func noteLANSyncActivity() {
+        lanSyncIdleTask?.cancel()
+        if !lanSyncActive { lanSyncActive = true }
+        lanSyncIdleTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            self.lanSyncActive = false
+            self.lanSyncIdleTask = nil
+        }
+    }
+
+    /// 关闭「录音与转写」后再同步时，移除此前通过局域网同步到本机的录音副本，保留 Mac 本机录音与其他来源录音。
+    private func discardLANSyncedRecord(_ id: UUID) {
+        guard let library else { return }
+        let baseline = library.directory(for: id).appendingPathComponent("lan-sync-base.json")
+        guard FileManager.default.fileExists(atPath: baseline.path), (try? library.load(id)) != nil else { return }
+        do {
+            try library.trash(id)
+            try library.permanentlyDeleteTrashed(id)
+            reloadSyncProjection()
+        } catch {
+            FeedbackDiagnostics.shared.record("lan-sync", "receive-skip-cleanup-failed")
         }
     }
 

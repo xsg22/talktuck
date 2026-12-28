@@ -8,6 +8,7 @@ import Combine
     static let shared = LANSyncPreferences()
     private enum Keys {
         static let enabled = "lanSync.receiveEnabled.v1"
+        static let recordings = "lanSync.receiveRecordings.v1"
         static let summaries = "lanSync.receiveSummaries.v1"
         static let highlights = "lanSync.receiveHighlightsAndPhotos.v1"
         static let dailyReviews = "lanSync.receiveDailyReviews.v1"
@@ -16,6 +17,8 @@ import Combine
 
     /// 本机是否开启接收：关闭后不查找、不广播，已配对设备也连不上。
     @Published var receiveEnabled: Bool { didSet { defaults.set(receiveEnabled, forKey: Keys.enabled) } }
+    /// 录音原音与转写文字。
+    @Published var receiveRecordings: Bool { didSet { defaults.set(receiveRecordings, forKey: Keys.recordings) } }
     /// AI 总结文字、信息图与脑图。
     @Published var receiveSummaries: Bool { didSet { defaults.set(receiveSummaries, forKey: Keys.summaries) } }
     /// 录音时的重点标记与照片。
@@ -29,13 +32,14 @@ import Combine
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         receiveEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? true
+        receiveRecordings = defaults.object(forKey: Keys.recordings) as? Bool ?? true
         receiveSummaries = defaults.object(forKey: Keys.summaries) as? Bool ?? true
         receiveHighlightsAndPhotos = defaults.object(forKey: Keys.highlights) as? Bool ?? true
         receiveDailyReviews = defaults.object(forKey: Keys.dailyReviews) as? Bool ?? true
         receiveVoiceprints = defaults.object(forKey: Keys.voiceprints) as? Bool ?? true
     }
 
-    /// 按当前选项裁剪传入的记录：关闭的内容不写入本机，录音与转写始终保留。
+    /// 按当前选项裁剪传入的记录：关闭的内容不写入本机。录音与转写由接收端在提交前整体跳过。
     func filtered(_ incoming: LANSyncRecord) -> LANSyncRecord {
         var record = incoming
         if !receiveSummaries {

@@ -35,8 +35,14 @@ enum CloudSyncICloudHealth {
 
         var sawUploadFailure = false
         for url in urls {
-            guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemUploadingErrorKey]),
+            let values = try? url.resourceValues(forKeys: [
+                .isUbiquitousItemKey, .ubiquitousItemIsUploadedKey, .ubiquitousItemUploadingErrorKey
+            ])
+            // 已上传或已不是 iCloud 项时，旧的上传错误（如空间满 4354）可能短暂残留；
+            // 只把仍未上传、仍带错误的项当作当前问题，避免清出空间后页面一直卡在“已满”。
+            guard let values,
                   values.isUbiquitousItem == true,
+                  values.ubiquitousItemIsUploaded != true,
                   let error = values.ubiquitousItemUploadingError else { continue }
             if isQuotaError(error) { return .storageFull }
             sawUploadFailure = true

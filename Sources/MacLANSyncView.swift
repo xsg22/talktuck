@@ -41,7 +41,7 @@ struct MacLANSyncView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L10n.text("iPhone 同步")).font(.system(size: 23, weight: .semibold)).foregroundStyle(TalkTuckTheme.ink)
-                Text(L10n.text("在同一 Wi-Fi 下与 iPhone 配对，录音、转写、摘要、每日回顾与声纹库会自动复制到这台 Mac。"))
+                Text(L10n.text("在同一 Wi-Fi 下与 iPhone 配对，录音、转写、摘要、每日回顾与声纹库会双向同步。"))
                     .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
             }.padding(.horizontal, 34).padding(.top, 26)
             Divider().overlay(TalkTuckTheme.border).padding(.top, 14)
@@ -100,7 +100,15 @@ struct MacLANSyncView: View {
                 Text(L10n.text("暂停后不会查找或接受 iPhone 的连接，已同步到本机的内容不受影响。"))
                     .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
             } else if channel.ready {
-                Text(L10n.text(state.lanSyncMessage)).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .center, spacing: 7) {
+                    if state.lanSyncActive {
+                        ProgressView().controlSize(.mini)
+                        Text(L10n.text("正在同步…")).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted)
+                    } else {
+                        Text(L10n.text(state.lanSyncMessage)).font(.system(size: 13)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityIdentifier("lan-sync-status-text")
             }
             if preferences.receiveEnabled, let code = channel.code, !channel.ready {
                 VStack(alignment: .leading, spacing: 8) {
@@ -166,17 +174,14 @@ struct MacLANSyncView: View {
     private var contentCard: some View {
         SyncPanel(spacing: 12) {
             Text(L10n.text("同步内容")).font(AppTypography.heading)
+            Text(L10n.text("录音、转写、摘要、重点与照片会在两台设备间双向同步，保持两边一致。"))
+                .font(.system(size: 11.5)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 8) {
-                alwaysSyncedRow
                 contentRow(L10n.text("声纹"), detail: L10n.text("完整声纹库，用于本机说话人匹配"), symbol: "person.wave.2",
                            isOn: Binding(get: { preferences.receiveVoiceprints }, set: { next in
                                preferences.receiveVoiceprints = next
                                if !next { state.dropSyncedVoiceprints() }
                            }), id: "lan-content-voiceprints")
-                contentRow(L10n.text("AI 总结"), detail: L10n.text("文字总结、信息图与脑图"), symbol: "sparkles",
-                           isOn: $preferences.receiveSummaries, id: "lan-content-summaries")
-                contentRow(L10n.text("重点与照片"), detail: L10n.text("录音标记与拍下的照片"), symbol: "bookmark",
-                           isOn: $preferences.receiveHighlightsAndPhotos, id: "lan-content-highlights")
                 contentRow(L10n.text("每日回顾"), detail: L10n.text("关闭后按本机录音整理"), symbol: "sun.max",
                            isOn: Binding(get: { preferences.receiveDailyReviews }, set: { next in
                                preferences.receiveDailyReviews = next
@@ -186,20 +191,6 @@ struct MacLANSyncView: View {
             Spacer(minLength: 0)
             Text(L10n.text("关闭的项目会在下次同步时从这台 Mac 移除。"))
                 .font(.system(size: 11.5)).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    /// 录音与转写没有开关，作为列表里的固定项与四项可选内容并排展示。
-    private var alwaysSyncedRow: some View {
-        rowShell(title: L10n.text("录音与转写"), detail: L10n.text("原音与文字始终同步"), symbol: "waveform") {
-            HStack(spacing: 3) {
-                Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
-                Text(L10n.text("始终同步")).font(.system(size: 10.5, weight: .semibold))
-            }
-            .foregroundStyle(TalkTuckTheme.highlightInk)
-            .padding(.horizontal, 7).padding(.vertical, 4)
-            .background(TalkTuckTheme.highlight, in: Capsule())
-            .accessibilityLabel(L10n.text("录音与转写始终同步"))
         }
     }
 

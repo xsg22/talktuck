@@ -1089,6 +1089,111 @@ private func folderFileNames(_ folder: URL, _ subdirectory: String) -> [String] 
     return ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
 }
 
+private func makeVaultEngine(folder: URL, device: FakeDevice, ledgerDir: URL, migrate: Bool = false) -> CloudSyncEngine {
+    let transport = CloudSyncVaultTransport(configuration: .init(root: folder, migrateLegacyLayout: migrate))
+    let ledger = CloudSyncLedger(directory: ledgerDir, scope: "vault-scope")
+    return CloudSyncEngine(transport: transport, store: device, ledger: ledger, now: { tt(9_999) })
+}
+
+private func vaultRecordingFolders(_ root: URL) -> [URL] {
+    var result: [URL] = []
+    guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey],
+                                                         options: [.skipsHiddenFiles]) else { return result }
+    for case let url as URL in enumerator {
+        guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
+        let name = url.lastPathComponent
+        if name.contains(" [") && name.hasSuffix("]") {
+            result.append(url)
+            enumerator.skipDescendants()
+        }
+    }
+    return result.sorted { $0.path < $1.path }
+}
+
+private func testVaultTransportEndToEnd() async throws {
+    let root = try makeRoot("vault")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = root.appendingPathComponent("iCloud/TalkTuck", isDirectory: true)
+    let a = try FakeDevice(label: "A", root: root.appendingPathComponent("A"))
+    let b = try FakeDevice(label: "B", root: root.appendingPathComponent("B"))
+    let engineA = makeVaultEngine(folder: folder, device: a, ledgerDir: root.appendingPathComponent("ledgerA"))
+    let engineB = makeVaultEngine(folder: folder, device: b, ledgerDir: root.appendingPathComponent("ledgerB"))
+
+    let audio = try a.audioFile("a1")
+    let photo = try a.photoEvent("p1", at: 1500)
+    let recID = try a.createRecording(title: "会议/纪要", summary: "初版总结", audio: [audio], events: [photo], starred: true, at: tt(10))
+    let groupID = try a.createGroup(name: "工作", at: tt(10))
+    let reportA = try await engineA.sync()
+    check(reportA.pushed == 2, "可读目录：A 应上传录音与分组，实际 \(reportA.pushed)")
+    check(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("entities").path), "不应再创建不可读 entities 目录")
+    let folders = vaultRecordingFolders(folder)
+    check(folders.count == 1, "应生成一个日期+录音目录，实际 \(folders.count)")
+    let recFolder = folders[0]
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: recFolder.path)) ?? []
+    check(files.contains(".talktuck.json"), "录音目录应有隐藏同步清单")
+    check(files.contains("录音.m4a"), "录音文件应可直接播放：\(files)")
+    check(files.contains("转写.md"), "应生成可读转写：\(files)")
+    check(files.contains("总结.md"), "应生成可读总结：\(files)")
+    let transcript = try String(contentsOf: recFolder.appendingPathComponent("转写.md"), encoding: .utf8)
+    check(transcript.contains("会议/纪要"), "转写应含标题")
+    check(!recFolder.lastPathComponent.contains("/"), "目录名不能含路径分隔符")
+
+    let reportB = try await engineB.sync()
+    check(reportB.applied == 2 && reportB.pushed == 0, "B 应拉取录音与分组且无需回传")
+    check(b.recording(recID)?.record.title == "会议/纪要", "B 应拿到录音内容")
+    check(b.blobURLs[audio.sha256] != nil, "B 应拿到音频附件")
+
+    // 改标题：目录应跟着改成新的日期+标题，音频与转写仍可读。
+    try a.editRecording(recID, at: tt(20)) { $0.mutateFields { $0.title = "新标题" } }
+    _ = try await engineA.sync()
+    let renamed = vaultRecordingFolders(folder)
+    check(renamed.count == 1 && renamed[0].lastPathComponent.contains("新标题"), "改标题后应重命名录音目录：\(renamed.map(\.lastPathComponent))")
+    check(FileManager.default.fileExists(atPath: renamed[0].appendingPathComponent("录音.m4a").path), "重命名后音频仍在")
+    _ = try await engineB.sync()
+    check(b.recording(recID)?.record.title == "新标题", "B 应收到标题改动")
+
+    // 删除：录音目录应被删掉，隐藏墓碑保留同步删除记录。
+    a.deleteRecording(recID, at: tt(40))
+    _ = try await engineA.sync()
+    check(vaultRecordingFolders(folder).isEmpty, "删除录音后应移除可读目录")
+    check(!((try? FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent(".talktuck-sync/tombstones").path)) ?? []).isEmpty, "应写入隐藏墓碑")
+    _ = try await engineB.sync()
+    check(b.isDeleted(recID), "B 应同步到删除")
+    check(b.groupName(groupID) == "工作", "分组不应受影响")
+}
+
+private func testVaultTransportMigratesLegacyLayout() async throws {
+    let root = try makeRoot("vault-migrate")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = root.appendingPathComponent("iCloud/TalkTuck", isDirectory: true)
+    let legacyDevice = try FakeDevice(label: "L", root: root.appendingPathComponent("L"))
+    let readerDevice = try FakeDevice(label: "R", root: root.appendingPathComponent("R"))
+    let legacyTransport = CloudSyncFolderTransport(configuration: .init(root: folder))
+    let ledger = CloudSyncLedger(directory: root.appendingPathComponent("legacy-ledger"), scope: "legacy")
+    var payload = makeRecordingPayload(title: "旧布局录音", summary: "旧总结", audioSha: nil, stamp: .initial(at: tt(10), fields: CloudSyncField.recordingFields))
+    let audio = try legacyDevice.audioFile("legacy")
+    payload = makeRecordingPayload(id: payload.record.id, title: "旧布局录音", summary: "旧总结", audioSha: audio.sha256,
+                                   stamp: .initial(at: tt(10), fields: CloudSyncField.recordingFields))
+    let envelope = try makeEnvelope(payload, at: tt(10))
+    let blobURL = legacyDevice.blobURLs[audio.sha256]!
+    let saved = try await legacyTransport.save(CloudSyncSaveRequest(
+        envelope: envelope, payload: .recording(payload),
+        uploadFiles: [CloudSyncAssetFile(sha256: audio.sha256, byteCount: audio.byteCount, fileURL: blobURL)],
+        attachmentDigests: [audio.sha256], deleteAttachmentDigests: [], knownDigests: [], expectedVersion: nil))
+    guard case .saved = saved else { check(false, "旧布局首次保存应成功"); return }
+    _ = ledger
+
+    let engine = makeVaultEngine(folder: folder, device: readerDevice, ledgerDir: root.appendingPathComponent("new-ledger"), migrate: true)
+    _ = try await engine.sync()
+    check(readerDevice.recording(payload.record.id)?.record.title == "旧布局录音", "迁移后应能拉取到旧录音")
+    check(readerDevice.blobURLs[audio.sha256] != nil, "迁移后应能拿到旧附件")
+    check(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("entities").path), "迁移完成后清理旧 entities 目录")
+    check(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("attachments").path), "迁移完成后清理旧 attachments 目录")
+    let folders = vaultRecordingFolders(folder)
+    check(folders.count == 1 && folders[0].lastPathComponent.contains("旧布局录音"), "迁移后应为可读目录")
+    check(FileManager.default.fileExists(atPath: folders[0].appendingPathComponent("录音.m4a").path), "迁移后录音文件应为可读文件名")
+}
+
 private func testFolderTransportEndToEnd() async throws {
     let root = try makeRoot("folder")
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1450,6 +1555,216 @@ private func testMacAdapterBidirectionalSync() async throws {
     check(aRecAfter.groupID == nil, "A 录音的分组引用应保持为空")
 }
 
+
+// MARK: - 局域网 Vault 服务（macOS 端协议 + 双向同步）
+
+@MainActor
+private final class TestLANVaultClient {
+    let service: MacLANVaultService
+    private(set) var vaultID: String?
+    init(service: MacLANVaultService) { self.service = service }
+
+    func execute(_ command: LANVaultCommand) async throws -> Data {
+        try await executeWithHeader(command).1
+    }
+
+    func executeWithHeader(_ command: LANVaultCommand) async throws -> (LANVaultHeader, Data) {
+        let payload = try JSONEncoder().encode(command)
+        let headerData = try await service.handle(payload)
+        let header = try JSONDecoder().decode(LANVaultHeader.self, from: headerData)
+        if let error = header.error { throw CloudSyncError.transport(error) }
+        guard header.length > 0 else { return (header, Data()) }
+        var result = Data()
+        while result.count < header.length {
+            let length = min(LANVaultTransport.chunkBytes, header.length - result.count)
+            let chunk = try await service.handle(try JSONEncoder().encode(
+                LANVaultCommand(action: .readResponse, offset: Int64(result.count), length: length)))
+            result.append(chunk)
+        }
+        return (header, result)
+    }
+
+    func prepare() async throws {
+        let (header, _) = try await executeWithHeader(LANVaultCommand(action: .prepare))
+        vaultID = header.vaultID
+    }
+
+    func fetch(since token: Data?) async throws -> LANVaultFetchResponse {
+        try JSONDecoder().decode(LANVaultFetchResponse.self, from: try await execute(LANVaultCommand(action: .fetch, token: token)))
+    }
+
+    func download(digest: String) async throws -> Data {
+        let list = try JSONDecoder().decode(LANVaultFileList.self, from: try await execute(
+            LANVaultCommand(action: .statAttachments, digests: [digest])))
+        guard let ref = list.files.first else { throw CloudSyncError.transport("test_missing_attachment") }
+        var result = Data()
+        var offset: Int64 = 0
+        while offset < ref.byteCount {
+            let length = Int(min(Int64(LANVaultTransport.chunkBytes), ref.byteCount - offset))
+            let data = try await service.handle(try JSONEncoder().encode(
+                LANVaultCommand(action: .readFile, path: ref.path, offset: offset, length: length)))
+            guard !data.isEmpty else { break }
+            result.append(data)
+            offset += Int64(data.count)
+        }
+        return result
+    }
+
+    func upload(file: URL, sha: String, byteCount: Int64) async throws {
+        _ = try await execute(LANVaultCommand(action: .uploadBegin, sha256: sha, byteCount: byteCount))
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var offset: Int64 = 0
+        while offset < byteCount {
+            guard let data = try handle.read(upToCount: LANVaultTransport.chunkBytes), !data.isEmpty else {
+                throw CloudSyncError.transport("test_upload_eof")
+            }
+            _ = try await execute(LANVaultCommand(action: .uploadChunk, offset: offset, sha256: sha, bytes: data))
+            offset += Int64(data.count)
+        }
+    }
+
+    func save(_ request: CloudSyncSaveRequest) async throws -> LANVaultSaveReply {
+        for file in request.uploadFiles { try await upload(file: file.fileURL, sha: file.sha256, byteCount: file.byteCount) }
+        let envelopeData = try JSONEncoder().encode(request.envelope)
+        _ = try await execute(LANVaultCommand(
+            action: .saveBegin,
+            expectedVersion: request.expectedVersion,
+            uploadFiles: request.uploadFiles.map { LANVaultFileMeta(sha256: $0.sha256, byteCount: $0.byteCount) },
+            attachmentDigests: request.attachmentDigests,
+            deleteAttachmentDigests: request.deleteAttachmentDigests,
+            knownDigests: Array(request.knownDigests),
+            byteCount: Int64(envelopeData.count)))
+        var offset = 0
+        while offset < envelopeData.count {
+            let end = min(offset + LANVaultTransport.chunkBytes, envelopeData.count)
+            _ = try await execute(LANVaultCommand(action: .saveChunk, offset: Int64(offset), bytes: envelopeData.subdata(in: offset..<end)))
+            offset = end
+        }
+        let replyData = try await execute(LANVaultCommand(action: .saveCommit))
+        return try JSONDecoder().decode(LANVaultSaveReply.self, from: replyData)
+    }
+
+    func finish() async throws -> LANVaultFinishReply {
+        let data = try await execute(LANVaultCommand(action: .finish))
+        return data.isEmpty ? LANVaultFinishReply() : try JSONDecoder().decode(LANVaultFinishReply.self, from: data)
+    }
+}
+
+@MainActor
+private func testLANVaultServiceBidirectional() async throws {
+    let root = try makeRoot("lan-vault-service")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let library = try MeetingLibrary(root: root.appendingPathComponent("MacLibrary"), publishAgentDataOnInit: false)
+    let storage = root.appendingPathComponent("Storage", isDirectory: true)
+    try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+    let service = MacLANVaultService(library: library, storageRoot: storage)
+    let client = TestLANVaultClient(service: service)
+
+    // 1) Mac 本机录音 → prepare 后写入 Vault；iPhone 拉取清单并下载原音。
+    let macID = try makeMacSeedRecording(library, root: root, title: "Mac 原有录音")
+    try await client.prepare()
+    guard let firstVaultID = client.vaultID, !firstVaultID.isEmpty else {
+        check(false, "prepare 应返回 Mac Vault 实例 ID"); return
+    }
+    check(LANVaultInstancePolicy.shouldResetLedger(storedID: nil, vaultID: firstVaultID),
+          "首次记录 Vault 实例 ID 时应触发全量对账")
+    check(!LANVaultInstancePolicy.shouldResetLedger(storedID: firstVaultID, vaultID: firstVaultID),
+          "Vault 实例 ID 未变化时不应重置账本")
+    check(LANVaultInstancePolicy.shouldResetLedger(storedID: firstVaultID, vaultID: "rebuilt-vault"),
+          "Vault 实例 ID 变化时应重置账本")
+    check(!LANVaultInstancePolicy.shouldResetLedger(storedID: firstVaultID, vaultID: nil),
+          "旧版 Mac 不返回实例 ID 时不应重置账本")
+    let first = try await client.fetch(since: nil)
+    guard let macItem = first.items.first(where: { $0.envelope.entityID == macID }),
+          case .recording(let macPayload)? = try? macItem.envelope.decodedPayload() else {
+        check(false, "Vault 应包含 Mac 本机录音"); return
+    }
+    check(macPayload.record.title == "Mac 原有录音", "Mac 录音标题应写入 Vault")
+    guard let audio = macPayload.record.audio.first else { check(false, "Mac 录音应有音频"); return }
+    let downloaded = try await client.download(digest: audio.sha256)
+    check(Int64(downloaded.count) == audio.byteCount && CloudSyncCodec.digest(downloaded) == audio.sha256,
+          "通过 LAN 分片下载的音频应与原文件一致")
+    check(FileManager.default.fileExists(atPath: storage.appendingPathComponent("LANVault").path),
+          "Mac 本地 LANVault 目录应已创建")
+
+    // 2) iPhone 新建一条录音并上传音频 + 信封 → save → finish 后 Mac 本地库出现该录音。
+    let iphoneSource = root.appendingPathComponent("iphone.wav")
+    try writeTestWAV(to: iphoneSource, seconds: 0.25)
+    let iphoneInfo = try LANSyncIntegrity.digest(iphoneSource)
+    let iphoneID = UUID()
+    let iphoneFile = LANSyncFile(components: ["audio.wav"], byteCount: iphoneInfo.byteCount, sha256: iphoneInfo.sha256)
+    let iphoneRecord = LANSyncRecord(schemaVersion: 1, id: iphoneID, title: "iPhone 新建录音", createdAt: tt(50), durationMs: 250,
+                                     language: "zh", paragraphs: [LANSyncParagraph(text: "来自 iPhone", startMs: 0, endMs: 200, speaker: nil)],
+                                     summary: "iPhone 总结", audio: [iphoneFile], entryPoint: ["audio.wav"])
+    let iphoneFields = CloudSyncRecordingFields(record: iphoneRecord, isStarred: false, groupId: nil)
+    let iphoneStamp = CloudSyncStamp(updatedAt: tt(50), fields: Dictionary(uniqueKeysWithValues: CloudSyncField.recordingFields.map { ($0, tt(50)) }))
+    let iphonePayload = iphoneFields.applying(to: iphoneRecord, stamp: iphoneStamp)
+    let iphoneEnvelope = try CloudSyncEnvelope.active(kind: .recording, entityID: iphoneID, updatedAt: tt(50), payload: .recording(iphonePayload))
+    let saveReply = try await client.save(CloudSyncSaveRequest(
+        envelope: iphoneEnvelope,
+        payload: .recording(iphonePayload),
+        uploadFiles: [CloudSyncAssetFile(sha256: iphoneInfo.sha256, byteCount: iphoneInfo.byteCount, fileURL: iphoneSource)],
+        attachmentDigests: [iphoneInfo.sha256],
+        deleteAttachmentDigests: [],
+        knownDigests: [],
+        expectedVersion: nil))
+    check(saveReply.outcome == "saved", "iPhone 新录音保存到 Vault 应成功")
+    _ = try await client.finish()
+    let macLoaded = try library.load(iphoneID)
+    check(macLoaded.title == "iPhone 新建录音" && macLoaded.summary == "iPhone 总结", "Mac 本地库应收到 iPhone 新录音")
+    let macAudioURLs = try library.audioURLs(for: macLoaded)
+    check(macAudioURLs.count == 1, "Mac 应落盘 iPhone 录音音频")
+    let macAudioDigest = try LANSyncIntegrity.digest(macAudioURLs[0])
+    check(macAudioDigest.sha256 == iphoneInfo.sha256, "Mac 落盘音频应与 iPhone 原音一致")
+
+    // 3) Mac 改标题 → prepare → iPhone 增量 fetch 只返回这一条修改。
+    var macRecord = try library.load(macID)
+    macRecord.title = "Mac 修改后的标题"
+    macRecord = try library.save(macRecord)
+    try await client.prepare()
+    let delta = try await client.fetch(since: first.token)
+    guard let edited = delta.items.first(where: { $0.envelope.entityID == macID }),
+          case .recording(let editedPayload)? = try? edited.envelope.decodedPayload() else {
+        check(false, "增量 fetch 应返回 Mac 修改的录音"); return
+    }
+    check(editedPayload.record.title == "Mac 修改后的标题", "Mac 标题修改应进入 Vault 并被 iPhone 拉到")
+
+    // 4) iPhone 删除刚上传的录音 → finish 后 Mac 进入回收站。
+    let latest = try await client.fetch(since: nil)
+    guard let iphoneItem = latest.items.first(where: { $0.envelope.entityID == iphoneID }) else {
+        check(false, "Vault 应能查询到 iPhone 录音版本"); return
+    }
+    let tombstone = CloudSyncEnvelope.tombstone(kind: .recording, entityID: iphoneID, deletedAt: tt(80))
+    let deleteReply = try await client.save(CloudSyncSaveRequest(
+        envelope: tombstone, payload: nil, uploadFiles: [], attachmentDigests: [], deleteAttachmentDigests: [],
+        knownDigests: [], expectedVersion: iphoneItem.recordVersion))
+    check(deleteReply.outcome == "saved", "iPhone 删除应写入 Vault 墓碑")
+    _ = try await client.finish()
+    check((try? library.load(iphoneID)) == nil, "Mac 本地库应删除 iPhone 端删除的录音")
+    check((try? library.listTrashed().contains(where: { $0.id == iphoneID })) == true, "被删录音应进入 Mac 回收站")
+
+    // 5) Mac 重启（同存储）应保持同一个 Vault 实例 ID。
+    let restartedClient = TestLANVaultClient(service: MacLANVaultService(library: library, storageRoot: storage))
+    try await restartedClient.prepare()
+    check(restartedClient.vaultID == firstVaultID, "Mac 重启后应保持同一个 Vault 实例 ID")
+
+    // 6) 清空 LANVault（保留 Mac 本地库与旧账本）→ 新实例 ID → Mac 端重新投影本地库到 Vault。
+    try FileManager.default.removeItem(at: storage.appendingPathComponent("LANVault"))
+    let rebuiltClient = TestLANVaultClient(service: MacLANVaultService(library: library, storageRoot: storage))
+    try await rebuiltClient.prepare()
+    guard let rebuiltVaultID = rebuiltClient.vaultID else {
+        check(false, "重建后的 Vault 应返回实例 ID"); return
+    }
+    check(rebuiltVaultID != firstVaultID, "Vault 被清空重建后实例 ID 应变化")
+    let rebuilt = try await rebuiltClient.fetch(since: nil)
+    guard let rebuiltMacItem = rebuilt.items.first(where: { $0.envelope.entityID == macID }),
+          case .recording(let rebuiltPayload)? = try? rebuiltMacItem.envelope.decodedPayload() else {
+        check(false, "Vault 重建后 Mac 原有录音应重新投影进 Vault"); return
+    }
+    check(rebuiltPayload.record.title == "Mac 修改后的标题", "重新投影的 Mac 录音应保留最新标题")
+}
+
 @main struct CloudSyncSmoke {
     static func main() async throws {
         setvbuf(stdout, nil, _IONBF, 0)
@@ -1479,8 +1794,13 @@ private func testMacAdapterBidirectionalSync() async throws {
         try await testFolderTransportEndToEnd()
         try await testFolderTransportConflictAndStrayCopies()
         try await testFolderTransportMissingFolderAndExternalDeletion()
+        print("CloudSyncSmoke: iCloud 可读目录传输层…")
+        try await testVaultTransportEndToEnd()
+        try await testVaultTransportMigratesLegacyLayout()
         print("CloudSyncSmoke: macOS 本地库适配器…")
         try await testMacAdapterBidirectionalSync()
+        print("CloudSyncSmoke: 局域网 Vault 服务…")
+        try await testLANVaultServiceBidirectional()
         print("CloudSyncSmoke: PASS")
     }
 }
