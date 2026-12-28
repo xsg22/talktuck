@@ -13,26 +13,81 @@ enum CloudSyncICloudIssue: String, Equatable, Sendable {
 }
 
 enum CloudSyncICloudHealth {
-    /// 采样检查文件夹根目录、`entities` 目录及少量实体与附件文件的上传错误（避免遍历全部附件）。
+    private static let maxSampledRecordingFolders = 128
+    private static let maxSampledFilesPerFolder = 8
+    private static let maxSampledLegacyFiles = 16
+
+    /// 采样检查当前可读 Vault 布局（`2026-xx/日期 标题 [id]/.talktuck.json`、音频、转写和总结），
+    /// 同时保留少量旧版 `entities`/`attachments` 采样，覆盖旧布局迁移尚未完成的过渡期。
+    /// 只遍历目录并按最近录音优先取样，避免每次同步都对全部附件做 iCloud 元数据查询。
+    static func sampledURLs(at folderURL: URL) -> [URL] {
+        let fileManager = FileManager.default
+        var urls: [URL] = [folderURL]
+
+        let hiddenRoot = folderURL.appendingPathComponent(".talktuck-sync", isDirectory: true)
+        let groupsDirectory = hiddenRoot.appendingPathComponent("groups", isDirectory: true)
+        let tombstonesDirectory = hiddenRoot.appendingPathComponent("tombstones", isDirectory: true)
+        for directory in [hiddenRoot, groupsDirectory, tombstonesDirectory] {
+            urls.append(directory)
+            let entries = (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
+                                                                options: [])) ?? []
+            urls.append(contentsOf: entries.prefix(maxSampledFilesPerFolder))
+        }
+
+        var recordingFolders: [URL] = []
+        let months = (try? fileManager.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: nil,
+                                                           options: [.skipsHiddenFiles])) ?? []
+        for month in months {
+            guard month.lastPathComponent.range(of: #"^\d{4}-\d{2}$"#, options: .regularExpression) != nil else { continue }
+            urls.append(month)
+            let folders = (try? fileManager.contentsOfDirectory(at: month, includingPropertiesForKeys: nil,
+                                                                options: [.skipsHiddenFiles])) ?? []
+            recordingFolders.append(contentsOf: folders.filter { $0.lastPathComponent.hasPrefix("20") })
+        }
+        // 目录名以日期开头，倒序优先检查最新录音；超过上限时仍能覆盖近期写入失败的附件。
+        recordingFolders.sort { $0.path > $1.path }
+        for folder in recordingFolders.prefix(maxSampledRecordingFolders) {
+            urls.append(folder)
+            let entries = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil,
+                                                                options: [])) ?? []
+            // 保证清单和音频优先被检查到；同目录文本/照片只在还有采样名额时追加。
+            let ordered = entries.sorted { lhs, rhs in
+                func rank(_ name: String) -> Int {
+                    if name == ".talktuck.json" { return 0 }
+                    if name.hasSuffix(".m4a") { return 1 }
+                    return 2
+                }
+                let left = rank(lhs.lastPathComponent), right = rank(rhs.lastPathComponent)
+                if left != right { return left < right }
+                return lhs.lastPathComponent < rhs.lastPathComponent
+            }
+            urls.append(contentsOf: ordered.prefix(maxSampledFilesPerFolder))
+        }
+
+        // 旧版布局：迁移过程中仍有少量旧实体/附件可能还没传完。
+        let legacyDirectories = [
+            folderURL.appendingPathComponent("entities", isDirectory: true),
+            folderURL.appendingPathComponent("attachments", isDirectory: true),
+        ]
+        for directory in legacyDirectories {
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
+            urls.append(directory)
+            let entries = (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
+                                                                options: [])) ?? []
+            urls.append(contentsOf: entries.prefix(maxSampledLegacyFiles))
+        }
+
+        var seen = Set<String>()
+        return urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
+    }
+
     /// 同时适用于 App 的 iCloud Documents 容器和 iCloud 云盘里的普通文件夹。
     static func issue(at folderURL: URL) -> CloudSyncICloudIssue? {
         let started = folderURL.startAccessingSecurityScopedResource()
         defer { if started { folderURL.stopAccessingSecurityScopedResource() } }
 
-        let entitiesURL = folderURL.appendingPathComponent("entities", isDirectory: true)
-        let attachmentsURL = folderURL.appendingPathComponent("attachments", isDirectory: true)
-        var urls: [URL] = [folderURL, entitiesURL, attachmentsURL]
-        if let entries = try? FileManager.default.contentsOfDirectory(at: entitiesURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-            urls.append(contentsOf: entries.prefix(64))
-        }
-        if let enumerator = FileManager.default.enumerator(at: attachmentsURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-            var sampled = 0
-            while let url = enumerator.nextObject() as? URL, sampled < 16 {
-                urls.append(url)
-                sampled += 1
-            }
-        }
-
+        let urls = sampledURLs(at: folderURL)
         var sawUploadFailure = false
         for url in urls {
             let values = try? url.resourceValues(forKeys: [

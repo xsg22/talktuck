@@ -16,6 +16,9 @@ struct CloudSyncFetchResult: Equatable {
     /// 云端被物理删除的实体键（正常流程只写墓碑，不产生此项）。
     var deletedKeys: [String] = []
     var token: Data? = nil
+    /// 云端已有实体，但附件还没传齐（例如 iCloud 还在上传音频）。
+    /// 这些实体本轮既不拉取也不上传，等附件到齐后再正常合并；游标不会包含它们。
+    var pendingKeys: [String] = []
 }
 
 struct CloudSyncConflict: Equatable {
@@ -118,7 +121,7 @@ actor CloudSyncEngine {
         var pushed = 0
         var uploadedFiles = 0
         var conflicts = 0
-        /// 本轮因本地录音/转写占用而延后应用的实体数；大于 0 时调用方应稍后重试。
+        /// 本轮暂不能同步的实体数（本地录音/转写占用，或云端附件尚未传齐）；大于 0 时调用方应稍后重试。
         var deferred = 0
         var finishedAt = Date.distantPast
     }
@@ -172,6 +175,9 @@ actor CloudSyncEngine {
 
             // 1. 拉取云端变化并合并。
             let fetch = try await transport.fetchChanges(since: ledger.state.changeToken)
+            // 云端附件未齐的实体先不应用、也不上传本地版本：否则会在冲突合并时缺文件，
+            // 要么阻塞整轮，要么把本地改动覆盖成不完整远端。transport 的 token 不含这些 key，下一轮会重试。
+            let pendingKeys = Set(fetch.pendingKeys)
             let orderedEnvelopes = fetch.envelopes.sorted { lhs, rhs in
                 (lhs.envelope.kind == .group ? 0 : 1) < (rhs.envelope.kind == .group ? 0 : 1)
             }
@@ -190,8 +196,11 @@ actor CloudSyncEngine {
             if !ingestDeferred { ledger.state.changeToken = fetch.token }
             try ledger.save()
 
-            // 2. 上传本地变化（含墓碑）。
+            if !pendingKeys.isEmpty { report.deferred += pendingKeys.count }
+
+            // 2. 上传本地变化（含墓碑）；云端附件未齐的实体等远端补齐后再合并上传。
             for snapshot in try await store.localSnapshots() {
+                if pendingKeys.contains(snapshot.key) { continue }
                 do {
                     try await push(snapshot, report: &report)
                 } catch CloudSyncApplyDeferred.busy {

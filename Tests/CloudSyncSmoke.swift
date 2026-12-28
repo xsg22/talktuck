@@ -1337,6 +1337,84 @@ private func testVaultTransportMigratesLegacyLayout() async throws {
     check(FileManager.default.fileExists(atPath: folders[0].appendingPathComponent("录音.m4a").path), "迁移后录音文件应为可读文件名")
 }
 
+private func testVaultTransportDefersIncompleteRemoteAudio() async throws {
+    let root = try makeRoot("vault-incomplete")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = root.appendingPathComponent("iCloud/TalkTuck", isDirectory: true)
+    let a = try FakeDevice(label: "A", root: root.appendingPathComponent("A"))
+    let b = try FakeDevice(label: "B", root: root.appendingPathComponent("B"))
+    let engineA = makeVaultEngine(folder: folder, device: a, ledgerDir: root.appendingPathComponent("ledgerA"))
+    let engineB = makeVaultEngine(folder: folder, device: b, ledgerDir: root.appendingPathComponent("ledgerB"))
+
+    let incompleteAudio = try a.audioFile("incomplete")
+    let incompleteID = try a.createRecording(title: "音频还没传齐", audio: [incompleteAudio], at: tt(10))
+    let completeAudio = try a.audioFile("complete")
+    let completeID = try a.createRecording(title: "另一条完整录音", audio: [completeAudio], at: tt(10))
+    _ = try await engineA.sync()
+    check(vaultRecordingFolders(folder).count == 2, "A 应生成两个可读录音目录")
+
+    // 模拟 iCloud 只同步出清单和文本、音频还没上传：把某条录音的音频从 Vault 临时移走。
+    let incompleteFolder = vaultRecordingFolders(folder).first { $0.lastPathComponent.contains("音频还没传齐") }
+    check(incompleteFolder != nil, "应能找到未传齐的录音目录")
+    guard let incompleteFolder else { return }
+    let vaultAudio = incompleteFolder.appendingPathComponent("录音.m4a")
+    let backupAudio = root.appendingPathComponent("incomplete-backup.m4a")
+    try FileManager.default.moveItem(at: vaultAudio, to: backupAudio)
+
+    let key = CloudSyncEnvelope.key(.recording, incompleteID)
+    // B 本地自己有一条新录音，确保某个远端条目不完整时，Mac 的其他本地改动仍能上传。
+    let localID = try b.createRecording(title: "Mac 新录音", audio: [try b.audioFile("mac-new")], at: tt(20))
+    let first = try await engineB.sync()
+    check(first.deferred >= 1, "缺音频的远端条目应计入延后，实际 \(first.deferred)")
+    check(first.applied >= 1, "同轮完整的远端录音应正常应用")
+    check(b.recording(incompleteID) == nil, "缺音频的录音不能被半条应用")
+    check(b.recording(completeID)?.record.title == "另一条完整录音", "完整录音应被拉取")
+    check(b.recording(localID)?.record.title == "Mac 新录音", "Mac 本地新录音应保留")
+    check(vaultRecordingFolders(folder).contains { $0.lastPathComponent.contains("Mac 新录音") },
+          "Mac 本地改动应能上传，不被未完成远端条目卡住")
+    let ledgerBPending = CloudSyncLedger(directory: root.appendingPathComponent("ledgerB"), scope: "vault-scope")
+    check(ledgerBPending.state.entries[key] == nil, "未完成远端条目不应写入 B 的账本基线")
+
+    // 音频补齐后，即使清单版本没变，也应重新拉取并应用。
+    try FileManager.default.moveItem(at: backupAudio, to: vaultAudio)
+    let second = try await engineB.sync()
+    check(second.deferred == 0, "音频补齐后不应再延后")
+    check(second.applied >= 1, "音频补齐后应应用该录音")
+    check(b.recording(incompleteID)?.record.title == "音频还没传齐", "补齐后应拿到录音")
+    check(b.blobURLs[incompleteAudio.sha256] != nil, "补齐后应拿到音频附件")
+
+    let third = try await engineB.sync()
+    check(third.pulled == 0 && third.applied == 0 && third.pushed == 0 && third.deferred == 0,
+          "补齐并同步完成后应完全安静")
+}
+
+private func testICloudHealthSamplingCoversReadableVault() throws {
+    let root = try makeRoot("icloud-health")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = root.appendingPathComponent("iCloud/TalkTuck", isDirectory: true)
+    let recordingFolder = folder.appendingPathComponent("2026-12/2026-12-28 测试录音 [abcd1234]", isDirectory: true)
+    try FileManager.default.createDirectory(at: recordingFolder, withIntermediateDirectories: true)
+    let manifestURL = recordingFolder.appendingPathComponent(".talktuck.json")
+    let audioURL = recordingFolder.appendingPathComponent("录音.m4a")
+    let transcriptURL = recordingFolder.appendingPathComponent("转写.md")
+    try Data("{}".utf8).write(to: manifestURL)
+    try Data("audio".utf8).write(to: audioURL)
+    try Data("text".utf8).write(to: transcriptURL)
+
+    let legacyAttachments = folder.appendingPathComponent("attachments", isDirectory: true)
+    try FileManager.default.createDirectory(at: legacyAttachments, withIntermediateDirectories: true)
+    let legacyFile = legacyAttachments.appendingPathComponent("legacy-sha")
+    try Data("old".utf8).write(to: legacyFile)
+
+    let sampled = CloudSyncICloudHealth.sampledURLs(at: folder)
+    let paths = Set(sampled.map { $0.standardizedFileURL.path })
+    check(paths.contains(manifestURL.standardizedFileURL.path), "健康检查采样应覆盖新布局清单")
+    check(paths.contains(audioURL.standardizedFileURL.path), "健康检查采样应覆盖新布局音频")
+    check(paths.contains(transcriptURL.standardizedFileURL.path), "健康检查采样应覆盖新布局转写")
+    check(paths.contains(legacyFile.standardizedFileURL.path), "迁移过渡期仍应采样旧 attachments")
+    check(CloudSyncICloudHealth.issue(at: folder) == nil, "普通本地目录不应误报 iCloud 上传失败")
+}
+
 private func testFolderTransportEndToEnd() async throws {
     let root = try makeRoot("folder")
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2000,6 +2078,8 @@ private func testLANVaultServiceBidirectional() async throws {
         print("CloudSyncSmoke: iCloud 可读目录传输层…")
         try await testVaultTransportEndToEnd()
         try await testVaultTransportMigratesLegacyLayout()
+        try await testVaultTransportDefersIncompleteRemoteAudio()
+        try testICloudHealthSamplingCoversReadableVault()
         print("CloudSyncSmoke: macOS 本地库适配器…")
         try await testMacAdapterBidirectionalSync()
         try await testMacAdapterReplacesLegacyCaptureArchiveWithSingleAudio()

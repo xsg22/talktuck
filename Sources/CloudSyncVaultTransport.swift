@@ -68,6 +68,7 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
 
     private let configuration: Configuration
     private let fileManager: FileManager
+    private var downloadRequests: [String: Date] = [:]
 
     private var root: URL { configuration.root }
     private var hiddenRoot: URL { root.appendingPathComponent(".talktuck-sync", isDirectory: true) }
@@ -103,33 +104,57 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
     }
 
     func fetchChanges(since token: Data?) async throws -> CloudSyncFetchResult {
-        try withAccess(root) {
+        requestMetadataDownloads()
+        try await waitForMetadataDownload(timeout: 10)
+        return try withAccess(root) {
             try ensureHiddenLayout()
             let previous = token.flatMap { try? CloudSyncCodec.decode(Token.self, from: $0) }
             let resolved = try scanAll()
             var nextVersions: [String: String] = [:]
             var envelopes: [CloudSyncFetchedEnvelope] = []
+            var pendingKeys: [String] = []
+            var attachmentRequestBudget = 32
+            let orderedItems = resolved.values.sorted { $0.envelope.key < $1.envelope.key }
 
-            for item in resolved.values {
-                nextVersions[item.envelope.key] = item.version
-                if let old = previous?.versions[item.envelope.key], old == item.version { continue }
+            for item in orderedItems {
+                let key = item.envelope.key
+                if let old = previous?.versions[key], old == item.version {
+                    nextVersions[key] = item.version
+                    continue
+                }
                 let payload = item.envelope.deleted ? nil : (try? item.envelope.decodedPayload()) ?? nil
                 var files: [CloudSyncAssetFile] = []
+                var incomplete = false
                 if !item.envelope.deleted, let folderURL = item.folderURL {
                     for file in item.files {
                         let url = folderURL.appendingPathComponent(file.name)
                         var isDirectory: ObjCBool = false
-                        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
-                            throw CloudSyncError.transport("attachment_missing")
+                        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue,
+                              isMaterialized(url) else {
+                            // iCloud 目录里可能先同步出清单和文本、音频还在上传或只是未下载占位。不要把单条
+                            // 未齐的录音变成整轮 transport:attachment_missing；跳过它且不写进 token，
+                            // 下一轮附件真正下载/上传完成后还会重新拉到同版本并应用。
+                            if attachmentRequestBudget > 0 {
+                                requestDownloadIfNeeded(url)
+                                attachmentRequestBudget -= 1
+                            }
+                            incomplete = true
+                            break
                         }
                         files.append(CloudSyncAssetFile(sha256: file.sha256, byteCount: file.byteCount, fileURL: url))
                     }
                 }
+                if incomplete {
+                    pendingKeys.append(key)
+                    continue
+                }
+                nextVersions[key] = item.version
                 envelopes.append(CloudSyncFetchedEnvelope(envelope: item.envelope, payload: payload, files: files,
                                                           recordVersion: Data(item.version.utf8)))
             }
+            pendingKeys.sort()
             let tokenData = try CloudSyncCodec.encode(Token(versions: nextVersions))
-            return CloudSyncFetchResult(envelopes: envelopes, deletedKeys: [], token: tokenData)
+            return CloudSyncFetchResult(envelopes: envelopes, deletedKeys: [], token: tokenData, pendingKeys: pendingKeys)
         }
     }
 
@@ -138,17 +163,30 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
             try ensureHiddenLayout()
             let resolved = try scanAll()
             var index: [String: CloudSyncAssetFile] = [:]
+            var datalessDigests = Set<String>()
             for item in resolved.values where !item.envelope.deleted && item.folderURL != nil {
                 guard let folderURL = item.folderURL else { continue }
-                for file in item.files where index[file.sha256.lowercased()] == nil {
+                for file in item.files {
+                    let sha = file.sha256.lowercased()
                     let url = folderURL.appendingPathComponent(file.name)
                     guard fileManager.fileExists(atPath: url.path) else { continue }
-                    index[file.sha256.lowercased()] = CloudSyncAssetFile(sha256: file.sha256, byteCount: file.byteCount, fileURL: url)
+                    guard isMaterialized(url) else {
+                        datalessDigests.insert(sha)
+                        requestDownloadIfNeeded(url)
+                        continue
+                    }
+                    if index[sha] == nil {
+                        index[sha] = CloudSyncAssetFile(sha256: file.sha256, byteCount: file.byteCount, fileURL: url)
+                    }
                 }
             }
             var result: [CloudSyncAssetFile] = []
             for digest in digests {
-                guard let file = index[digest.lowercased()] else {
+                let key = digest.lowercased()
+                guard let file = index[key] else {
+                    if datalessDigests.contains(key) {
+                        throw CloudSyncError.transport("icloud_download_pending")
+                    }
                     throw CloudSyncError.transport("attachment_missing")
                 }
                 result.append(file)
@@ -227,6 +265,11 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
         let record = payload.record
         let desired = desiredFiles(for: record)
         let targetFolder = try folderURL(for: record)
+        let targetManifest = targetFolder.appendingPathComponent(Self.manifestName)
+        if existing == nil, fileManager.fileExists(atPath: targetManifest.path), !isMaterialized(targetManifest) {
+            // 同目录清单还是未下载占位：不能当作不存在而覆盖，等下一轮清单就绪后再合并保存。
+            throw CloudSyncApplyDeferred.busy
+        }
 
         var currentFolder = existing?.folderURL
         if let existingFolder = currentFolder, existingFolder != targetFolder,
@@ -269,7 +312,9 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
             } else if fileManager.fileExists(atPath: destination.path) {
                 // 目标文件已经在了（例如上次写入文件成功但清单没写成），直接登记。
             } else {
-                throw CloudSyncError.transport("attachment_missing")
+                // 远端清单引用的文件还没同步到本机，且本次上传也没带这份内容：
+                // 按忙碌/未就绪延后该实体，避免把整轮同步打断。
+                throw CloudSyncApplyDeferred.busy
             }
             // 校验/记录实际大小，避免清单与实际文件不一致。
             let size = fileSize(at: destination) ?? item.file.byteCount
@@ -319,10 +364,18 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
         let payload = existing.envelope.deleted ? nil : (try? existing.envelope.decodedPayload()) ?? nil
         var files: [CloudSyncAssetFile] = []
         if let folder = existing.folderURL {
-            for file in existing.files where !knownDigests.contains(file.sha256.lowercased()) {
+            for file in existing.files {
+                let sha = file.sha256.lowercased()
                 let url = folder.appendingPathComponent(file.name)
-                if fileManager.fileExists(atPath: url.path) {
-                    files.append(CloudSyncAssetFile(sha256: file.sha256, byteCount: file.byteCount, fileURL: url))
+                if fileManager.fileExists(atPath: url.path), isMaterialized(url) {
+                    if !knownDigests.contains(sha) {
+                        files.append(CloudSyncAssetFile(sha256: file.sha256, byteCount: file.byteCount, fileURL: url))
+                    }
+                } else if !knownDigests.contains(sha) {
+                    // 远端版本引用了本机没有、尚未下载或对端还没传齐的附件：现在无法安全做冲突合并，
+                    // 延后该实体，等远端附件就绪后再处理。
+                    requestDownloadIfNeeded(url)
+                    throw CloudSyncApplyDeferred.busy
                 }
             }
         }
@@ -483,18 +536,22 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
             var name = item.name
             if usedNames.contains(name) { name = Self.uniqueName(base: item.name, used: usedNames) }
             let dest = targetFolder.appendingPathComponent(name)
-            if !fileManager.fileExists(atPath: dest.path) {
+            if !fileManager.fileExists(atPath: dest.path) || !isMaterialized(dest) {
                 let old = filesBySha[sha]
                 var candidate: URL?
                 if let old, let folder = folderForSha[sha] {
                     candidate = folder.appendingPathComponent(old.name)
                 }
-                if let candidate, fileManager.fileExists(atPath: candidate.path) {
+                if let candidate, fileManager.fileExists(atPath: candidate.path), isMaterialized(candidate) {
                     try installFile(from: candidate, to: dest, expectedByteCount: item.file.byteCount)
                 }
             }
-            guard fileManager.fileExists(atPath: dest.path) else {
-                throw CloudSyncError.transport("attachment_missing")
+            guard fileManager.fileExists(atPath: dest.path), isMaterialized(dest) else {
+                // 合并冲突副本时附件还没到齐：退回原始清单，让 fetchChanges 当作未完成条目延后重试。
+                let payload = try? canonical.manifest.envelope.decodedPayload()
+                return Resolved(envelope: canonical.manifest.envelope, payload: payload ?? nil,
+                                files: canonical.manifest.files, folderURL: canonical.folder,
+                                version: canonical.version, data: canonical.data, mtime: canonical.mtime)
             }
             let size = fileSize(at: dest) ?? item.file.byteCount
             manifestFiles.append(VaultFile(sha256: item.file.sha256, name: name, byteCount: size))
@@ -815,6 +872,88 @@ final class CloudSyncVaultTransport: CloudSyncTransport {
             removeIfExists(legacyEntities)
             removeIfExists(legacyAttachments)
             removeIfExists(legacyMarker)
+        }
+    }
+
+    // MARK: - iCloud 占位下载
+
+    private static let ubiquityResourceKeys: Set<URLResourceKey> = [
+        .isUbiquitousItemKey,
+        .ubiquitousItemDownloadingStatusKey,
+        .ubiquitousItemIsDownloadingKey,
+        .ubiquitousItemDownloadingErrorKey
+    ]
+
+    /// 判断 iCloud 占位文件是否已真实落到本机。非 iCloud 目录（局域网 Vault、测试临时目录）始终视为可用。
+    private func downloadState(for url: URL) -> (isUbiquitous: Bool, isCurrent: Bool) {
+        guard let values = try? url.resourceValues(forKeys: Self.ubiquityResourceKeys),
+              values.isUbiquitousItem == true else { return (false, true) }
+        if values.ubiquitousItemDownloadingError != nil { return (true, false) }
+        return (true, values.ubiquitousItemDownloadingStatus == .current)
+    }
+
+    private func isMaterialized(_ url: URL) -> Bool {
+        let state = downloadState(for: url)
+        return !state.isUbiquitous || state.isCurrent
+    }
+
+    private func requestDownloadIfNeeded(_ url: URL) {
+        guard fileManager.fileExists(atPath: url.path) else { return }
+        let state = downloadState(for: url)
+        guard state.isUbiquitous, !state.isCurrent else { return }
+        let now = Date()
+        if let last = downloadRequests[url.path], now.timeIntervalSince(last) < 15 { return }
+        downloadRequests[url.path] = now
+        if downloadRequests.count > 512 {
+            downloadRequests = downloadRequests.filter { now.timeIntervalSince($0.value) < 120 }
+        }
+        try? fileManager.startDownloadingUbiquitousItem(at: url)
+    }
+
+    private func vaultMetadataURLs() -> [URL] {
+        var urls: [URL] = []
+        for folder in (try? recordingFolderList()) ?? [] {
+            let names = (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
+            for name in names where name.hasPrefix(Self.manifestPrefix) && name.hasSuffix(".json") {
+                urls.append(folder.appendingPathComponent(name))
+            }
+        }
+        for directory in [groupsDirectory, tombstonesDirectory] {
+            let names = (try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? []
+            for name in names where name.lowercased().hasSuffix(".json") {
+                urls.append(directory.appendingPathComponent(name))
+            }
+        }
+        return urls
+    }
+
+    /// 只预取清单、分组与墓碑等元数据；音频由 fetchChanges 按有限预算分批下载，避免大批音频占满
+    /// iCloud 下载队列后反而拖住清单读取。
+    private func requestMetadataDownloads() {
+        withAccess(root) {
+            for url in vaultMetadataURLs() { requestDownloadIfNeeded(url) }
+        }
+    }
+
+    /// 清单是判断实体是否存在、能否安全覆盖的依据，必须先下载到本机再扫描；超时则安全中止，
+    /// 由协调器作为可恢复延后重试，避免把未下载的远端清单当成“不存在”而覆盖。
+    private func waitForMetadataDownload(timeout: TimeInterval) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            let pending = withAccess(root) {
+                vaultMetadataURLs().filter {
+                    fileManager.fileExists(atPath: $0.path) && !isMaterialized($0)
+                }
+            }
+            if pending.isEmpty { return }
+            withAccess(root) {
+                for url in pending { requestDownloadIfNeeded(url) }
+            }
+            if Task.isCancelled || Date() >= deadline {
+                throw CloudSyncError.transport("icloud_download_pending")
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if Task.isCancelled { throw CloudSyncError.transport("icloud_download_pending") }
         }
     }
 

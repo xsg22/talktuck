@@ -294,6 +294,9 @@ enum CloudSyncError: Error, Equatable {
     case conflictUnresolved
     case transport(String)
 
+    /// iCloud 占位文件尚未下载到本机；同步已安全中止，下一轮会自动重试，不应作为用户可见失败提示。
+    static let downloadPendingCode = "transport:icloud_download_pending"
+
     var code: String {
         switch self {
         case .notConfigured: return "not_configured"

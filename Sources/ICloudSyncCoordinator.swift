@@ -178,7 +178,13 @@ import Combine
             // 上传错误由系统异步写入，稍后再复查一次，接住延迟出现的空间满提示。
             scheduleUploadHealthCheck(folderURL: folderURL)
         } catch {
-            updateError(CloudSyncError.code(for: error))
+            let code = CloudSyncError.code(for: error)
+            if code == CloudSyncError.downloadPendingCode {
+                // iCloud 占位文件仍在下载：不是失败，也不记成功时间，稍后自动续跑。
+                scheduleSync(after: 15)
+            } else {
+                updateError(code)
+            }
         }
     }
 
