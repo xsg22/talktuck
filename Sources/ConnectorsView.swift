@@ -25,7 +25,7 @@ struct ConnectorsView: View {
     @State private var copied = false
 
     private var connectedDestinations: Int {
-        [state.dingTalkAccount.connected, state.feishuAccount.connected, state.notionAccount.connected].filter { $0 }.count
+        [state.dingTalkAccount.connected, state.feishuAccount.connected, state.feishuAccount.minutesReady, state.notionAccount.connected].filter { $0 }.count
     }
 
     var body: some View {
@@ -107,11 +107,12 @@ struct ConnectorsView: View {
 
     @ViewBuilder private var exportContent: some View {
         TalkTuckCard(quiet: true, spacing: 12) {
-            Text(L10n.text("同步到个人工作区")).font(AppTypography.heading)
-            Text(L10n.text("连接钉钉、飞书或 Notion 后，在录音详情的「导出与交付」里预览并发送选定的转录文字。"))
+            Text(L10n.text("选择导出目标")).font(AppTypography.heading)
+            Text(L10n.text("文字同步支持钉钉文档、飞书文档和 Notion；飞书妙记用于把原始录音上传到飞书云空间并生成妙记，两者分开配置。"))
                 .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
-            TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { ($0.rawValue, $0) }, selection: $state.syncDestination)
-                .frame(maxWidth: 360, alignment: .leading)
+            TalkTuckSegmentedPicker(items: ConnectorExportSection.allCases.map { ($0.title, $0) },
+                selection: Binding(get: { state.connectorExportSection }, set: { state.selectConnectorExportSection($0) }))
+                .frame(maxWidth: 500, alignment: .leading)
         }
         AccountConnectionPanel(state: state)
         TalkTuckInfo(text: ConnectionsView.infoText(for: state))

@@ -44,92 +44,150 @@ struct RecordingDeliveryView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject var state: AppState
     @Environment(\.dismiss) private var dismiss
-    @State private var reviewingSync = false
     @State private var copied = false
-    @State private var agentPromptCopied = false
-    @State private var showingAgentScope = false
+    @State private var showingConnections = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            TalkTuckPageHeader(title: L10n.text("导出与交付"), subtitle: state.title + (state.text.isEmpty ? "" : " · " + L10n.text("转录已保存"))) {
-                Button(L10n.text("完成")) { dismiss() }
-                    .keyboardShortcut(showingAgentScope ? nil : .cancelAction)
+            TalkTuckPageHeader(title: L10n.text("导出与交付"), subtitle: state.title) {
+                Button(L10n.text("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    TalkTuckCard {
-                        VStack(alignment: .leading, spacing: 16) {
-                        Text(L10n.text("文字与音频")).font(AppTypography.heading)
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack {
-                                Button(L10n.text(copied ? "已复制正文" : "复制正文")) { copy(state.text); copied = true }.buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(state.text.isEmpty)
-                                Button(L10n.text("复制 Markdown")) { copy(state.markdown) }.disabled(state.text.isEmpty)
-                            }
-                            HStack {
-                                ForEach(["文本", "Markdown", "JSON", "字幕"], id: \.self) { kind in
-                                    Button(L10n.text(kind == "字幕" ? "原始 SRT" : kind == "文本" ? "TXT" : kind)) { state.export(kind: kind) }
-                                        .disabled(kind == "字幕" && (state.current?.subtitles.isEmpty ?? true))
-                                }
-                                Button(L10n.text("全部音频")) { state.exportAudio() }.fixedSize().disabled(state.locked || state.current?.audioFiles.isEmpty != false)
-                            }
-                            if state.current?.originalRecognitionCandidates.isEmpty == false {
-                                Button(L10n.text("导出原始识别候选")) { state.export(kind: "原始识别候选") }
-                            }
-                            Text(L10n.text("JSON包含时间、分段、发言人及本机音频路径；原始SRT保留识别时的文字，人工校正不会改写它。"))
-                                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        }.frame(maxWidth: .infinity, minHeight: 186, alignment: .topLeading)
-                    }
-                    TalkTuckCard {
-                        VStack(alignment: .leading, spacing: 16) {
-                        Text(L10n.text("同步到个人工作区")).font(AppTypography.heading)
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(L10n.text("钉钉 · 飞书 · Notion。预览内容后保存到已连接账号，音频保留在本机。"))
-                            Button(L10n.text("预览并同步…")) { reviewingSync = true }.buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(!state.canSyncFinalTranscript)
-                            if !state.canSyncFinalTranscript { Text(L10n.text("等待转录任务完成后可同步。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
-                            if !state.syncStatus.isEmpty { Text(L10n.text(state.syncStatus)).font(AppTypography.secondary) }
-                            if let url = state.remoteURL { Link("打开同步结果", destination: url) }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        }.frame(maxWidth: .infinity, minHeight: 122, alignment: .topLeading)
-                    }
-                    TalkTuckCard(quiet: true) {
-                        VStack(alignment: .leading, spacing: 16) {
-                        HStack {
-                            Text(L10n.text("交给本机 Agent")).font(AppTypography.heading)
-                            Spacer()
-                            Button { showingAgentScope = true } label: { Image(systemName: "info.circle") }
-                                .buttonStyle(.plain).foregroundStyle(TalkTuckTheme.muted)
-                                .accessibilityLabel(L10n.text("数据目录与读取范围"))
-                                .popover(isPresented: $showingAgentScope) {
-                                    VStack(alignment: .leading, spacing: 16) {
-                                        HStack {
-                                            Text(L10n.text("数据目录与读取范围")).font(AppTypography.heading)
-                                            Spacer()
-                                            Button(L10n.text("关闭")) { showingAgentScope = false }
-                                                .keyboardShortcut(.cancelAction)
-                                        }
-                                        Text(state.agentDataURL.path).font(AppTypography.secondary).textSelection(.enabled)
-                                        Text(L10n.text("只读接入，无需登录。默认读取定稿；实时草稿须显式请求。外部工具可以自行总结、问答或处理音频。"))
-                                            .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
-                                    }.padding(20).frame(width: 420)
-                                }
+            VStack(alignment: .leading, spacing: 18) {
+                exportGroup(L10n.text("文字")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button(L10n.text(copied ? "已复制正文" : "复制正文")) { copy(state.text); copied = true }
+                                .disabled(state.text.isEmpty)
+                            Button(L10n.text("复制 Markdown")) { copy(state.markdown) }
+                                .disabled(state.text.isEmpty)
                         }
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(L10n.text("直接读文件，或通过 CLI / MCP 读取定稿与录音信息。"))
-                                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
-                            HStack {
-                                Button(L10n.text(agentPromptCopied ? "已复制接入提示词" : "复制接入提示词")) { agentPromptCopied = state.copyAgentPrompt() }
-                                Button(L10n.text("打开数据目录")) { state.revealAgentData() }
+                        HStack(spacing: 8) {
+                            Button(L10n.text("TXT 文字稿")) { state.export(kind: "文本") }
+                            Button(L10n.text("Markdown 文稿")) { state.export(kind: "Markdown") }
+                            Button(L10n.text("JSON 数据")) { state.export(kind: "JSON") }
+                            Button(L10n.text("原始 SRT 字幕")) { state.export(kind: "字幕") }
+                                .disabled(state.current?.subtitles.isEmpty ?? true)
+                        }
+                    }
+                }
+                Divider().overlay(TalkTuckTheme.border.opacity(0.8))
+                exportGroup(L10n.text("音频")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { audioActions }
+                            VStack(alignment: .leading, spacing: 8) { audioActions }
+                        }
+                        audioStatus
+                    }
+                }
+                Divider().overlay(TalkTuckTheme.border.opacity(0.8))
+                exportGroup(L10n.text("在线文档")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            ForEach(PersonalDestination.allCases) { destination in
+                                Button(destination.rawValue) { send(to: destination) }
+                                    .disabled(state.syncing)
                             }
-                            if let issue = state.agentPublicationError { Text(L10n.text(issue)).foregroundStyle(TalkTuckTheme.warning) }
-                            if let issue = state.agentSetupIssue { Text(L10n.text(issue)).foregroundStyle(TalkTuckTheme.warning) }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        }.frame(maxWidth: .infinity, minHeight: 115, alignment: .topLeading)
+                        }
+                        syncStatus
                     }
                 }
             }
-        }.padding(28).frame(width: 720, height: 740).font(AppTypography.body)
-            .buttonStyle(TalkTuckSecondaryButtonStyle()).tint(TalkTuckTheme.accent)
-            .sheet(isPresented: $reviewingSync) { SyncReviewView(state: state, close: { reviewingSync = false }) }
+        }
+        .padding(28)
+        .frame(width: 620, alignment: .leading)
+        .font(AppTypography.body)
+        .buttonStyle(TalkTuckSecondaryButtonStyle())
+        .tint(TalkTuckTheme.accent)
+        .task { await state.feishuAccount.checkMinutesSetup() }
+        .sheet(isPresented: $showingConnections) { ConnectionsView(state: state) }
     }
-    private func copy(_ value: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(value, forType: .string) }
+
+    private func exportGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted)
+            content()
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var audioActions: some View {
+        Button(L10n.text("导出全部音频…")) { state.exportAudio() }
+            .disabled(state.locked || state.current?.audioFiles.isEmpty != false)
+        if let url = state.minutesURL {
+            Link(L10n.text("打开飞书妙记"), destination: url)
+        } else if state.feishuAccount.minutesReady {
+            Button(L10n.text(state.minutesExporting ? "正在导出到飞书妙记…" : "导出到飞书妙记")) { state.exportToFeishuMinutes() }
+                .buttonStyle(TalkTuckPrimaryButtonStyle(showsProgress: state.minutesExporting))
+                .disabled(state.minutesExporting || state.locked || state.syncing || state.feishuMinutesPreflightIssue != nil)
+        } else {
+            Button(L10n.text("配置飞书妙记…")) {
+                state.selectConnectorExportSection(.feishuMinutes)
+                showingConnections = true
+            }.disabled(state.feishuAccount.busy)
+        }
+    }
+
+    @ViewBuilder private var audioStatus: some View {
+        if state.minutesExporting {
+            if !state.minutesStatus.isEmpty {
+                statusLine(L10n.text(state.minutesStatus), color: TalkTuckTheme.muted)
+            }
+        } else if let issue = state.feishuMinutesPreflightIssue {
+            statusLine(L10n.text(issue), color: TalkTuckTheme.warning, symbol: "exclamationmark.triangle")
+        } else if state.minutesURL == nil, let feedback = state.minutesFeedback, !feedback.isEmpty {
+            statusLine(L10n.text(feedback), color: TalkTuckTheme.warning, symbol: "exclamationmark.triangle")
+        } else if state.minutesURL != nil, !state.minutesStatus.isEmpty {
+            statusLine(L10n.text(state.minutesStatus), color: TalkTuckTheme.positive, symbol: "checkmark.circle")
+        }
+    }
+
+    @ViewBuilder private var syncStatus: some View {
+        if state.syncing {
+            statusLine(L10n.text(state.syncStatus.isEmpty ? "正在发送…" : state.syncStatus), color: TalkTuckTheme.muted)
+        } else if !state.syncStatus.isEmpty {
+            if let url = state.remoteURL {
+                HStack(spacing: 8) {
+                    statusLine(L10n.text(state.syncStatus), color: TalkTuckTheme.positive, symbol: "checkmark.circle")
+                    Link(L10n.text("打开文档"), destination: url)
+                }
+            } else if let feedback = state.syncFeedback, !feedback.isEmpty {
+                statusLine(L10n.text(feedback), color: TalkTuckTheme.warning, symbol: "exclamationmark.triangle")
+            } else {
+                statusLine(L10n.text(state.syncStatus), color: TalkTuckTheme.warning, symbol: "exclamationmark.triangle")
+            }
+        } else if !state.canSyncFinalTranscript {
+            statusLine(L10n.text("转录完成后可发送。"), color: TalkTuckTheme.muted)
+        }
+    }
+
+    private func statusLine(_ text: String, color: Color, symbol: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 11)) }
+            Text(text).font(AppTypography.secondary).foregroundStyle(color)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func send(to destination: PersonalDestination) {
+        state.syncDestination = destination
+        let ready: Bool
+        switch destination {
+        case .dingtalk: ready = state.dingTalkAccount.connected
+        case .feishu: ready = state.feishuAccount.connected
+        case .notion: ready = state.notionAccount.connected
+        }
+        if ready {
+            state.syncMeeting()
+        } else {
+            if let section = ConnectorExportSection(destination: destination) {
+                state.selectConnectorExportSection(section)
+            }
+            showingConnections = true
+        }
+    }
+
+    private func copy(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+    }
 }

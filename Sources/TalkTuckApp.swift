@@ -26,10 +26,12 @@ private let feedbackDiagnosticLog = Logger(subsystem: Bundle.main.bundleIdentifi
         RecordingShortcut.shared.attach(ApplicationServices.state)
         ApplicationServices.state.startPairedLANSyncIfNeeded()
         ApplicationServices.state.startICloudSync()
+        ApplicationServices.state.refreshConnectorStatuses()
     }
     func applicationDidBecomeActive(_ notification: Notification) {
         // 切回前台时立即补跑一次；失去焦点后仍保持后台自动同步（桌面端不能只在最前台才同步）。
         ICloudSyncCoordinator.shared.setActive(true)
+        ApplicationServices.state.refreshConnectorStatuses()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard let state else { return true }
@@ -687,6 +689,7 @@ struct MainView: View {
     @ViewBuilder
     private var recordingContent: some View {
         if !state.syncStatus.isEmpty { compactSyncFeedback }
+        if !state.minutesStatus.isEmpty { compactMinutesFeedback }
         if !state.speechModels.ready && state.activeCloudSpeechProvider == nil && state.current != nil && !missingMicrophone && !state.isViewingRecording { modelDownloadBanner }
         if missingMicrophone {
             Spacer(minLength: 0)
@@ -770,16 +773,50 @@ struct MainView: View {
             Button(L10n.text("管理分组")) { managingCollections = true }
         }.disabled(state.locked)
         Menu(L10n.text("导出")) {
-            ForEach(["文本", "Markdown", "JSON", "字幕"], id: \.self) { kind in
-                Button(L10n.text(kind == "字幕" ? "原始 SRT" : kind == "文本" ? "TXT" : kind)) {
-                    state.export(kind: kind, recordingID: record.id)
-                }.disabled(kind == "字幕" && record.subtitles.isEmpty)
+            Section(L10n.text("文字")) {
+                Button(L10n.text("TXT 文字稿")) { state.export(kind: "文本", recordingID: record.id) }
+                Button(L10n.text("Markdown 文稿")) { state.export(kind: "Markdown", recordingID: record.id) }
+                Button(L10n.text("JSON 数据")) { state.export(kind: "JSON", recordingID: record.id) }
+                Button(L10n.text("原始 SRT 字幕")) { state.export(kind: "字幕", recordingID: record.id) }
+                    .disabled(record.subtitles.isEmpty)
             }
-            Divider()
-            Button(L10n.text("全部音频")) { state.exportAudio(recordingID: record.id) }.disabled(record.audioFiles.isEmpty)
+            Section(L10n.text("音频")) {
+                Button(L10n.text("导出全部音频…")) { state.exportAudio(recordingID: record.id) }
+                    .disabled(record.audioFiles.isEmpty)
+                if state.feishuAccount.minutesReady {
+                    Button(L10n.text("飞书妙记")) { exportMinutes(recordID: record.id) }
+                        .disabled(!state.canExportFeishuMinutes(recording: record))
+                }
+            }
+            let destinations = state.configuredSyncDestinations
+            if !destinations.isEmpty {
+                Section(L10n.text("在线文档")) {
+                    ForEach(destinations) { destination in
+                        Button(L10n.text(destination.rawValue)) { exportOnline(recordID: record.id, destination: destination) }
+                            .disabled(!state.canSync(recording: record))
+                    }
+                }
+            }
         }.disabled(state.locked)
         Divider()
         Button(L10n.text("移到回收站…"), role: .destructive) { state.requestTrash(record.id) }.disabled(state.locked)
+    }
+
+    /// 右键导出直接作用于被点击的录音：先选中它，再走已有的同步/妙记流程，避免误用当前选中项。
+    private func selectForContextExport(_ recordID: UUID) -> Bool {
+        state.openSearchResult(recordID, play: false)
+        return state.selection == recordID
+    }
+
+    private func exportOnline(recordID: UUID, destination: PersonalDestination) {
+        guard selectForContextExport(recordID) else { return }
+        state.syncDestination = destination
+        state.syncMeeting()
+    }
+
+    private func exportMinutes(recordID: UUID) {
+        guard selectForContextExport(recordID) else { return }
+        state.exportToFeishuMinutes()
     }
 
     private var missingMicrophoneView: some View {
@@ -1012,6 +1049,30 @@ struct MainView: View {
             .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
     }
 
+    private var compactMinutesFeedback: some View {
+        let failed = !state.minutesExporting && state.minutesURL == nil && state.minutesStatus.contains("未完成")
+        return HStack(alignment: .center, spacing: 8) {
+            if state.minutesExporting {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(failed ? TalkTuckTheme.warning : TalkTuckTheme.positive)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.text(state.minutesStatus)).lineLimit(1)
+                if failed, let feedback = state.minutesFeedback, !feedback.isEmpty {
+                    Text(L10n.text(feedback)).font(.caption).foregroundStyle(TalkTuckTheme.muted).lineLimit(2)
+                }
+            }
+            Spacer()
+            if let url = state.minutesURL { Link(L10n.text("打开飞书妙记"), destination: url) }
+            if !state.minutesExporting {
+                Button { state.minutesStatus = ""; state.minutesURL = nil; state.minutesFeedback = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+            }
+        }.font(AppTypography.secondary).padding(.horizontal, 10).padding(.vertical, 6)
+            .background((failed ? TalkTuckTheme.warning : accent).opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    }
+
     private var modelDownloadBanner: some View {
         HStack(spacing: 16) {
             Spacer(minLength: 0)
@@ -1120,22 +1181,36 @@ struct ConnectionsView: View {
     @ObservedObject var state: AppState
     @Environment(\.dismiss) private var dismiss
     static func infoText(for state: AppState) -> String {
-        L10n.text(state.syncDestination == .feishu && state.feishuAccount.hasPendingAuthorization ? "已有待处理授权时优先继续，不重复申请。重新申请前需确认旧申请已失效。" : "只在你点击同步后发送选定文字。原始音频保留在本机。")
+        if state.connectorExportSection == .feishuMinutes {
+            return L10n.text("按步骤完成授权后，只在你点击「导出到飞书妙记」时上传当前录音的原始音频；不会自动发送。")
+        }
+        if state.connectorExportSection == .feishuDocs && state.feishuAccount.hasPendingAuthorization {
+            return L10n.text("已有待处理授权时优先继续，不重复申请。重新申请前需确认旧申请已失效。")
+        }
+        return L10n.text("只在你点击同步后发送选定文字；飞书妙记导出也只在你点击后上传原始录音，未点击时不会自动发送。")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            TalkTuckPageHeader(title: L10n.text("第三方账号"), subtitle: L10n.text("连接钉钉、飞书或 Notion，按需发送选定的转录内容。")) {
+            TalkTuckPageHeader(title: L10n.text("第三方账号"), subtitle: L10n.text("连接钉钉文档、飞书文档、飞书妙记或 Notion，按需发送转录文字或导出原始录音。")) {
                 Button(L10n.text("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            TalkTuckSegmentedPicker(items: PersonalDestination.allCases.map { ($0.rawValue, $0) }, selection: $state.syncDestination)
+            TalkTuckSegmentedPicker(items: ConnectorExportSection.allCases.map { ($0.title, $0) },
+                selection: Binding(get: { state.connectorExportSection }, set: { state.selectConnectorExportSection($0) }))
             AccountConnectionPanel(state: state)
             TalkTuckInfo(text: ConnectionsView.infoText(for: state))
         }
         .padding(28)
         .frame(width: 720, alignment: .leading)
-        .frame(height: state.syncDestination == .dingtalk ? 530 : 494, alignment: .topLeading)
+        .frame(height: ConnectionsView.height(for: state.connectorExportSection), alignment: .topLeading)
         .font(AppTypography.body).buttonStyle(TalkTuckSecondaryButtonStyle()).controlSize(.extraLarge)
         .tint(TalkTuckTheme.accent)
+    }
+    static func height(for section: ConnectorExportSection) -> CGFloat {
+        switch section {
+        case .dingtalkDocs: return 530
+        case .feishuDocs, .notion: return 494
+        case .feishuMinutes: return 720
+        }
     }
 }
 

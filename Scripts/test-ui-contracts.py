@@ -8,7 +8,7 @@ BUILD.mkdir(exist_ok=True)
 tests = [
     ('BrowserAuthorizationSmoke', True), ('NotionConnectionSmoke', False),
     ('DingTalkNotificationSmoke', False), ('DingTalkSyncStagesSmoke', True),
-    ('FeishuAuthorizationRecoverySmoke', True), ('OptionalModelSmoke', True),
+    ('FeishuAuthorizationRecoverySmoke', True), ('FeishuJSONSmoke', False), ('FeishuMinutesExportSmoke', True), ('OptionalModelSmoke', True),
     ('OptionalModelFallbackSmoke', True), ('IntelligenceSmoke', True),
 ]
 sources = sorted(str(p) for p in (ROOT / 'Sources').glob('*.swift') if p.name != 'TalkTuckApp.swift')

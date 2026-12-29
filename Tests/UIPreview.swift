@@ -251,10 +251,26 @@ import CryptoKit
         try? Data(stub.utf8).write(to: accountStub)
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: accountStub.path)
         let feishuStub = root.appendingPathComponent("preview-feishu-account")
+        let guideState = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_FEISHU_GUIDE"] ?? ""
+        let guideConnected = ["app-missing", "authorized", "ready"].contains(guideState)
+        let feishuStatus = guideConnected
+            ? #"{"appId":"isolated-preview-app","identities":{"user":{"available":true,"openId":"preview-user","userName":"演示用户"}}}"#
+            : #"{"appId":"isolated-preview-app","identities":{"user":{"available":false}}}"#
+        let feishuScopes = guideState == "app-missing"
+            ? #"{"appId":"isolated-preview-app","brand":"feishu","count":0,"tokenType":"user","userScopes":null}"#
+            : #"{"appId":"isolated-preview-app","brand":"feishu","count":3,"tokenType":"user","userScopes":["drive:file:upload","drive:drive.metadata:readonly","minutes:minutes.upload:write"]}"#
+        let feishuCheck = guideState == "ready"
+            ? #"{"ok":true,"granted":["drive:file:upload","drive:drive.metadata:readonly","minutes:minutes.upload:write"],"missing":null}"#
+            : #"{"ok":false,"granted":[],"missing":["drive:file:upload","drive:drive.metadata:readonly","minutes:minutes.upload:write"]}"#
         let feishuScript = """
         #!/bin/sh
-        if [ "$4" = "status" ]; then
-          echo '{"appId":"isolated-preview-app","identities":{"user":{"available":false}}}'
+        if [ "$3" = "auth" ] && [ "$4" = "status" ]; then
+          echo '\(feishuStatus)'
+        elif [ "$3" = "auth" ] && [ "$4" = "scopes" ]; then
+          echo '\(feishuScopes)'
+        elif [ "$3" = "auth" ] && [ "$4" = "check" ]; then
+          echo '\(feishuCheck)'
+          \(guideState == "ready" ? "" : "exit 1")
         else
           echo '{"ok":false,"error":{"type":"network","message":"隔离预览不会打开授权或连接外部服务"}}'
           exit 1
@@ -300,6 +316,10 @@ import CryptoKit
         }
         previewState.select(ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_RECORD"] == "audio-removed" ? removedID : demoID)
         previewState.dismissAgentOnboarding()
+        if let rawSection = ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_CONNECTOR_SECTION"],
+           let section = ConnectorExportSection(rawValue: rawSection) {
+            previewState.selectConnectorExportSection(section)
+        }
         previewState.playbackVolume = 0
         // Preview never touches the login keychain: the trust store stays in memory and the demo
         // channel is seeded with one paired iPhone so the overview's sync card has real states.
@@ -324,6 +344,9 @@ import CryptoKit
             notionConnection: NotionAccountConnection(store: MCPConnectionStore(namespace: namespace + "coldNotion"), defaults: defaults, metadataNamespace: namespace + "cold"))
         coldState.lanSyncChannel = LANSyncChannel(role: .receiver, trust: LANSyncTrustStore(memoryOnly: true))
         _state = StateObject(wrappedValue: previewState)
+        if ProcessInfo.processInfo.environment["TALKTUCK_PREVIEW_FEISHU_GUIDE"] == "ready" {
+            Task { await previewState.feishuAccount.checkMinutesSetup() }
+        }
     }
     var body: some Scene {
         WindowGroup("TalkTuck · Agent 接入验收") {

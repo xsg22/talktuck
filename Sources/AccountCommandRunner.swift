@@ -1,10 +1,44 @@
 import Foundation
 
-enum AccountCommandFailure: Error { case notConfigured }
+enum AccountCommandFailure: Error {
+    case notConfigured
+    case missingScope(scopes: [String], consoleURL: URL?)
+    case quotaExceeded
+}
 
 /// 内置官方CLI仅通过结构化参数执行；不启动shell、不输出凭证或完整服务地址。
 actor AccountCommandRunner {
     static func run(executable: URL, arguments: [String], input: Data? = nil, directory: URL? = nil, timeout: TimeInterval = 300) async throws -> [String: Any] {
+        let raw = try await execute(executable: executable, arguments: arguments, input: input, directory: directory, timeout: timeout)
+        if raw.status != 0 {
+            for data in [raw.stdout, raw.stderr] {
+                guard let result = rawObject(data), let error = result["error"] as? [String: Any] else { continue }
+                if error["type"] as? String == "config", error["subtype"] as? String == "not_configured" {
+                    throw AccountCommandFailure.notConfigured
+                }
+                if error["subtype"] as? String == "quota_exceeded" || (error["code"] as? NSNumber)?.intValue == 2091008 {
+                    throw AccountCommandFailure.quotaExceeded
+                }
+                if error["subtype"] as? String == "missing_scope" || error["missing_scopes"] != nil {
+                    let scopes = error["missing_scopes"] as? [String] ?? []
+                    let console = (error["console_url"] as? String).flatMap(FeishuJSON.officialConsoleURL)
+                    throw AccountCommandFailure.missingScope(scopes: scopes, consoleURL: console)
+                }
+            }
+            throw MCPError.message("账号服务操作未完成（\(raw.status)）。请检查登录授权与文档权限后重试；不会自动重复发送。")
+        }
+        guard raw.stdout.count < 16 * 1024 * 1024 else { throw MCPError.message("账号服务响应过大。") }
+        return try parse(raw.stdout)
+    }
+
+    /// 只读校验（如 `auth check`）在 scope 缺失时会以非零状态退出但返回完整 JSON；保留结果供调用方判断。
+    static func runAllowingFailure(executable: URL, arguments: [String], timeout: TimeInterval = 30) async throws -> (status: Int32, json: [String: Any]?) {
+        let raw = try await execute(executable: executable, arguments: arguments, input: nil, directory: nil, timeout: timeout)
+        guard raw.stdout.count < 16 * 1024 * 1024 else { throw MCPError.message("账号服务响应过大。") }
+        return (raw.status, rawObject(raw.stdout))
+    }
+
+    private static func execute(executable: URL, arguments: [String], input: Data?, directory: URL?, timeout: TimeInterval) async throws -> (status: Int32, stdout: Data, stderr: Data) {
         try await Task.detached(priority: .userInitiated) {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("TalkTuck-account-" + UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -27,30 +61,26 @@ actor AccountCommandRunner {
             let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
             process.waitUntilExit(); deadline.cancel()
-            guard process.terminationStatus == 0 else {
-                for url in [stdoutURL, stderrURL] {
-                    if let data = try? Data(contentsOf: url),
-                       let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                       let error = result["error"] as? [String: Any],
-                       error["type"] as? String == "config", error["subtype"] as? String == "not_configured" {
-                        throw AccountCommandFailure.notConfigured
-                    }
-                }
-                throw MCPError.message("账号服务操作未完成（\(process.terminationStatus)）。请检查登录授权与文档权限后重试；不会自动重复发送。")
-            }
-            let data = try Data(contentsOf: stdoutURL)
-            guard data.count < 16 * 1024 * 1024 else { throw MCPError.message("账号服务响应过大。") }
-            return try parse(data)
+            let stdoutSize = (try? stdoutURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard stdoutSize < 16 * 1024 * 1024 else { throw MCPError.message("账号服务响应过大。") }
+            let stderrSize = (try? stderrURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            let out = (try? Data(contentsOf: stdoutURL)) ?? Data()
+            let err = stderrSize < 2 * 1024 * 1024 ? ((try? Data(contentsOf: stderrURL)) ?? Data()) : Data()
+            return (process.terminationStatus, out, err)
         }.value
     }
 
-    static func parse(_ data: Data) throws -> [String: Any] {
-        if let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { return try validated(result) }
-        // 登录CLI可能先打印浏览器进度，仅接受后面的完整JSON对象。
+    static func rawObject(_ data: Data) -> [String: Any]? {
+        if let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { return result }
         let text = String(decoding: data, as: UTF8.self)
         for index in text.indices where text[index] == "{" {
-            if let result = try? JSONSerialization.jsonObject(with: Data(text[index...].utf8)) as? [String: Any] { return try validated(result) }
+            if let result = try? JSONSerialization.jsonObject(with: Data(text[index...].utf8)) as? [String: Any] { return result }
         }
+        return nil
+    }
+
+    static func parse(_ data: Data) throws -> [String: Any] {
+        if let result = rawObject(data) { return try validated(result) }
         throw MCPError.message("账号服务没有返回有效结果。")
     }
     private static func validated(_ result: [String: Any]) throws -> [String: Any] {

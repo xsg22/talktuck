@@ -9,8 +9,37 @@ import OSLog
 typealias Transcript = MeetingRecord
 
 enum PersonalDestination: String, CaseIterable, Identifiable {
-    case dingtalk = "钉钉", feishu = "飞书", notion = "Notion"
+    case dingtalk = "钉钉文档", feishu = "飞书文档", notion = "Notion"
     var id: String { rawValue }
+}
+
+/// 连接器「导出」页的分节：飞书文档与飞书妙记分开配置，妙记不参与文字同步。
+enum ConnectorExportSection: String, CaseIterable, Identifiable {
+    case dingtalkDocs, feishuDocs, feishuMinutes, notion
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .dingtalkDocs: return L10n.text("钉钉文档")
+        case .feishuDocs: return L10n.text("飞书文档")
+        case .feishuMinutes: return L10n.text("飞书妙记")
+        case .notion: return L10n.text("Notion")
+        }
+    }
+    var syncDestination: PersonalDestination? {
+        switch self {
+        case .dingtalkDocs: return .dingtalk
+        case .feishuDocs: return .feishu
+        case .notion: return .notion
+        case .feishuMinutes: return nil
+        }
+    }
+    init?(destination: PersonalDestination) {
+        switch destination {
+        case .dingtalk: self = .dingtalkDocs
+        case .feishu: self = .feishuDocs
+        case .notion: self = .notion
+        }
+    }
 }
 
 @MainActor
@@ -151,12 +180,21 @@ final class AppState: ObservableObject {
     let speechModels: ASRModelStore
     let hotwords: PersonalHotwords
     let hotwordSync: HotwordSync
-    @Published var syncDestination: PersonalDestination = .dingtalk
+    @Published var syncDestination: PersonalDestination = .dingtalk {
+        didSet { if let section = ConnectorExportSection(destination: syncDestination) { connectorExportSection = section } }
+    }
+    /// 连接器「导出」页当前查看的工具；文字同步与飞书妙记分开展示。
+    @Published var connectorExportSection: ConnectorExportSection = .dingtalkDocs
     @Published var syncing = false
     @Published var syncStatus = ""
     @Published var syncReceipt = ""
     @Published var syncFeedback: String?
     @Published var remoteURL: URL?
+    @Published var minutesExporting = false
+    @Published var minutesStatus = ""
+    @Published var minutesURL: URL?
+    @Published var minutesFeedback: String?
+    private var minuteUploadCache: [UUID: (fileToken: String, fingerprint: String)] = [:]
     @Published private(set) var activeRecordingSessionMode: RecordingSessionMode = .conference
     @Published private(set) var continuousSegments: [ContinuousSegmentInfo] = []
     @Published var mainWindowVisible = true {
@@ -319,6 +357,10 @@ final class AppState: ObservableObject {
     var syncStore: MCPConnectionStore {
         switch syncDestination { case .dingtalk: return dingTalk; case .feishu: return feishu; case .notion: return notion }
     }
+    func selectConnectorExportSection(_ section: ConnectorExportSection) {
+        connectorExportSection = section
+        if let destination = section.syncDestination { syncDestination = destination }
+    }
     // Playback and level-meter updates must not repeat a full-library text search.
     var filteredHistory: [MeetingRecord] {
         if search.isEmpty && groupFilter.isEmpty { return history }
@@ -383,7 +425,41 @@ final class AppState: ObservableObject {
     var shouldQueueImportedAudio: Bool { recording || preparing || busy || continuousWorker != nil || queuedImportCount > 0 }
     var canRetryMicrophone: Bool { recording && paused && recorder.canRetryMicrophone }
     var canSyncFinalTranscript: Bool {
-        !locked && !syncing && current?.status == .completed && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard let current else { return false }
+        return canSync(recording: current)
+    }
+    func canSync(recording: MeetingRecord) -> Bool {
+        guard !locked, !syncing, !minutesExporting, recording.status == .completed else { return false }
+        let body = selection == recording.id ? text : recording.text
+        return !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    /// 已连接、可直接发送的在线文档；右键导出只展示这些目标。
+    var configuredSyncDestinations: [PersonalDestination] {
+        PersonalDestination.allCases.filter { destination in
+            switch destination {
+            case .dingtalk: return dingTalkAccount.connected
+            case .feishu: return feishuAccount.connected
+            case .notion: return notionAccount.connected
+            }
+        }
+    }
+    /// 飞书妙记上传前的本地预检：超过 6 小时，或单文件直传超过 6 GB 时提前阻止导出。
+    private func feishuMinutesPreflightIssue(for record: MeetingRecord) -> String? {
+        guard let library, let audioURLs = try? library.audioURLs(for: record) else { return nil }
+        return FeishuMinutesAudio.preflightIssue(audioURLs: audioURLs, duration: record.duration)
+    }
+    var feishuMinutesPreflightIssue: String? {
+        guard let current else { return nil }
+        return feishuMinutesPreflightIssue(for: current)
+    }
+    func canExportFeishuMinutes(recording: MeetingRecord) -> Bool {
+        !locked && !syncing && !minutesExporting && !feishuAccount.busy && recording.status == .completed
+            && !recording.audioFiles.isEmpty && feishuAccount.connected && feishuAccount.minutesReady
+            && feishuMinutesPreflightIssue(for: recording) == nil
+    }
+    var canExportFeishuMinutes: Bool {
+        guard let current else { return false }
+        return canExportFeishuMinutes(recording: current)
     }
     var markdown: String {
         guard var current else { return "" }
@@ -504,6 +580,26 @@ final class AppState: ObservableObject {
     }
 
     private var accountRestorationTask: Task<Void, Never>?
+    private var connectorStatusTask: Task<Void, Never>?
+    private var connectorStatusCheckedAt = Date.distantPast
+
+    /// 读取已配置的在线文档/妙记状态，供录音列表右键「导出 → 在线文档」直接展示可用目标。
+    /// 只做只读检查，不发起授权；同一时间只跑一轮，切回前台时限频刷新。
+    func refreshConnectorStatuses() {
+        guard connectorStatusTask == nil,
+              Date().timeIntervalSince(connectorStatusCheckedAt) > 15 else { return }
+        connectorStatusCheckedAt = Date()
+        connectorStatusTask = Task { [weak self] in
+            guard let self else { return }
+            let ding = Task { await self.dingTalkAccount.restore() }
+            let feishu = Task { await self.feishuAccount.checkMinutesSetup() }
+            let notion = Task { await self.notionAccount.restore() }
+            _ = await ding.value
+            _ = await feishu.value
+            _ = await notion.value
+            self.connectorStatusTask = nil
+        }
+    }
 
     /// Application services must run even when SwiftUI has not presented a window.
     func startAccountRestoration() {
@@ -879,8 +975,10 @@ final class AppState: ObservableObject {
 
     func select(_ id: UUID?, saveCurrent: Bool = true) {
         if saveCurrent && !saveEdits() { return }
+        let selectionChanged = selection != id
         stopPlayback()
         selection = id
+        if selectionChanged { minutesStatus = ""; minutesURL = nil; minutesFeedback = nil }
         if let current, agentOnboarding.eligible(current) { agentOnboardingRecordingID = current.id }
         title = current?.title ?? ""; text = current?.text ?? ""
         // While capturing, liveText/livePartial belong to the session, not the
@@ -2518,6 +2616,66 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 手动导出当前录音到飞书妙记：本地准备单文件音频，经内置 lark-cli 上传云空间并提交生成妙记，不自动重试。
+    func exportToFeishuMinutes() {
+        guard !locked, !syncing, !minutesExporting, !feishuAccount.busy else { error = "当前有其他任务正在进行，请完成后再导出到飞书妙记。"; return }
+        guard let id = selection, let record = current else { return }
+        guard record.status == .completed, !record.audioFiles.isEmpty else { error = "等待录音完成后可导出到飞书妙记。"; return }
+        guard feishuAccount.connected else { error = "请先连接飞书个人账号，再导出到飞书妙记。"; return }
+        guard feishuAccount.minutesReady else { error = "尚未授权妙记导出，请先在「连接器 → 导出」中完成授权。"; return }
+        guard saveEdits() else { return }
+        guard let audioURLs = try? library?.audioURLs(for: record), !audioURLs.isEmpty else { error = "这条录音没有可上传的音频。"; return }
+        if let issue = FeishuMinutesAudio.preflightIssue(audioURLs: audioURLs, duration: record.duration) {
+            minutesURL = nil
+            minutesStatus = "导出未完成"
+            minutesFeedback = issue
+            return
+        }
+        let meetingTitle = (current?.title ?? title).trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = meetingTitle.isEmpty ? "TalkTuck 录音" : meetingTitle
+        let fingerprint = [record.audioFiles.joined(separator: "|"), "\(record.duration)", displayTitle].joined(separator: "\n")
+        let cachedToken = minuteUploadCache[id].flatMap { $0.fingerprint == fingerprint ? $0.fileToken : nil }
+        minutesExporting = true; minutesURL = nil; minutesFeedback = nil
+        minutesStatus = "正在准备音频…"
+        Task {
+            let parent = FileManager.default.temporaryDirectory.appendingPathComponent("TalkTuck-minutes-" + UUID().uuidString, isDirectory: true)
+            defer {
+                minutesExporting = false
+                try? FileManager.default.removeItem(at: parent)
+            }
+            do {
+                let cacheRoot = try CanonicalAudioExport.defaultCacheRoot()
+                let exported = try await Task.detached(priority: .utility) {
+                    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+                    return try MeetingAudioExport.prepare(audio: audioURLs, parent: parent, recordingID: id, cacheRoot: cacheRoot)
+                }.value
+                let audioFile = try await FeishuMinutesAudio.preparedFile(in: exported)
+                var fileToken = cachedToken
+                if fileToken == nil {
+                    if selection == id { minutesStatus = "正在上传原始录音到飞书云空间…" }
+                    let token = try await feishuAccount.uploadMinutesAudio(audioFile, displayName: displayTitle)
+                    fileToken = token
+                    minuteUploadCache[id] = (token, fingerprint)
+                }
+                guard let fileToken else { throw MCPError.message("未取得上传文件标识。") }
+                if selection == id { minutesStatus = "正在提交生成飞书妙记…" }
+                let receipt = try await feishuAccount.submitMinutes(fileToken: fileToken)
+                minuteUploadCache.removeValue(forKey: id)
+                if selection == id {
+                    minutesURL = receipt.remoteURL
+                    minutesStatus = "已提交到飞书妙记"
+                    minutesFeedback = receipt.result + (receipt.warning.map { "\n" + $0 } ?? "")
+                    status = minutesStatus
+                }
+            } catch {
+                if selection == id {
+                    minutesStatus = "导出未完成"
+                    minutesFeedback = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                }
+            }
+        }
+    }
+
     @discardableResult func renameSpeaker(_ id: String, name: String, mergeInto target: String? = nil) -> Bool {
         let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
         guard !locked, !name.isEmpty, saveEdits(), var current else { return false }
@@ -2642,7 +2800,7 @@ final class AppState: ObservableObject {
 
     /// 等待真正的取消处理收尾，避免退出时留下推理子进程或未保存的正文。
     func cancelTranscriptionAndSaveForQuit() async -> Bool {
-        guard importingAudioCount == 0, !recording, !preparing, !recoveryBusy, !syncing, !dingTalkAccount.busy, !notionAccount.busy, !feishuAccount.busy else { return false }
+        guard importingAudioCount == 0, !recording, !preparing, !recoveryBusy, !syncing, !minutesExporting, !dingTalkAccount.busy, !notionAccount.busy, !feishuAccount.busy else { return false }
         quitting = true
         defer { quitting = false }
         let pending = task
@@ -2663,7 +2821,7 @@ final class AppState: ObservableObject {
     func prepareToQuit() -> Bool {
         if quitting || quitPromptVisible { return false }
         let activity = QuitActivity.resolve(recording: recording, preparing: preparing, importing: importingAudioCount > 0, transcribing: busy || continuousWorker != nil, recovering: recoveryBusy,
-            externalTask: syncing || dingTalkAccount.busy || notionAccount.busy || feishuAccount.busy)
+            externalTask: syncing || minutesExporting || dingTalkAccount.busy || notionAccount.busy || feishuAccount.busy)
         if activity == .idle { stopPlayback(); return saveBeforeQuit() }
         quitPromptVisible = true
         showRecordingWindow()

@@ -236,7 +236,7 @@ struct RecordingAppConfigurationView: View {
                 Text(L10n.text("原始音频和历史内容保留在本机。卸载应用不会自动删除资料。"))
                     .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
-            Text(L10n.text("让 AI 助手读取文字或把转录同步到钉钉、飞书、Notion，请在侧栏打开「连接器」。"))
+            Text(L10n.text("让 AI 助手读取文字或把转录同步到钉钉文档、飞书文档、飞书妙记或 Notion，请在侧栏打开「连接器」。"))
                 .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
