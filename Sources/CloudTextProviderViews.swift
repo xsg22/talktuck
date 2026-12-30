@@ -211,6 +211,7 @@ struct CloudProviderDetailView: View {
     @State private var endpointDraft = ""
     @State private var endpointNotice: String?
     @State private var endpointFailed = false
+    @State private var selectedRegion: CloudTextRegion = .china
     @State private var notice: String?
     @State private var connectionSucceeded = false
     @State private var testing = false
@@ -286,8 +287,8 @@ struct CloudProviderDetailView: View {
                         Label(L10n.text(hasKey ? "已在本机保存 Key" : "尚未配置 Key"),
                               systemImage: hasKey ? "checkmark.circle.fill" : "circle.dashed")
                             .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
-                        if provider == .qwen {
-                            Text(L10n.text("中国北京地域")).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
+                        if provider.regions.count > 1 {
+                            Text(selectedRegion.title).font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
                         }
                     }
                     Spacer(minLength: 0)
@@ -382,6 +383,19 @@ struct CloudProviderDetailView: View {
                 .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("text-model-price")
+            if let docsURL = provider.modelDocsURL {
+                Button {
+                    NSWorkspace.shared.open(docsURL)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(L10n.text("查看官方模型列表")).font(.system(size: 12, weight: .medium))
+                        Image(systemName: "arrow.up.right.square").font(.system(size: 11, weight: .semibold))
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(TalkTuckTheme.accent)
+                .accessibilityIdentifier("text-model-docs-link")
+            }
             if !provider.isSubscription {
                 DisclosureGroup(isExpanded: $showsPrices) {
                     VStack(alignment: .leading, spacing: 7) {
@@ -470,6 +484,20 @@ struct CloudProviderDetailView: View {
 
     private var endpointCard: some View {
         TalkTuckCard(spacing: 10) {
+            if provider.regions.count > 1 {
+                HStack(spacing: 12) {
+                    fieldLabel(L10n.text("服务节点"))
+                    TalkTuckChoicePicker(title: L10n.text("服务节点"),
+                                         items: provider.regions.map { ($0.title, $0) },
+                                         selection: Binding(get: { selectedRegion }, set: { chooseRegion($0) }))
+                        .frame(maxWidth: 320)
+                        .accessibilityIdentifier("text-model-region")
+                }
+                Text(L10n.text("切换节点会改用该节点的官方接口地址；不同地区的 Key 不能混用，仍可手动修改接口地址。"))
+                    .font(.system(size: 12)).foregroundStyle(TalkTuckTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider().overlay(TalkTuckTheme.border)
+            }
             HStack(spacing: 8) {
                 Text(L10n.text("接口地址")).font(AppTypography.heading).foregroundStyle(TalkTuckTheme.ink)
                 if hasCustomEndpoint {
@@ -667,6 +695,20 @@ struct CloudProviderDetailView: View {
         endpointDraft = provider.baseURL.absoluteString
         endpointNotice = nil
         endpointFailed = false
+        selectedRegion = provider.selectedRegion
+    }
+
+    /// 切换节点会改用该节点官方地址；仍可手动填写网关。
+    private func chooseRegion(_ next: CloudTextRegion) {
+        guard next != selectedRegion, provider.regions.contains(next) else { return }
+        selectedRegion = next
+        provider.setRegion(next)
+        CloudEndpointStore.clear(for: provider)
+        endpointDraft = provider.baseURL.absoluteString
+        endpointNotice = nil
+        endpointFailed = false
+        connectionSucceeded = false
+        notice = nil
     }
 
     private func save() {

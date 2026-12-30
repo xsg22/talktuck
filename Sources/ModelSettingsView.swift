@@ -126,7 +126,7 @@ struct TextModelSettingsView: View {
                                                  onOpen: { detailProvider = provider })
                         }
                         CloudCustomProviderEntryRow(settings: cloud) { customDetail = .list }
-                        modelFooter(L10n.text("选择一个已配置的提供商，用于总结、问答和自动标题。百炼使用中国北京地域；各服务商按其账户计费并处理发送的文字。"))
+                        modelFooter(L10n.text("选择一个已配置的提供商，用于总结、问答和自动标题。各服务商按其账户计费并处理发送的文字。"))
                     case .subscription:
                         modelSectionTitle(L10n.text("订阅接入"))
                         ForEach(CloudTextProvider.orderedSubscriptionProviders(language: languageCode)) { provider in

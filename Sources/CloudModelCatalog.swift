@@ -3,6 +3,18 @@ import Security
 
 // MARK: - 云端文本模型服务商（与 TalkTuck iPhone 的 BYOK 清单保持一致）
 
+/// 国内服务商按地区提供独立域名，Key 与接口地址不能跨地区混用。
+enum CloudTextRegion: String, CaseIterable {
+    case china, global, us
+    var title: String {
+        switch self {
+        case .china: return L10n.text("中国")
+        case .global: return L10n.text("海外")
+        case .us: return L10n.text("美国")
+        }
+    }
+}
+
 enum CloudTextProvider: String, CaseIterable, Identifiable {
     case deepseek, qwen, zhipu, minimax, kimi, doubao, mimo, openai, anthropic, meta, gemini
     case qwenCoding, qwenToken, zhipuPlan, minimaxPlan, kimiPlan, doubaoPlan, mimoPlan, opencodeGo
@@ -90,8 +102,8 @@ enum CloudTextProvider: String, CaseIterable, Identifiable {
         case .qwenToken: return ["qwen3.8-flash", "qwen3.7-plus", "qwen3.8-max", "qwen4-max"]
         case .zhipu: return ["glm-5.3-flash", "glm-5.3"]
         case .zhipuPlan: return ["glm-5.3-flash", "glm-5.3"]
-        case .minimax: return ["MiniMax-M3.1-Flash", "MiniMax-M3"]
-        case .minimaxPlan: return ["MiniMax-M3.1-Flash"]
+        case .minimax: return ["MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M4-Highspeed", "DeepSeek-Flash", "MiniMax-M3"]
+        case .minimaxPlan: return ["MiniMax-M3.1-Flash", "MiniMax-M4", "DeepSeek-Flash"]
         case .kimi: return ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"]
         case .kimiPlan: return ["k3.1-pro", "k3.1-pro-highspeed", "k3", "k3-256k"]
         case .doubao: return ["doubao-seed-2-1-pro-260915"]
@@ -110,6 +122,9 @@ enum CloudTextProvider: String, CaseIterable, Identifiable {
     /// 与 iPhone 一致：除 ChatGPT 订阅外都允许填写预设之外的模型 ID。
     var allowsCustomModel: Bool { true }
 
+    /// 思考常开且支持五档强度的 MiniMax 模型。
+    static let minimaxDepthModels: Set<String> = ["MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M4-Highspeed"]
+
     /// 与 iPhone 一致的旧预设：升级后不再静默保留。
     private static let retiredModels: [CloudTextProvider: Set<String>] = [
         .qwen: ["qwen-plus", "qwen-flash", "qwen4-max-preview"],
@@ -126,17 +141,26 @@ enum CloudTextProvider: String, CaseIterable, Identifiable {
     var keyID: String { self == .deepseek ? "deepseek" : rawValue }
 
     var defaultBaseURL: URL {
+        let region = selectedRegion
         let address: String
         switch self {
         case .deepseek: address = "https://api.deepseek.com/v1"
-        case .qwen: address = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-        case .qwenCoding: address = "https://coding.dashscope.aliyuncs.com/v1"
-        case .qwenToken: address = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
-        case .zhipu: address = "https://open.bigmodel.cn/api/paas/v4"
-        case .zhipuPlan: address = "https://open.bigmodel.cn/api/coding/paas/v4"
-        case .minimax, .minimaxPlan: address = "https://api.minimax.io/v1"
-        case .kimi: address = "https://api.moonshot.cn/v1"
-        case .kimiPlan: address = "https://api.kimi.com/coding/v1"
+        case .qwen:
+            address = region == .us ? "https://dashscope-us.aliyuncs.com/compatible-mode/v1"
+                : region == .global ? "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+                : "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        case .qwenCoding:
+            address = region == .global ? "https://coding-intl.dashscope.aliyuncs.com/v1"
+                : "https://coding.dashscope.aliyuncs.com/v1"
+        case .qwenToken:
+            address = region == .global ? "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+                : "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+        case .zhipu: address = region == .global ? "https://api.z.ai/api/paas/v4" : "https://open.bigmodel.cn/api/paas/v4"
+        case .zhipuPlan: address = region == .global ? "https://api.z.ai/api/coding/paas/v4" : "https://open.bigmodel.cn/api/coding/paas/v4"
+        case .minimax, .minimaxPlan:
+            address = region == .global ? "https://api.minimax.io/v1" : "https://api.minimax.cn/v1"
+        case .kimi: address = region == .global ? "https://api.moonshot.ai/v1" : "https://api.moonshot.cn/v1"
+        case .kimiPlan: address = region == .global ? "https://api.kimi.ai/coding/v1" : "https://api.kimi.com/coding/v1"
         case .doubao: address = "https://ark.cn-beijing.volces.com/api/v3"
         case .doubaoPlan: address = "https://ark.cn-beijing.volces.com/api/coding/v3"
         case .mimo: address = "https://api.xiaomimimo.com/v1"
@@ -160,18 +184,25 @@ enum CloudTextProvider: String, CaseIterable, Identifiable {
     }
 
     var keyURL: URL {
+        let region = selectedRegion
         let address: String
         switch self {
         case .deepseek: address = "https://platform.deepseek.com/api_keys"
-        case .qwen: address = "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key"
-        case .qwenCoding: address = "https://bailian.console.aliyun.com/cn-beijing/subscription/coding-plan"
-        case .qwenToken: address = "https://bailian.console.aliyun.com/cn-beijing/subscription/token-plan/personal"
-        case .zhipu: address = "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"
-        case .zhipuPlan: address = "https://bigmodel.cn/apikey/coding-plan-per"
-        case .minimax: address = "https://platform.minimax.io/console/keys"
-        case .minimaxPlan: address = "https://platform.minimax.io/console/plan"
-        case .kimi: address = "https://platform.kimi.com/console/api-keys"
-        case .kimiPlan: address = "https://www.kimi.com/code/console"
+        case .qwen:
+            address = region == .china ? "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key"
+                : "https://modelstudio.console.alibabacloud.com/"
+        case .qwenCoding:
+            address = region == .china ? "https://bailian.console.aliyun.com/cn-beijing/subscription/coding-plan"
+                : "https://modelstudio.console.alibabacloud.com/"
+        case .qwenToken:
+            address = region == .china ? "https://bailian.console.aliyun.com/cn-beijing/subscription/token-plan/personal"
+                : "https://modelstudio.console.alibabacloud.com/"
+        case .zhipu: address = region == .global ? "https://z.ai/manage-apikey/apikey-list" : "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"
+        case .zhipuPlan: address = region == .global ? "https://z.ai/manage-apikey/apikey-list" : "https://bigmodel.cn/apikey/coding-plan-per"
+        case .minimax: address = region == .global ? "https://platform.minimax.io/console/keys" : "https://platform.minimax.cn/console/keys"
+        case .minimaxPlan: address = region == .global ? "https://platform.minimax.io/console/plan" : "https://platform.minimax.cn/console/plan"
+        case .kimi: address = region == .global ? "https://platform.kimi.ai/console/api-keys" : "https://platform.kimi.com/console/api-keys"
+        case .kimiPlan: address = region == .global ? "https://www.kimi.ai/code/console" : "https://www.kimi.com/code/console"
         case .doubao, .doubaoPlan: address = "https://console.volcengine.com/ark/region:ark+cn-beijing/apikey"
         case .mimo, .mimoPlan: address = "https://platform.xiaomimimo.com/"
         case .meta: address = "https://dev.meta.ai/"
@@ -181,6 +212,31 @@ enum CloudTextProvider: String, CaseIterable, Identifiable {
         case .opencodeGo: address = "https://opencode.ai/console"
         }
         return URL(string: address)!
+    }
+
+    /// 官方模型列表文档，方便查询新模型上线后需要填写的模型 ID。
+    var modelDocsURL: URL? {
+        let address: String
+        switch self {
+        case .deepseek: address = "https://api-docs.deepseek.com/zh-cn/quick_start/pricing"
+        case .qwen: address = "https://help.aliyun.com/zh/model-studio/getting-started/models"
+        case .qwenCoding: address = "https://help.aliyun.com/zh/model-studio/coding-plan"
+        case .qwenToken: address = "https://help.aliyun.com/zh/model-studio/token-plan"
+        case .zhipu: address = "https://docs.bigmodel.cn/cn/guide/start/model-overview"
+        case .zhipuPlan: address = "https://docs.bigmodel.cn/cn/coding-plan/overview"
+        case .minimax, .minimaxPlan:
+            address = selectedRegion == .global ? "https://platform.minimax.io/docs/guides/text-generation" : "https://platform.minimax.cn/docs/guides/text-generation"
+        case .kimi: address = selectedRegion == .global ? "https://platform.kimi.ai/docs/models" : "https://platform.kimi.com/docs/models"
+        case .kimiPlan: address = selectedRegion == .global ? "https://www.kimi.ai/code/docs/" : "https://www.kimi.com/code/docs/"
+        case .doubao, .doubaoPlan: address = "https://www.volcengine.com/docs/82379/1330310"
+        case .mimo, .mimoPlan: address = "https://mimo.mi.com/docs/zh-CN/models"
+        case .openai: address = "https://platform.openai.com/docs/models"
+        case .anthropic: address = "https://platform.claude.com/docs/en/about-claude/models/overview"
+        case .gemini: address = "https://ai.google.dev/gemini-api/docs/models"
+        case .opencodeGo: address = "https://opencode.ai/docs/console/go"
+        case .meta: return nil
+        }
+        return URL(string: address)
     }
 
     /// 订阅套餐的 Key 有独立前缀，混用会调不通，所以保存前先检查。
@@ -250,7 +306,10 @@ enum CloudTextProvider: String, CaseIterable, Identifiable {
         case .qwen, .qwenCoding, .qwenToken:
             if model.hasPrefix("qwen3.8") || model == "qwen4-max-preview" { return [.off, .low, .medium, .xhigh] }
             return model.hasPrefix("qwen") ? [.off, .low, .high] : [.off]
-        case .minimax, .minimaxPlan: return model == "MiniMax-M3.1-Flash" ? [.low, .medium, .high, .xhigh, .max] : [.off]
+        case .minimax, .minimaxPlan:
+            if Self.minimaxDepthModels.contains(model) { return [.low, .medium, .high, .xhigh, .max] }
+            if model == "DeepSeek-Flash" { return [.off, .low, .high, .max] }
+            return [.off]
         case .kimi, .kimiPlan: return [.low, .high, .max]
         case .meta: return [.low, .medium, .high, .xhigh, .max]
         case .anthropic: return [.low, .medium, .high, .xhigh, .max]
@@ -288,7 +347,12 @@ enum CloudTextProvider: String, CaseIterable, Identifiable {
                 body.removeValue(forKey: "temperature"); body.removeValue(forKey: "top_p")
             }
         case .minimax, .minimaxPlan:
-            if model == "MiniMax-M3.1-Flash" { body["reasoning_effort"] = effort.rawValue; body["reasoning_split"] = true }
+            if Self.minimaxDepthModels.contains(model) {
+                body["reasoning_effort"] = effort.rawValue; body["reasoning_split"] = true
+            } else if model == "DeepSeek-Flash" {
+                body["thinking"] = ["type": effort == .off ? "disabled" : "enabled"]
+                if effort != .off { body["reasoning_effort"] = effort.rawValue }
+            }
         case .kimi, .kimiPlan, .meta:
             body["reasoning_effort"] = effort.rawValue
         case .mimo, .mimoPlan:
@@ -1020,4 +1084,30 @@ enum CloudKeyStore {
 /// 进程内共享的本地文本模型存储：下载几 GB 的权重后校验耗时较长，切换菜单再回来不重复核验。
 @MainActor enum SharedModelStores {
     static let optionalModels = OptionalModelStore()
+}
+// MARK: - 文本模型服务节点（与 iPhone BYOKRegion 一致）
+
+extension CloudTextProvider {
+    /// 该服务商实际提供的地区端点。
+    var regions: [CloudTextRegion] {
+        switch self {
+        case .qwen: return [.china, .global, .us]
+        case .qwenCoding, .qwenToken, .zhipu, .zhipuPlan, .minimax, .minimaxPlan, .kimi, .kimiPlan:
+            return [.china, .global]
+        default:
+            return []
+        }
+    }
+
+    var selectedRegion: CloudTextRegion {
+        guard regions.count > 1,
+              let raw = UserDefaults.standard.string(forKey: "talktuck.byok.region." + rawValue),
+              let stored = CloudTextRegion(rawValue: raw), regions.contains(stored) else { return .china }
+        return stored
+    }
+
+    func setRegion(_ region: CloudTextRegion) {
+        guard regions.contains(region) else { return }
+        UserDefaults.standard.set(region.rawValue, forKey: "talktuck.byok.region." + rawValue)
+    }
 }

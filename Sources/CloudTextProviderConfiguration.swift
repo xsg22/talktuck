@@ -56,6 +56,9 @@ enum CloudTextPricing {
         ],
         .minimax: [
             "MiniMax-M3.1-Flash": .init(input: 1, output: 4, currency: .cny),
+            "MiniMax-M4": .init(input: 5, output: 20, currency: .cny),
+            "MiniMax-M4-Highspeed": .init(input: 10, output: 40, currency: .cny),
+            "DeepSeek-Flash": .init(input: 2, output: 8, currency: .cny, note: .peak),
             "MiniMax-M3": .init(input: 2.1, output: 8.4, currency: .cny, note: .longContext),
         ],
         .kimi: [

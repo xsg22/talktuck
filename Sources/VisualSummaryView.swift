@@ -46,6 +46,7 @@ enum SyncedSummaryLabel {
         case "deepseek-flash": return "DeepSeek Flash"
         case "deepseek-v4-pro": return "DeepSeek V4 Pro"
         case "deepseek-chat": return "DeepSeek Chat"
+        case "DeepSeek-Flash": return "DeepSeek Flash"
         case "qwen-plus": return "Qwen Plus"
         default: return raw
         }
