@@ -453,11 +453,17 @@ func doctorReport(root: URL) throws -> [String: Any] {
     }
     var probe = root
     while !FileManager.default.fileExists(atPath: probe.path), probe.path != "/" { probe.deleteLastPathComponent() }
-    if let values = try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]),
-       let free = values.volumeAvailableCapacityForImportantUsage, free > 0 {
-        let ok = free >= 500 * 1024 * 1024
-        checks.append(["id": "disk", "status": ok ? "ok" : "warn", "detail": ok ? "可用磁盘空间充足。" : "可用磁盘空间低于 500 MB。",
-                       "freeBytes": free, "totalBytes": Int64(values.volumeTotalCapacity ?? 0)])
+    if let values = try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeTotalCapacityKey]) {
+        let free = values.volumeAvailableCapacityForImportantUsage ?? Int64(values.volumeAvailableCapacity ?? 0)
+        if free > 0 {
+            let ok = free >= 500 * 1024 * 1024
+            checks.append(["id": "disk", "status": ok ? "ok" : "warn", "detail": ok ? "可用磁盘空间充足。" : "可用磁盘空间低于 500 MB。",
+                           "freeBytes": free, "totalBytes": Int64(values.volumeTotalCapacity ?? 0)])
+        } else {
+            checks.append(["id": "disk", "status": "warn", "detail": "无法确认可用磁盘空间。", "totalBytes": Int64(values.volumeTotalCapacity ?? 0)])
+        }
+    } else {
+        checks.append(["id": "disk", "status": "warn", "detail": "无法确认可用磁盘空间。"])
     }
     if let status, status.recording {
         checks.append(["id": "capture", "status": "warn", "detail": "当前正在录音；新导入会等待录音结束。"])
