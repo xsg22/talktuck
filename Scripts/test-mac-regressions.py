@@ -37,6 +37,7 @@ CORE = [
     ("mini", "MiniRecordingSmoke", True), ("recording-browsing", "RecordingBrowsingSmoke", True),
     ("capture-polish", "CapturePolishSmoke", True), ("live-recording", "LiveRecordingSmoke", False),
     ("cold-start", "AgentColdStartSmoke", True), ("lan-import", "LANImportSmoke", True),
+    ("sync-backlog", "SyncBacklogSmoke", True),
 ]
 EXTRA = [
     ("progressive-real", "ProgressiveRealPipelineSmoke", True),

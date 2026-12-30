@@ -2631,5 +2631,7 @@
   "paragraphId 与 audioPart/start/end 不能同时指定。": "paragraphId and audioPart/start/end can't be specified together.",
   "需要 paragraphId，或同时提供有效的 audioPart/start/end。": "Provide paragraphId, or valid audioPart/start/end together.",
   "target 仅支持 {0}。": "target supports only {0}.",
-  "不支持的 Agent 操作：{0}": "Unsupported Agent operation: {0}"
+  "不支持的 Agent 操作：{0}": "Unsupported Agent operation: {0}",
+  "有 {0} 条录音还没同步到 iPhone": "{0} new recording(s) have not synced to iPhone yet",
+  "在 iPhone 上打开 TalkTuck，即可把新录音同步过去。": "Open TalkTuck on iPhone to sync the new recordings."
 }

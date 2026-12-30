@@ -29,6 +29,7 @@ private let feedbackDiagnosticLog = Logger(subsystem: Bundle.main.bundleIdentifi
         ApplicationServices.state.startPairedLANSyncIfNeeded()
         ApplicationServices.state.startICloudSync()
         ApplicationServices.state.startCaptureCanonicalization()
+        ApplicationServices.state.startSyncBacklogReminders()
         ApplicationServices.state.refreshConnectorStatuses()
     }
     func applicationDidBecomeActive(_ notification: Notification) {

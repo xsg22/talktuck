@@ -277,6 +277,8 @@ final class AppState: ObservableObject {
     /// 最近一次从 iPhone 收到录音或每日回顾的时间；保存在本机偏好里供同步页展示。
     @Published private(set) var lanLastReceivedAt: Date? = UserDefaults.standard.object(forKey: "lanSync.lastReceivedAt.v1") as? Date
     private static let lanLastReceivedKey = "lanSync.lastReceivedAt.v1"
+    /// 定期重算同步积压（数量与等待时长随时间成熟），触发本机通知提醒。
+    private var syncBacklogTimer: Task<Void, Never>?
     let dingTalk: MCPConnectionStore
     let feishu: MCPConnectionStore
     let notion: MCPConnectionStore
@@ -637,6 +639,28 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 启动同步积压提醒（仅真实 App 入口调用）：纯本机评估已定稿录音是否还没同步到 iPhone，
+    /// 到达数量或等待时长阈值时投递一次本地通知，并带冷却避免频繁打扰。
+    func startSyncBacklogReminders() {
+        SyncBacklogNotifier.shared.requestAuthorizationIfNeeded()
+        evaluateSyncBacklog()
+        syncBacklogTimer?.cancel()
+        syncBacklogTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.evaluateSyncBacklog()
+            }
+        }
+    }
+
+    /// 重新评估积压：仅当 iPhone 已配对、局域网接收开启且有过联系记录时才提醒。
+    func evaluateSyncBacklog(now: Date = Date()) {
+        SyncBacklogNotifier.shared.evaluate(records: history, lastContact: lanLastReceivedAt,
+            receiveEnabled: LANSyncPreferences.shared.receiveEnabled,
+            paired: !lanSyncChannel.trustedDevices.isEmpty, now: now)
+    }
+
     private var accountRestorationTask: Task<Void, Never>?
     private var connectorStatusTask: Task<Void, Never>?
     private var connectorStatusCheckedAt = Date.distantPast
@@ -678,7 +702,7 @@ final class AppState: ObservableObject {
         return retry
     }
 
-    deinit { accountRestorationTask?.cancel(); lanSyncIdleTask?.cancel(); lanSyncRestartTask?.cancel() }
+    deinit { accountRestorationTask?.cancel(); lanSyncIdleTask?.cancel(); lanSyncRestartTask?.cancel(); syncBacklogTimer?.cancel() }
 
     private func configureLibrarySync() {
         guard let library else { return }
@@ -872,6 +896,7 @@ final class AppState: ObservableObject {
         let now = Date()
         lanLastReceivedAt = now
         UserDefaults.standard.set(now, forKey: Self.lanLastReceivedKey)
+        evaluateSyncBacklog(now: now)
     }
 
     /// 关闭「每日回顾」同步内容时，立即清掉已从 iPhone 收到的每日回顾。
