@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreGraphics
 import SwiftUI
 
 /// 屏幕右上角的自动录制确认提醒（发现会议 / 会议结束）。
@@ -97,6 +98,10 @@ struct AutoRecordPromptView: View {
         isStart ? L10n.text("要现在开始录音吗？") : L10n.text("要结束这次录音吗？")
     }
 
+    private var missingScreenCapturePermission: Bool {
+        isStart && !CGPreflightScreenCaptureAccess()
+    }
+
     private var acceptTitle: String { isStart ? L10n.text("开始录音") : L10n.text("结束录音") }
     private var declineTitle: String { isStart ? L10n.text("忽略") : L10n.text("继续录制") }
 
@@ -133,6 +138,16 @@ struct AutoRecordPromptView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(TalkTuckTheme.muted)
                 .accessibilityLabel(L10n.text(isStart ? "忽略本次提醒" : "关闭提醒，继续录制"))
+            }
+            if missingScreenCapturePermission {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
+                    Text(L10n.text("没有屏幕录制权限，本次录音只录麦克风；到系统设置授权后即可同时录到对方的声音。"))
+                        .font(.system(size: 11.5))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(TalkTuckTheme.warning)
+                .accessibilityIdentifier("auto-record-prompt-screen-permission-warning")
             }
             HStack(spacing: 8) {
                 HStack(spacing: 5) {

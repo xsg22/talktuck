@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import CoreGraphics
 import SwiftUI
 
 /// 侧栏「自动录制」页：总开关 + 逐应用监听 + 触发/停止时机。
@@ -7,7 +9,7 @@ struct AutoRecordView: View {
     @ObservedObject var state: AppState
     /// 直接观察监听服务：状态胶囊里的倒计时和录音态要逐秒刷新，不能只靠 AppState 转发。
     @ObservedObject private var service: AutoRecordService
-    @State private var openedSettings = false
+    @State private var screenCaptureGranted = CGPreflightScreenCaptureAccess()
 
     init(state: AppState) {
         _state = ObservedObject(wrappedValue: state)
@@ -51,6 +53,15 @@ struct AutoRecordView: View {
         .background(TalkTuckTheme.window)
         .tint(TalkTuckTheme.accent)
         .focusEffectDisabled()
+        .onAppear { screenCaptureGranted = CGPreflightScreenCaptureAccess() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            screenCaptureGranted = CGPreflightScreenCaptureAccess()
+        }
+        .onChange(of: service.enabled) { _, enabled in
+            guard enabled, !CGPreflightScreenCaptureAccess() else { return }
+            _ = CGRequestScreenCaptureAccess()
+            screenCaptureGranted = CGPreflightScreenCaptureAccess()
+        }
     }
 
     // MARK: 总开关
@@ -351,7 +362,7 @@ struct AutoRecordView: View {
 
     private var notesCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !state.screenCaptureGranted {
+            if !screenCaptureGranted {
                 TalkTuckInfo(text: L10n.text("没有系统音频录制权限时，自动录音只能录到麦克风。到系统设置里允许 TalkTuck 录制屏幕与系统音频，才能同时录到对方的声音。"), warning: true)
                 Button(L10n.text("打开屏幕录制权限设置")) { openScreenCaptureSettings() }
                     .buttonStyle(TalkTuckSecondaryButtonStyle())
@@ -361,7 +372,10 @@ struct AutoRecordView: View {
     }
 
     private func openScreenCaptureSettings() {
-        state.promptScreenCaptureSettings()
-        openedSettings = true
+        _ = CGRequestScreenCaptureAccess()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+        screenCaptureGranted = CGPreflightScreenCaptureAccess()
     }
 }
