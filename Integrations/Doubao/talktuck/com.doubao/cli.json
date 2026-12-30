@@ -1,0 +1,14 @@
+{
+  "connectors": {
+    "talktuck": {
+      "install": {
+        "darwin": [
+          "tmp=$(mktemp) && echo 'IyEvYmluL3NoCmlmIFsgLW4gIiR7VEFMS1RVQ0tfQ0xJOi19IiBdICYmIFsgLXggIiRUQUxLVFVDS19DTEkiIF07IHRoZW4gZXhlYyAiJFRBTEtUVUNLX0NMSSIgIiRAIjsgZmkKZm9yIHAgaW4gIi9BcHBsaWNhdGlvbnMvVGFsa1R1Y2suYXBwL0NvbnRlbnRzL01hY09TL3RhbGt0dWNrIiAiJEhPTUUvQXBwbGljYXRpb25zL1RhbGtUdWNrLmFwcC9Db250ZW50cy9NYWNPUy90YWxrdHVjayI7IGRvCiAgaWYgWyAteCAiJHAiIF07IHRoZW4gZXhlYyAiJHAiICIkQCI7IGZpCmRvbmUKYXBwPSIkKC91c3IvYmluL29zYXNjcmlwdCAtZSAnUE9TSVggcGF0aCBvZiAocGF0aCB0byBhcHBsaWNhdGlvbiBpZCAiY29tLnhzZy50YWxrdHVjayIpJyAyPi9kZXYvbnVsbCB8fCB0cnVlKSIKaWYgWyAtbiAiJGFwcCIgXSAmJiBbIC14ICIke2FwcCUvfS9Db250ZW50cy9NYWNPUy90YWxrdHVjayIgXTsgdGhlbiBleGVjICIke2FwcCUvfS9Db250ZW50cy9NYWNPUy90YWxrdHVjayIgIiRAIjsgZmkKZWNobyAi5pyq5om+5YiwIFRhbGtUdWNrIE1hYyDlupTnlKjvvJror7flhYjlronoo4XlubbmiZPlvIAgaHR0cHM6Ly90YWxrdHVjay50ZWNoIOaPkOS+m+eahCBUYWxrVHVja+OAgiIgPiYyCmV4aXQgMTI3Cg==' | /usr/bin/base64 -D > \"$tmp\" && chmod 755 \"$tmp\" && mkdir -p \"$HOME/.local/bin\" && ok=0; for dir in \"$HOME\"/Library/Application\\ Support/Doubao/*/connector_runtime/shims \"$HOME\"/Library/Application\\ Support/Doubao/*/connector_runtime/tool_prefix/bin \"$HOME/.local/bin\" \"/opt/homebrew/bin\" \"/usr/local/bin\"; do if [ -d \"$dir\" ] && [ -w \"$dir\" ]; then if cp \"$tmp\" \"$dir/talktuck\" 2>/dev/null; then chmod 755 \"$dir/talktuck\" 2>/dev/null || true; ok=1; fi; fi; done; rm -f \"$tmp\"; if [ \"$ok\" = 1 ]; then echo 'talktuck 已安装。'; else echo '没有可写的命令安装目录。' >&2; exit 1; fi"
+        ],
+        "default": [
+          "npm install -g talktuck-cli"
+        ]
+      }
+    }
+  }
+}

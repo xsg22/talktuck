@@ -58,17 +58,23 @@ struct ConnectorsView: View {
     // MARK: AI 访问
 
     @ViewBuilder private var accessContent: some View {
-        TalkTuckCard(spacing: 16) {
+        TalkTuckCard(spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
                 Image(systemName: "sparkles").font(.system(size: 19)).foregroundStyle(TalkTuckTheme.accent)
                     .frame(width: 44, height: 44)
                     .background(TalkTuckTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 6) {
                     Text(L10n.text("连接你的 AI 助手")).font(AppTypography.heading)
-                    Text(L10n.text("复制提示词，发给 Codex、Claude Code、WorkBuddy、豆包等助手。由助手安装 TalkTuck Skill（talktuck），并验证转录查询。"))
+                    Text(L10n.text("为每个常用助手准备好对应的插件、扩展或 Skill，点一下即可安装到它自己的目录；豆包在插件页启用后即可调用本机转写。"))
                         .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+        AgentIntegrationsSection(state: state)
+        TalkTuckCard(spacing: 12) {
+            Text(L10n.text("其他支持 Shell 或 MCP 的助手")).font(AppTypography.heading)
+            Text(L10n.text("除上面的助手外，也可以复制接入提示词，让助手按 setup 返回的 Skill 自行配置。"))
+                .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
                 Button(L10n.text(copied ? "再次复制接入提示词" : "复制接入提示词")) { copied = state.copyAgentPrompt() }
                     .buttonStyle(TalkTuckPrimaryButtonStyle())

@@ -1,4 +1,4 @@
 interface:
   display_name: "TalkTuck"
-  short_description: "Query local transcripts and control recording on request"
+  short_description: "Query local transcripts, transcribe local media, control recording on request"
   default_prompt: "Use $talktuck to find my latest recording transcript."

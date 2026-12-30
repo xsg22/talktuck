@@ -33,6 +33,10 @@ verify_app() {
     cmp Resources/AppIcon.png "$bundle/Contents/Resources/AppIcon.png"
     [[ -f "$bundle/Contents/Resources/AgentSkill/talktuck/SKILL.md" ]]
     cmp Resources/AgentSkill/talktuck/SKILL.md "$bundle/Contents/Resources/AgentSkill/talktuck/SKILL.md"
+    [[ -f "$bundle/Contents/Resources/AgentIntegrations/doubao-plugin/plugin.json" ]]
+    [[ -f "$bundle/Contents/Resources/AgentIntegrations/doubao-plugin/com.doubao/cli.json" ]]
+    [[ -f "$bundle/Contents/Resources/AgentIntegrations/doubao-plugin/skills/talktuck/SKILL.md" ]]
+    cmp Integrations/Doubao/talktuck/plugin.json "$bundle/Contents/Resources/AgentIntegrations/doubao-plugin/plugin.json"
     "$bundle/Contents/MacOS/talktuck" setup --json > "$verificationRoot/agent-setup.json"
     python3 - "$verificationRoot/agent-setup.json" "$releaseVersion" <<'PY'
 import json, sys

@@ -21,6 +21,10 @@ xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 \
 cp Resources/ASRModels.json "$app/Contents/Resources/"
 cp Resources/VoiceprintModels.json "$app/Contents/Resources/"
 ditto Resources/AgentSkill "$app/Contents/Resources/AgentSkill"
+mkdir -p "$app/Contents/Resources/AgentIntegrations/doubao-plugin"
+cp Integrations/Doubao/talktuck/plugin.json Integrations/Doubao/talktuck/README.md "$app/Contents/Resources/AgentIntegrations/doubao-plugin/"
+ditto Integrations/Doubao/talktuck/com.doubao "$app/Contents/Resources/AgentIntegrations/doubao-plugin/com.doubao"
+ditto Integrations/Doubao/talktuck/skills "$app/Contents/Resources/AgentIntegrations/doubao-plugin/skills"
 ditto Resources/Localization "$app/Contents/Resources/Localization"
 ditto Resources/ProviderLogos "$app/Contents/Resources/ProviderLogos"
 if [[ -L "$app/Contents/Resources/Engine" ]]; then unlink "$app/Contents/Resources/Engine"; fi

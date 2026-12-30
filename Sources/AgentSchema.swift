@@ -11,6 +11,8 @@ struct AgentAudio: Codable, Equatable {
 struct AgentSpeaker: Codable, Equatable {
     var id: String
     var name: String
+    /// True when the speaker carries a real name (voiceprint match or user rename) instead of a placeholder label.
+    var named: Bool? = nil
 }
 struct AgentParagraph: Codable, Equatable {
     var id: UUID
@@ -36,8 +38,36 @@ struct AgentOrganization: Codable, Equatable {
     var revision = 0
     var group: AgentCollection?
 }
+/// Machine-readable job state for agents. `stage` is one of:
+/// queued, transcribing, analyzing_speakers, completed, partial, failed, interrupted, recording, not_requested.
+struct AgentProcessing: Codable, Equatable {
+    var stage: String
+    var errorCode: String? = nil
+    var message: String? = nil
+}
+struct AgentReadiness: Codable, Equatable {
+    /// Final transcript text is saved and usable.
+    var transcript: Bool
+    /// Speaker analysis raw status: notStarted, processing, completed, partial, failed, cancelled.
+    var speakers: String
+    /// Transcript text can be consumed now, even if speaker analysis is still incomplete.
+    var usable: Bool
+}
+struct AgentImportInfo: Codable, Equatable {
+    var originalFileName: String
+    var mediaKind: String
+    var contentHash: String
+    var byteSize: Int64? = nil
+}
+/// Options actually applied to this transcription run, so an agent can state provenance.
+struct AgentAppliedOptions: Codable, Equatable {
+    var language: String
+    var personalHotwordCount: Int
+    var requestHotwordCount: Int
+    var contextProvided: Bool
+}
 struct AgentRecording: Codable, Equatable {
-    var schemaVersion = 1
+    var schemaVersion = 2
     var organization: AgentOrganization? = nil
     var id: UUID
     var title: String
@@ -63,6 +93,10 @@ struct AgentRecording: Codable, Equatable {
     var previewIsFinal = false
     var livePreview: String?
     var legacyContentAvailable: Bool
+    var processing: AgentProcessing? = nil
+    var readiness: AgentReadiness? = nil
+    var importInfo: AgentImportInfo? = nil
+    var appliedOptions: AgentAppliedOptions? = nil
 }
 struct AgentChange: Codable {
     var metadataRevision: Int? = nil
@@ -88,6 +122,66 @@ enum AgentCodec {
     }
 }
 
+extension AgentRecording {
+    static let terminalStages: Set<String> = ["completed", "partial", "failed", "interrupted", "not_requested"]
+
+    static func derivedStage(status: String, queued: Bool, transcriptionReady: Bool, speakerAnalysisStatus: String) -> String {
+        if status == "recording" { return "recording" }
+        if status == "transcribing" { return "transcribing" }
+        if status == "failed" { return "failed" }
+        if status == "interrupted" { return "interrupted" }
+        if queued { return "queued" }
+        if transcriptionReady {
+            switch speakerAnalysisStatus {
+            case "processing": return "analyzing_speakers"
+            case "completed": return "completed"
+            default: return "partial"
+            }
+        }
+        return "not_requested"
+    }
+
+    static func derivedReadiness(transcriptionReady: Bool, speakerAnalysisStatus: String) -> AgentReadiness {
+        AgentReadiness(transcript: transcriptionReady, speakers: speakerAnalysisStatus, usable: transcriptionReady)
+    }
+
+    /// Older schema v1 snapshots have no job fields; derive them from existing status without rewriting the file.
+    mutating func fillLegacyFields() {
+        if readiness == nil {
+            readiness = Self.derivedReadiness(transcriptionReady: transcriptionReady, speakerAnalysisStatus: speakerAnalysisStatus)
+        }
+        if processing == nil {
+            let stage = Self.derivedStage(status: status, queued: false, transcriptionReady: transcriptionReady, speakerAnalysisStatus: speakerAnalysisStatus)
+            var errorCode: String? = nil
+            if stage == "failed" { errorCode = "transcription_failed" }
+            else if stage == "interrupted" { errorCode = "interrupted" }
+            else if stage == "partial" {
+                switch speakerAnalysisStatus {
+                case "cancelled": errorCode = "speakers_cancelled"
+                default: errorCode = nil
+                }
+            }
+            processing = AgentProcessing(stage: stage, errorCode: errorCode, message: nil)
+        }
+        if speakers.contains(where: { $0.named == nil }) {
+            speakers = speakers.map { speaker in
+                var value = speaker
+                if value.named == nil { value.named = AgentSpeaker.isNamed(value.name) }
+                return value
+            }
+        }
+    }
+}
+
+extension AgentSpeaker {
+    static func isNamed(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "未命名发言人" else { return false }
+        if trimmed.range(of: #"^发言人\s*[0-9]+$"#, options: .regularExpression) != nil { return false }
+        return !["麦克风", "系统声音", "原有正文", "发言人未确定", "重叠发言"].contains(trimmed)
+    }
+}
+
 /// 只读访问发布目录；不恢复会议、不创建目录、不启动App或模型。
 struct AgentReadStore {
     let root: URL
@@ -96,7 +190,8 @@ struct AgentReadStore {
         let base = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"
         guard url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(base) else { throw AgentReadError.unsafePath }
         var record = try AgentCodec.decoder().decode(AgentRecording.self, from: Data(contentsOf: url))
-        guard record.schemaVersion == 1, record.id == id else { throw AgentReadError.invalidRecord }
+        guard [1, 2].contains(record.schemaVersion), record.id == id else { throw AgentReadError.invalidRecord }
+        if record.schemaVersion < 2 { record.fillLegacyFields() }
         if !includePreview { record.livePreview = nil }
         return record
     }

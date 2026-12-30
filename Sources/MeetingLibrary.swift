@@ -100,6 +100,30 @@ struct LibraryOrganization: Codable, Equatable {
     }
 }
 
+/// Agent 导入时保存的来源信息，用于幂等去重（同一文件不重复入库）与结果说明。
+struct ImportedMedia: Codable, Equatable {
+    var originalFileName: String
+    var mediaKind: String
+    var contentHash: String
+    var byteSize: Int64? = nil
+    var request: AgentTranscriptionRequest? = nil
+}
+
+/// 单次导入请求附带的转写参数，只作用于本条录音，不写回用户的热词或声纹库。
+struct AgentTranscriptionRequest: Codable, Equatable {
+    var language: String? = nil
+    var hotwords: [String]? = nil
+    var context: String? = nil
+}
+
+/// 实际应用到这次转写的参数，供 Agent 说明结果来源（是否带热词/语言/领域背景）。
+struct AppliedTranscriptionOptions: Codable, Equatable {
+    var language: String
+    var personalHotwordCount: Int
+    var requestHotwordCount: Int
+    var contextProvided: Bool
+}
+
 /// seconds 沿用 0.1 版的转录处理耗时；duration 才是会议音频时长。
 struct MeetingRecord: Codable, Identifiable, Equatable {
     var identitySchemaVersion = 2
@@ -182,6 +206,10 @@ struct MeetingRecord: Codable, Identifiable, Equatable {
     var recordingEvents: [MeetingRecordingEvent] = []
     /// iPhone 端已删除本地音频，只保留文字；这类记录没有可播放音频。
     var audioRemoved = false
+    /// Agent 导入来源（文件指纹、原始文件名、按次转写参数）；普通录音与手机同步记录为 nil。
+    var importedMedia: ImportedMedia? = nil
+    /// 本次转写实际应用的语言、热词与领域背景，供 Agent 读取；不影响用户配置。
+    var appliedTranscription: AppliedTranscriptionOptions? = nil
 
     init(id: UUID = UUID(), title: String, created: Date = Date(), text: String = "",
          subtitles: String = "", language: String = "zh", seconds: Double = 0,
@@ -214,6 +242,7 @@ struct MeetingRecord: Codable, Identifiable, Equatable {
         case legacyLiveText, liveUtterances, transcriptParagraphs, originalRecognitionCandidates, speakerNames, speakerAliases, speakerAnalysisStatus, speakerAnalysisMessage
         case importedCaptureSessions, transcriptionEngine, previewEngine, pendingAudioFiles, audioDurations, audioFiles, recordingSessionMode, continuousSegmentFiles, status, recoveryMessage, updated, previewText, enhancedNotes, assistantEntries, summaryCitations, enhancedNotesCitations, summaryContextWasTruncated, enhancedNotesContextWasTruncated
         case visualSummary, mindMap, summaryModel, summarySource, summaryFormat, recordingEvents, audioRemoved
+        case importedMedia, appliedTranscription
     }
 
     init(from decoder: Decoder) throws {
@@ -288,6 +317,8 @@ struct MeetingRecord: Codable, Identifiable, Equatable {
         summaryFormat = try values.decodeIfPresent(String.self, forKey: .summaryFormat)
         recordingEvents = try values.decodeIfPresent([MeetingRecordingEvent].self, forKey: .recordingEvents) ?? []
         audioRemoved = try values.decodeIfPresent(Bool.self, forKey: .audioRemoved) ?? false
+        importedMedia = try values.decodeIfPresent(ImportedMedia.self, forKey: .importedMedia)
+        appliedTranscription = try values.decodeIfPresent(AppliedTranscriptionOptions.self, forKey: .appliedTranscription)
     }
 
     var highlightedRecordingEvents: [MeetingRecordingEvent] {

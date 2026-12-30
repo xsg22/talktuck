@@ -8,6 +8,10 @@ cp Resources/VoiceprintModels.json .build/TalkTuckAgentPreview.app/Contents/Reso
 cp Resources/ASRTestSpeech.m4a .build/TalkTuckAgentPreview.app/Contents/Resources/
 cp Docs/design-v2/manifest.json .build/TalkTuckAgentPreview.app/Contents/Resources/UIPages.json
 ditto Resources/AgentSkill .build/TalkTuckAgentPreview.app/Contents/Resources/AgentSkill
+mkdir -p .build/TalkTuckAgentPreview.app/Contents/Resources/AgentIntegrations/doubao-plugin
+cp Integrations/Doubao/talktuck/plugin.json Integrations/Doubao/talktuck/README.md .build/TalkTuckAgentPreview.app/Contents/Resources/AgentIntegrations/doubao-plugin/
+ditto Integrations/Doubao/talktuck/com.doubao .build/TalkTuckAgentPreview.app/Contents/Resources/AgentIntegrations/doubao-plugin/com.doubao
+ditto Integrations/Doubao/talktuck/skills .build/TalkTuckAgentPreview.app/Contents/Resources/AgentIntegrations/doubao-plugin/skills
 ditto Resources/Localization .build/TalkTuckAgentPreview.app/Contents/Resources/Localization
 ditto Resources/ProviderLogos .build/TalkTuckAgentPreview.app/Contents/Resources/ProviderLogos
 xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 Sources/AgentSchema.swift Sources/TalkTuckControl.swift Sources/AgentSetup.swift Native/AgentCLI/main.swift -o .build/TalkTuckAgentPreview.app/Contents/MacOS/talktuck

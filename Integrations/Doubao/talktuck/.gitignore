@@ -1,0 +1,5 @@
+/.dbx/
+/.build-upload.log
+!/project.json
+/.agents/skills/doubao-plugin-creator
+/AGENTS.md

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "talktuck",
+  "description": "调用 Mac 上已安装的 TalkTuck，把本地音频或视频导入并完成语音识别、热词、分人、声纹命名，再读取结构化转写结果继续处理；也可查询已有录音与转录。需要 macOS 上的 TalkTuck 应用。",
+  "extensions": {
+    "com.doubao": {
+      "displayName": {
+        "zh": "TalkTuck 转写",
+        "en": "TalkTuck Transcribe"
+      },
+      "displayDescription": {
+        "zh": "把本机音频或视频交给 Mac 上的 TalkTuck 完成导入、语音识别、热词、分人、声纹命名，并读取结构化转写结果继续处理；支持查询已有录音与转录。需要已安装并打开 TalkTuck Mac 应用。",
+        "en": "Import local audio or video into TalkTuck on your Mac for transcription, hotwords, speaker diarization and voiceprint naming, then read the structured transcript for follow-up work."
+      },
+      "icon": "./com.doubao/assets/icon.png",
+      "chatIcon": "./com.doubao/assets/icon.png"
+    }
+  }
+}

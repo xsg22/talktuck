@@ -111,6 +111,7 @@ final class AppState: ObservableObject {
     @Published private(set) var importingAudioCount = 0
     private let copyImportedAudio: @Sendable (URL, URL) throws -> Void
     private var importTail: Task<Void, Never>?
+    private var agentImportTail: Task<Void, Never>?
     private var queuedImportCount = 0
     private var queueDiagnosticIDs: [UUID: String] = [:]
     private var transcriptionDiagnosticStart: UInt64?
@@ -841,9 +842,22 @@ final class AppState: ObservableObject {
     }
 
     func processTalkTuckCommands() {
-        for (url, command) in TalkTuckControlQueue.pending(root: storage.appendingPathComponent("AgentData")) {
+        for (url, command) in TalkTuckControlQueue.pending(root: agentDataURL) {
             var result = ""
             var accepted = true
+            if command.action == TalkTuckControlQueue.importAction {
+                if Date().timeIntervalSince(command.createdAt) > TalkTuckControlQueue.importCommandLifetime || command.createdAt.timeIntervalSinceNow > 5 {
+                    TalkTuckControlQueue.finish(url, root: agentDataURL, result: "命令已过期，请重新发起导入。", accepted: false, details: ["errorCode": "command_expired", "items": [Any]()])
+                    continue
+                }
+                guard command.importRequest != nil else {
+                    TalkTuckControlQueue.finish(url, root: agentDataURL, result: "导入请求缺少参数。", accepted: false, details: ["errorCode": "invalid_request", "items": [Any]()])
+                    continue
+                }
+                guard TalkTuckControlQueue.claim(url, root: agentDataURL) else { continue }
+                enqueueAgentImport(command)
+                continue
+            }
             if Date().timeIntervalSince(command.createdAt) > 30 || command.createdAt.timeIntervalSinceNow > 5 {
                 TalkTuckControlQueue.finish(url, root: agentDataURL, result: "命令已过期，请查询状态后重新发起。", accepted: false)
                 continue
@@ -874,8 +888,137 @@ final class AppState: ObservableObject {
                 if let current, !recording, current.audioFiles.isEmpty == false { transcribe(recordingID:current.id); result = "转录重试请求已接受" } else { result = "当前没有可重试音频" }
             default: result = "未识别控制动作"; accepted = false
             }
-            TalkTuckControlQueue.finish(url, root: storage.appendingPathComponent("AgentData"), result: result, accepted: accepted)
+            TalkTuckControlQueue.finish(url, root: agentDataURL, result: result, accepted: accepted)
         }
+    }
+
+    /// Agent 导入按顺序串行执行，避免同一文件并发入库或抢占录音队列。
+    private func enqueueAgentImport(_ command: TalkTuckControlCommand) {
+        let previous = agentImportTail
+        agentImportTail = Task { [self] in
+            await previous?.value
+            await performAgentImport(command)
+        }
+    }
+
+    private func performAgentImport(_ command: TalkTuckControlCommand) async {
+        guard let rawRequest = command.importRequest else { return }
+        var items: [[String: Any]] = []
+        var acceptedAny = false
+        var message = ""
+        do {
+            let request = try rawRequest.validated()
+            guard let library else { throw AgentImportError.code("library_unavailable", "本地录音资料库不可用。") }
+            for path in request.paths {
+                do {
+                    let item = try await importAgentFile(path: path, request: request, library: library)
+                    if item["status"] as? String != "failed" { acceptedAny = true }
+                    items.append(item)
+                } catch let error as AgentImportError {
+                    items.append(["path": path, "status": "failed", "errorCode": error.code, "message": error.message])
+                } catch {
+                    items.append(["path": path, "status": "failed", "errorCode": "import_failed", "message": error.localizedDescription])
+                }
+            }
+            message = acceptedAny ? "导入请求已处理，请按 recordingId 查询状态。" : "没有文件导入成功。"
+        } catch let error as AgentImportError {
+            message = error.message
+            items = rawRequest.paths.map { ["path": $0, "status": "failed", "errorCode": error.code, "message": error.message] }
+        } catch {
+            message = error.localizedDescription
+            items = rawRequest.paths.map { ["path": $0, "status": "failed", "errorCode": "invalid_request", "message": error.localizedDescription] }
+        }
+        TalkTuckControlQueue.complete(id: command.id, root: agentDataURL, result: message, accepted: acceptedAny, details: ["items": items])
+        if acceptedAny { startNextQueuedTranscription() }
+    }
+
+    private func importAgentFile(path: String, request: TalkTuckImportRequest, library: MeetingLibrary) async throws -> [String: Any] {
+        let source = URL(fileURLWithPath: path)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: source.path, isDirectory: &isDirectory) else {
+            throw AgentImportError.code("file_missing", "文件不存在：\(path)")
+        }
+        guard !isDirectory.boolValue else { throw AgentImportError.code("not_a_file", "路径不是文件：\(path)") }
+        guard FileManager.default.isReadableFile(atPath: source.path) else { throw AgentImportError.code("file_unreadable", "文件不可读取：\(path)") }
+        guard let type = UTType(filenameExtension: source.pathExtension.lowercased()) else {
+            throw AgentImportError.code("unsupported_format", "不支持的文件类型：\(source.lastPathComponent)")
+        }
+        let isAudio = type.conforms(to: .audio)
+        let isVideo = type.conforms(to: .movie) || type.conforms(to: .video)
+        guard isAudio || isVideo else { throw AgentImportError.code("unsupported_format", "仅支持音频或视频文件：\(source.lastPathComponent)") }
+        let attributes = try? FileManager.default.attributesOfItem(atPath: source.path)
+        let byteSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+        guard byteSize > 0 else { throw AgentImportError.code("empty_file", "文件为空：\(source.lastPathComponent)") }
+        guard byteSize <= 10 * 1024 * 1024 * 1024 else { throw AgentImportError.code("file_too_large", "文件超过 10 GB 上限：\(source.lastPathComponent)") }
+
+        let hash = try await Task.detached(priority: .utility) { try AgentImportSupport.sha256(ofFile: source) }.value
+        if !request.force, let existing = history.first(where: { $0.importedMedia?.contentHash == hash }) {
+            var record = existing
+            var requeued = false
+            if record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               record.status != .failed, record.status != .transcribing, record.queuedTranscriptionAt == nil {
+                record.queuedTranscriptionAt = Date()
+                try? update(record)
+                requeued = true
+            }
+            return ["path": path, "status": "existing", "recordingId": record.id.uuidString, "requeued": requeued]
+        }
+
+        var temporaryAudio: URL?
+        let importURL: URL
+        let mediaKind: String
+        if isVideo {
+            mediaKind = "video"
+            let extracted = try await AgentImportSupport.extractAudioTrack(from: source)
+            importURL = extracted
+            temporaryAudio = extracted
+        } else {
+            mediaKind = "audio"
+            importURL = source
+        }
+        defer { if let temporaryAudio { try? FileManager.default.removeItem(at: temporaryAudio) } }
+
+        var record = MeetingRecord(title: source.deletingPathExtension().lastPathComponent, language: request.language ?? language, status: .recorded)
+        record.source = .imported
+        record.queuedTranscriptionAt = Date()
+        record.importedMedia = ImportedMedia(originalFileName: source.lastPathComponent, mediaKind: mediaKind, contentHash: hash, byteSize: byteSize,
+            request: AgentTranscriptionRequest(language: request.language, hotwords: request.hotwords, context: request.context))
+        do {
+            let destination = try library.importDestination(for: record.id, source: importURL)
+            do {
+                let parent = destination.deletingLastPathComponent()
+                try await Task.detached(priority: .utility) {
+                    let fm = FileManager.default
+                    try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+                    do { try fm.copyItem(at: importURL, to: destination) }
+                    catch { try? fm.removeItem(at: destination); throw error }
+                }.value
+            } catch {
+                try? FileManager.default.removeItem(at: destination.deletingLastPathComponent().deletingLastPathComponent())
+                throw AgentImportError.code("copy_failed", "复制文件失败：\(error.localizedDescription)")
+            }
+            if let duration = try? await AVURLAsset(url: destination).load(.duration), duration.seconds.isFinite, duration.seconds > 0 {
+                record.duration = duration.seconds
+                record.audioDurations[destination.lastPathComponent] = duration.seconds
+            }
+            do {
+                try library.registerImportedAudio(destination, into: &record)
+            } catch {
+                try? FileManager.default.removeItem(at: destination)
+                throw AgentImportError.code("library_save_failed", "写入录音库失败：\(error.localizedDescription)")
+            }
+        }
+        publishStoredRecord(record)
+        queueEvent("import-saved", id: record.id, phase: "agent-import", outcome: "queued")
+        return ["path": path, "status": "queued", "recordingId": record.id.uuidString]
+    }
+
+    private static func mergedHotwords(_ base: [String], _ extra: [String]?) -> [String] {
+        guard let extra, !extra.isEmpty else { return base }
+        var seen = Set(base.map { $0.lowercased() })
+        var result = base
+        for word in extra where seen.insert(word.lowercased()).inserted { result.append(word) }
+        return result
     }
 
     private func update(_ record: MeetingRecord) throws {
@@ -1201,6 +1344,18 @@ final class AppState: ObservableObject {
         }
         let wasQueued = record.queuedTranscriptionAt != nil
         let wasRetry = record.status == .failed || record.status == .interrupted
+        let request = record.importedMedia?.request
+        let personalHotwords = hotwords.words
+        let selectedLanguage = request?.language ?? record.language
+        let selectedHotwords = Self.mergedHotwords(personalHotwords, request?.hotwords)
+        let meetingTitle = record.title
+        let priorText = String(record.text.suffix(1800))
+        let preview = String(record.previewText.suffix(2000))
+        var initialHotwordContext = meetingTitle + "\n" + priorText
+        if let context = request?.context, !context.isEmpty { initialHotwordContext = context + "\n" + initialHotwordContext }
+        record.language = selectedLanguage
+        record.appliedTranscription = AppliedTranscriptionOptions(language: selectedLanguage, personalHotwordCount: personalHotwords.count,
+            requestHotwordCount: request?.hotwords?.count ?? 0, contextProvided: !(request?.context?.isEmpty ?? true))
         record.status = .transcribing; record.recoveryMessage = nil; record.queuedTranscriptionAt = nil
         do { try update(record) }
         catch { queueEvent("transcription-blocked", id: id, phase: "save", outcome: "save-failed"); self.error = error.localizedDescription; return }
@@ -1215,14 +1370,8 @@ final class AppState: ObservableObject {
             Task { @MainActor in if let self, self.busy && !self.recording && !self.preparing { self.elapsed += 1 } }
         }
         let engine = TranscriptionEngine(); self.engine = engine
-        let selectedLanguage = record.language
-        let selectedHotwords = hotwords.words
         let selectedCorrections = hotwords.corrections
         let allowParaformerFallback = true
-        let meetingTitle = record.title
-        let priorText = String(record.text.suffix(1800))
-        let preview = String(record.previewText.suffix(2000))
-        let initialHotwordContext = meetingTitle + "\n" + priorText
         task = Task { [self] in
             let start = Date()
             var textCommitted = false

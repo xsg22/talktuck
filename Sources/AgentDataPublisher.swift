@@ -60,15 +60,41 @@ final class AgentDataPublisher {
         let catalog = fm.fileExists(atPath: catalogURL.path) ? try JSONDecoder().decode(LibraryOrganization.self, from: Data(contentsOf: catalogURL)) : LibraryOrganization()
         let group = catalog.group(record.groupID).map { AgentCollection(id: $0.id, name: $0.name) }
         let organization = AgentOrganization(group: group)
+        let stage = AgentRecording.derivedStage(status: record.status.rawValue, queued: record.queuedTranscriptionAt != nil,
+            transcriptionReady: transcriptionReady, speakerAnalysisStatus: record.speakerAnalysisStatus.rawValue)
+        var errorCode: String? = nil
+        var processingMessage: String? = nil
+        switch stage {
+        case "failed": errorCode = "transcription_failed"; processingMessage = record.recoveryMessage
+        case "interrupted": errorCode = "interrupted"; processingMessage = record.recoveryMessage
+        case "analyzing_speakers": processingMessage = record.speakerAnalysisMessage
+        case "partial":
+            switch record.speakerAnalysisStatus {
+            case .failed: errorCode = "speakers_failed"
+            case .cancelled: errorCode = "speakers_cancelled"
+            case .partial: errorCode = "speakers_partial"
+            default: break
+            }
+            processingMessage = record.speakerAnalysisMessage.isEmpty ? nil : record.speakerAnalysisMessage
+        default: break
+        }
+        let processing = AgentProcessing(stage: stage, errorCode: errorCode, message: processingMessage)
+        let readiness = AgentRecording.derivedReadiness(transcriptionReady: transcriptionReady, speakerAnalysisStatus: record.speakerAnalysisStatus.rawValue)
+        let importInfo = record.importedMedia.map { AgentImportInfo(originalFileName: $0.originalFileName, mediaKind: $0.mediaKind, contentHash: $0.contentHash, byteSize: $0.byteSize) }
+        let appliedOptions = record.appliedTranscription.map { AgentAppliedOptions(language: $0.language, personalHotwordCount: $0.personalHotwordCount, requestHotwordCount: $0.requestHotwordCount, contextProvided: $0.contextProvided) }
         return AgentRecording(organization: organization, id: record.id, title: record.title, createdAt: record.created, updatedAt: record.updated, status: record.status.rawValue,
             language: record.language, duration: record.duration, revision: revision, contentDigest: "", transcriptionReady: transcriptionReady,
             speakerAnalysisStatus: record.speakerAnalysisStatus.rawValue, ready: transcriptionReady && record.speakerAnalysisStatus != .processing,
             finalText: record.text, originalSubtitles: record.subtitles, markdown: markdown(record), paragraphs: paragraphs, audioFiles: audio,
-            speakers: Array(Set(record.transcriptParagraphs.flatMap(\.speakerIDs).map { record.canonicalSpeaker($0) })).sorted().map { AgentSpeaker(id: $0, name: record.speakerName($0)) },
+            speakers: Array(Set(record.transcriptParagraphs.flatMap(\.speakerIDs).map { record.canonicalSpeaker($0) })).sorted().map {
+                let name = record.speakerName($0)
+                return AgentSpeaker(id: $0, name: name, named: AgentSpeaker.isNamed(name))
+            },
             transcriptionEngine: record.transcriptionEngine, previewEngine: record.previewEngine,
             captureWarnings: record.captureWarnings.isEmpty ? nil : record.captureWarnings,
             livePreview: record.previewText.isEmpty ? nil : record.previewText,
-            legacyContentAvailable: !record.notes.isEmpty || !(record.summary ?? "").isEmpty || !record.enhancedNotes.isEmpty || !record.assistantEntries.isEmpty)
+            legacyContentAvailable: !record.notes.isEmpty || !(record.summary ?? "").isEmpty || !record.enhancedNotes.isEmpty || !record.assistantEntries.isEmpty,
+            processing: processing, readiness: readiness, importInfo: importInfo, appliedOptions: appliedOptions)
     }
     // Only a full, account-scoped refresh batches the index. Per-record saves
     // and change notifications remain atomic and immediately visible.
@@ -198,16 +224,20 @@ final class AgentDataPublisher {
         ["id": record.id.uuidString, "title": record.title, "status": record.status, "revision": String(record.revision)]
     }
     static let instructions = """
-    # TalkTuck · 本机 Agent 接口 v1
-    用App包内 Contents/MacOS/talktuck 执行 setup --json 获取 Skill 和安装说明，或执行 list、read UUID --format json|md|txt|srt、audio UUID、changes --since N 或 mcp。文件接入说明见 SETUP.md。
+    # TalkTuck · 本机 Agent 接口 v2
+    用App包内 Contents/MacOS/talktuck 执行 setup --json 获取 Skill 和安装说明，或执行 list、read UUID --format json|md|txt|srt、audio UUID、changes --since N、import PATH... [--language zh|yue|en|auto] [--hotwords 词1,词2] [--context 领域说明] [--wait] [--timeout 秒] [--launch]、wait UUID --timeout 秒 或 mcp。文件接入说明见 SETUP.md。
     MCP配置：command为该可执行文件的绝对路径，args为["mcp"]；不需要账号、不开放端口。
     默认只返回最终正文；read可显式增加--include-preview读取未定稿草稿。草稿不得视为最终转录。
-    record.json为单文件原子快照；跨文件可能处于不同版本，优先读取它。schemaVersion=1；revision为单条版本，contentDigest标记内容变化。
+    record.json为单文件原子快照；跨文件可能处于不同版本，优先读取它。schemaVersion=2；revision为单条版本，contentDigest标记内容变化。
+    processing.stage表示任务状态：queued、transcribing、analyzing_speakers、completed、partial、failed、interrupted、recording、not_requested；终态为completed、partial、failed、interrupted、not_requested。
+    readiness.transcript表示正文可用，readiness.speakers为分人/声纹状态，readiness.usable表示现在就能消费正文。completed表示正文与分人命名已完成；partial表示正文可用但分人/声纹只完成一部分，错误码见processing.errorCode。
+    speakers[].named为true表示已由声纹或用户改名得到真实姓名，false为“发言人 N”等占位标签。appliedOptions记录本次实际应用的语言、热词数量与领域背景。importInfo仅导入文件存在，包含原始文件名、媒体类型、内容指纹contentHash与字节数。
+    import会复制文件到本机录音库并排队转写，绝不修改或删除源文件；相同contentHash已入库时直接返回既有录音，除非force=true。视频会先抽取音轨。导入需要TalkTuck正在运行（--launch可冷启动已安装App的默认资料目录），模型未下载时任务停留在queued。
     organization包含分组及独立revision；分类变化发出metadata事件，转录revision/contentDigest保持不变。list支持query/groupId/ungrouped筛选。
     transcriptionReady表示完整正文已保存，ready还要求分人不处于processing；分人failed/partial/cancelled时文字仍可使用。
     events.json最多保留2000条，changes的resyncRequired=true时请重新list。删除事件不包含原文。
     音频以本机绝对路径引用，不复制；available在发布时检查，实际读取前需再次确认。不要修改内部Meetings目录。
     不包含历史AI总结、问答、笔记或账号凭据；旧附加内容仍保留在App原始数据中。
-    本机文件遵循当前用户的文件权限。CLI读取不会启动App、恢复录音或加载模型。
+    本机文件遵循当前用户的文件权限。CLI读取不会启动App、恢复录音或加载模型；只有import/control会写队列。
     """
 }
