@@ -42,6 +42,15 @@ enum ConnectorExportSection: String, CaseIterable, Identifiable {
     }
 }
 
+
+/// 中断提醒浮窗展示的状态：waiting（休眠等待唤醒）、recovering（自动重试中）、failed（自动恢复失败或其它暂停错误）。
+struct RecordingInterruptionNotice: Equatable {
+    enum Kind: Equatable { case waiting, recovering, failed }
+    var kind: Kind
+    var message: String
+    var reason: CaptureRecoveryReason?
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published var history: [MeetingRecord] = [] {
@@ -142,6 +151,11 @@ final class AppState: ObservableObject {
     @Published var level: Float = 0
     @Published var liveLevels = [Float](repeating: 0, count: 72)
     @Published var recordingIssue: String?
+    /// 录音中断提醒浮窗的数据源；nil 表示当前不需要提醒（已恢复、已忽略或未录音）。
+    @Published var recordingInterruption: RecordingInterruptionNotice?
+    /// 自动恢复成功后的短暂提示，几秒后自动清除。
+    @Published var recordingRecoveredNotice: String?
+    private var recordingRecoveredNoticeTask: Task<Void, Never>?
     @Published private(set) var recoveryBusy = false
     @Published private(set) var recoveryCandidates: [CaptureRecoveryCandidate] = []
     @Published private(set) var recoveryWarnings: [String] = []
@@ -424,7 +438,7 @@ final class AppState: ObservableObject {
     var willDeferTranscription: Bool { busy || continuousProcessing || !speechModels.ready || !runtimeChecked || runtimeIssue != nil }
     var canImportAudio: Bool { !quitting && !recoveryBusy && (!preparing || recording) }
     var shouldQueueImportedAudio: Bool { recording || preparing || busy || continuousWorker != nil || queuedImportCount > 0 }
-    var canRetryMicrophone: Bool { recording && paused && recorder.canRetryMicrophone }
+    var canRetryMicrophone: Bool { recording && paused && recorder.canRetry }
     var canSyncFinalTranscript: Bool {
         guard let current else { return false }
         return canSync(recording: current)
@@ -556,8 +570,37 @@ final class AppState: ObservableObject {
             if self.recording && !self.paused { self.liveLevels.append(level); self.liveLevels = Array(self.liveLevels.suffix(72)) }
         }
         self.recorder.onError = { [weak self] error in
-            self?.paused = true; self?.recordingIssue = error.localizedDescription
-            self?.status = "录音已暂停。请处理提示后重试，或停止并保存。"
+            guard let self else { return }
+            self.paused = true; self.recordingIssue = error.localizedDescription
+            self.status = "录音已暂停。请处理提示后重试，或停止并保存。"
+            // 录音中遇到不可自动恢复的错误也要弹出提醒，避免 mini/菜单栏形态下错过提示。
+            self.recordingRecoveredNoticeTask?.cancel()
+            self.recordingRecoveredNotice = nil
+            self.recordingInterruption = RecordingInterruptionNotice(kind: .failed, message: error.localizedDescription, reason: nil)
+        }
+        self.recorder.onRecovery = { [weak self] update in
+            guard let self else { return }
+            switch update {
+            case let .interrupted(reason, message, autoRetrying):
+                self.paused = true
+                self.recordingIssue = message
+                self.status = autoRetrying ? "录音已中断，正在自动恢复" : "录音已暂停"
+                self.recordingRecoveredNoticeTask?.cancel()
+                self.recordingRecoveredNotice = nil
+                self.recordingInterruption = RecordingInterruptionNotice(kind: autoRetrying ? .recovering : .waiting, message: message, reason: reason)
+            case let .failed(reason, message):
+                self.paused = true
+                self.recordingIssue = message
+                self.status = "录音已暂停。请处理提示后重试，或停止并保存。"
+                self.recordingRecoveredNotice = nil
+                self.recordingInterruption = RecordingInterruptionNotice(kind: .failed, message: message, reason: reason)
+            case let .recovered(reason):
+                self.paused = false
+                self.recordingIssue = nil
+                self.status = self.recordingIsMuted ? "静音录制" : "正在录音"
+                self.recordingInterruption = nil
+                self.showRecordingRecoveredNotice(reason)
+            }
         }
         let controlTimer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.processTalkTuckCommands(); self?.publishRecordingStatus() }
@@ -1782,6 +1825,7 @@ final class AppState: ObservableObject {
         }
         continuousSegmenter = nil
         recordingIssue = nil; liveLevels = [Float](repeating: 0, count: 72)
+        clearRecordingRecoveryNotices()
         if finishingSession == nil {
             progressiveSession?.cancel(); progressiveSession = nil; progressiveGeneration = nil
             progressiveBase = nil; progressiveAudioFile = nil
@@ -1955,7 +1999,7 @@ final class AppState: ObservableObject {
             Task {
                 let resumed = await recorder.resumeAfterDraining()
                 paused = recorder.state == .paused
-                if resumed { recordingIssue = nil }
+                if resumed { recordingIssue = nil; recordingInterruption = nil }
                 preparing = false
                 status = paused ? "录音已暂停" : recordingIsMuted ? "静音录制" : "正在录音"
             }
@@ -1963,6 +2007,35 @@ final class AppState: ObservableObject {
         }
         else { recorder.pause(); paused = true }
         status = paused ? "录音已暂停" : recordingIsMuted ? "静音录制" : "正在录音"
+    }
+
+    /// 中断提醒浮窗上的「立即重试 / 重试并继续」：立刻执行一次恢复尝试，失败仍会继续自动重试。
+    func retryRecordingRecovery() {
+        guard recording, paused, !preparing else { return }
+        pauseRecording()
+    }
+
+    /// 中断提醒浮窗上的关闭：只收起提醒卡片，录音问题仍保留在录音条与主窗口里。
+    func dismissRecordingInterruption() {
+        recordingInterruption = nil
+    }
+
+    private func showRecordingRecoveredNotice(_ reason: CaptureRecoveryReason) {
+        let message = CaptureRecoveryCopy.recoveredMessage
+        recordingRecoveredNotice = message
+        recordingRecoveredNoticeTask?.cancel()
+        recordingRecoveredNoticeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if self.recordingRecoveredNotice == message { self.recordingRecoveredNotice = nil }
+        }
+    }
+
+    private func clearRecordingRecoveryNotices() {
+        recordingRecoveredNoticeTask?.cancel()
+        recordingRecoveredNoticeTask = nil
+        recordingRecoveredNotice = nil
+        recordingInterruption = nil
     }
 
     func toggleRecordingSource(_ kind: MeetingAudioTrack.Kind) async throws {
@@ -2052,6 +2125,7 @@ final class AppState: ObservableObject {
             }
             flushLivePresentation()
             recording = false; preparing = false; paused = false; level = 0; recordingID = nil
+            clearRecordingRecoveryNotices()
             if selection != stoppedID { liveText = current?.previewText ?? ""; livePartial = "" }
             recorder.onAudio = nil; liveRefiner?.cancel(); liveRefiner = nil; liveSession = nil; liveGeneration = nil
             let deferred = deferredTranscriptionReason != nil

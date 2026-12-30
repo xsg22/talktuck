@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import CoreAudio
 import CoreMedia
 import CoreGraphics
@@ -55,6 +56,61 @@ enum MeetingRecorderError: LocalizedError {
     }
 }
 
+/// 录音被系统事件打断的原因。原因只影响文案与提示，恢复流程共用一套退避与看门狗。
+enum CaptureRecoveryReason: String, Equatable, Sendable {
+    case systemSleep
+    case microphoneChanged
+    case microphoneStalled
+    case systemAudioStopped
+
+    /// 录音中断后给用户看的稳定文案（中文作为 key，由 L10n 翻译）。
+    var recoveringMessage: String {
+        switch self {
+        case .systemSleep: return "Mac 已休眠，录音已暂停；唤醒后会自动继续录音，原音已保存。"
+        case .microphoneChanged: return "麦克风连接发生变化，正在自动恢复录音，原音已保存。"
+        case .microphoneStalled: return "麦克风已停止提供音频，正在自动恢复录音，原音已保存。"
+        case .systemAudioStopped: return "系统声音采集中断，正在自动恢复录音，原音已保存。"
+        }
+    }
+    /// 唤醒后进入自动重试时的提示文案。
+    var resumedRecoveryMessage: String {
+        switch self {
+        case .systemSleep: return "Mac 已唤醒，正在自动继续录音，原音已保存。"
+        case .microphoneChanged, .microphoneStalled, .systemAudioStopped: return recoveringMessage
+        }
+    }
+}
+
+/// Mac 端录音中断后的自动恢复策略：立即首试，随后按字符串退避重试，直到窗口耗尽再交给用户。
+enum CaptureRecoveryPolicy {
+    static let retryDelays: [TimeInterval] = [0.5, 1, 2, 4, 8, 15, 30]
+    static let retryWindow: TimeInterval = 300
+
+    /// attempt 是已经失败的尝试次数（从 1 开始）。
+    static func delay(afterFailedAttempt attempt: Int) -> TimeInterval {
+        retryDelays[min(max(attempt - 1, 0), retryDelays.count - 1)]
+    }
+
+    /// 已经过的时间（从开始恢复算起，秒）是否仍在自动恢复窗口内。
+    static func mayRetry(elapsed: TimeInterval) -> Bool {
+        elapsed.isFinite && elapsed >= 0 && elapsed < retryWindow
+    }
+}
+
+/// MeetingRecorder 向 AppState 汇报的中断/恢复状态；AppState 负责界面文案、提醒浮窗和状态栏。
+enum CaptureRecoveryUpdate: Equatable {
+    /// autoRetrying == false 表示正在等待系统休眠结束（不会在休眠期间重试）。
+    case interrupted(reason: CaptureRecoveryReason, message: String, autoRetrying: Bool)
+    case failed(reason: CaptureRecoveryReason, message: String)
+    case recovered(reason: CaptureRecoveryReason)
+}
+
+enum CaptureRecoveryCopy {
+    static let failedMessage = "录音中断后未能自动恢复，请检查音频设备后重试继续，或停止并保存；原音已保存。"
+    static let recoveredMessage = "录音已自动恢复，中断期间的声音无法补录。"
+    static let sleepMessage = "Mac 已休眠，录音已暂停；唤醒后会自动继续录音，原音已保存。"
+}
+
 @MainActor
 final class MeetingRecorder {
     private static func systemAudioFilter() async throws -> SCContentFilter {
@@ -70,6 +126,17 @@ final class MeetingRecorder {
         } catch {
             throw classifySystemAudioError(error)
         }
+    }
+    private static func makeSystemStreamConfiguration() -> SCStreamConfiguration {
+        let configuration = SCStreamConfiguration()
+        configuration.capturesAudio = true
+        configuration.excludesCurrentProcessAudio = true
+        configuration.sampleRate = 48_000
+        configuration.channelCount = 2
+        configuration.width = 2
+        configuration.height = 2
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        return configuration
     }
     private static func classifySystemAudioError(_ error: Error) -> Error {
         let nsError = error as NSError
@@ -92,6 +159,8 @@ final class MeetingRecorder {
     private(set) var state: State = .idle
     var onUpdate: ((TimeInterval, Float) -> Void)?
     var onError: ((Error) -> Void)?
+    /// 系统中断、自动重试和恢复结果都经这个回调交给 AppState，避免多个一次性提示互相覆盖。
+    var onRecovery: ((CaptureRecoveryUpdate) -> Void)?
     /// 在 start 前设置。串行录音队列回调 16 kHz 单声道 Float32，每批最多 1600 个样本。
     /// 回调必须立即投递给异步消费者，不得同步执行模型或阻塞管道写入。
     var onAudio: (([Float]) -> Void)?
@@ -112,8 +181,46 @@ final class MeetingRecorder {
     private var failure: Error?
     private(set) var canRetryMicrophone = false
     private var configurationObserver: NSObjectProtocol?
+    /// 本次中断是否需要重建麦克风/系统声音采集；重试成功前一直保留，手动重试也走同一套。
+    private var needsMicrophoneRestart = false
+    private var needsSystemAudioRestart = false
+    /// 用户主动暂停与中断暂停要区分：用户暂停时采集出错只标记待重建，不自动续录。
+    private var pausedByUser = false
+    private var sleepPendingWake = false
+    private var recoveryTask: Task<Void, Never>?
+    private var recoveryGeneration = UUID()
+    private var recoveryReason: CaptureRecoveryReason?
+    private var recoveryStartedAt: TimeInterval = 0
+    private var recoveryAttempts = 0
+    private var lastRecoveryError: Error?
+    /// 尚未恢复时停止录音，结果里要带上中断提示；成功恢复后清空。
+    private var pendingRecoveryWarning: String?
+    private var lastRecoveryCompletedAt: TimeInterval = 0
+    private var rapidStallRecoveries = 0
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var seconds: TimeInterval {
         max(0, (pausedAt ?? MeetingCaptureTimeline.now) - started - pausedDuration)
+    }
+
+    /// 暂停后是否可以手动“重试并继续”：系统中断会一直保留重建标记，致命错误不会。
+    var canRetry: Bool {
+        state == .paused && !sleepPendingWake && (canRetryMicrophone || needsMicrophoneRestart || needsSystemAudioRestart)
+    }
+
+    init() {
+        let center = NSWorkspace.shared.notificationCenter
+        let sleep = center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.handleSystemSleep() }
+        }
+        let wake = center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.handleSystemWake() }
+        }
+        workspaceObservers = [sleep, wake]
+    }
+
+    deinit {
+        for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
     }
 
     /// directory 应传入 App 自有 Recordings 目录；每次录音创建唯一子目录。
@@ -152,6 +259,11 @@ final class MeetingRecorder {
             try progressive?.bindCanonicalArchive(directory)
             failure = nil
             canRetryMicrophone = false
+            cancelRecoveryTracking()
+            recoveryReason = nil
+            lastRecoveryError = nil
+            pendingRecoveryWarning = nil
+            rapidStallRecoveries = 0
             pausedAt = nil
             pausedDuration = 0
             started = MeetingCaptureTimeline.now
@@ -166,14 +278,7 @@ final class MeetingRecorder {
             self.sink = sink
             if sources.isMuted { sink.setSources(.muted, at: started) }
             if let filter {
-                let configuration = SCStreamConfiguration()
-                configuration.capturesAudio = true
-                configuration.excludesCurrentProcessAudio = true
-                configuration.sampleRate = 48_000
-                configuration.channelCount = 2
-                configuration.width = 2
-                configuration.height = 2
-                configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+                let configuration = Self.makeSystemStreamConfiguration()
                 let delegate = makeSystemDelegate()
                 let stream = SCStream(filter: filter, configuration: configuration, delegate: delegate)
                 try stream.addStreamOutput(sink, type: .audio, sampleHandlerQueue: sink.queue)
@@ -192,8 +297,7 @@ final class MeetingRecorder {
                     guard let self else { return }
                     if self.state == .recording, self.activeSources.microphone,
                        CaptureHealth.microphoneStalled(started: self.microphoneStarted, lastFrame: self.sink?.lastFrame(for: .microphone), now: MeetingCaptureTimeline.now) {
-                        self.canRetryMicrophone = true
-                        self.reportFailure(MeetingRecorderError.microphoneStalled)
+                        self.noteInterruption(reason: .microphoneStalled, microphone: true, system: false)
                     }
                     if self.state == .recording { self.sink?.advance(to: MeetingCaptureTimeline.now) }
                     self.onUpdate?(self.seconds, self.state == .paused || self.activeSources.isMuted ? 0 : self.sink?.level ?? 0)
@@ -221,8 +325,8 @@ final class MeetingRecorder {
         return MeetingSystemAudioDelegate { [weak self] source, error in
             Task { @MainActor in
                 guard let self, self.sessionID == session, self.stream === source,
-                      self.activeSources.systemAudio, self.state == .recording || self.state == .paused else { return }
-                self.reportFailure(error)
+                      self.activeSources.systemAudio else { return }
+                self.handleSystemAudioStreamFailure(error, source: source)
             }
         }
     }
@@ -251,10 +355,7 @@ final class MeetingRecorder {
             } else {
                 let filter = try await Self.systemAudioFilter()
                 try checkSession()
-                let config = SCStreamConfiguration()
-                config.capturesAudio = true; config.excludesCurrentProcessAudio = true
-                config.sampleRate = 48_000; config.channelCount = 2
-                config.width = 2; config.height = 2; config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+                let config = Self.makeSystemStreamConfiguration()
                 let delegate = makeSystemDelegate()
                 let candidate = SCStream(filter: filter, configuration: config, delegate: delegate)
                 try candidate.addStreamOutput(sink, type: .audio, sampleHandlerQueue: sink.queue)
@@ -267,6 +368,8 @@ final class MeetingRecorder {
             }
             activeSources = target
             sink.setSources(target)
+            if kind == .microphone { needsMicrophoneRestart = false }
+            else { needsSystemAudioRestart = false }
         } else {
             // Gate callbacks before releasing hardware. Delayed buffers are
             // clipped at this boundary and cannot leak into a muted interval.
@@ -276,7 +379,9 @@ final class MeetingRecorder {
                 removeConfigurationObserver()
                 if let engine { engine.inputNode.removeTap(onBus: 0); engine.stop() }
                 engine = nil
+                needsMicrophoneRestart = false
             } else {
+                needsSystemAudioRestart = false
                 let previous = stream
                 stream = nil; systemDelegate = nil
                 if let previous {
@@ -291,10 +396,14 @@ final class MeetingRecorder {
         }
     }
 
+    /// 不可自动恢复的错误（落盘失败、缺少权限等）：暂停并终止本轮自动恢复，由界面给出明确提示。
     private func reportFailure(_ error: Error) {
         guard failure == nil else { return }
         failure = error
-        pause()
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        recoveryGeneration = UUID()
+        if state == .recording { pause() }
         onError?(error)
     }
     private func removeConfigurationObserver() {
@@ -302,29 +411,274 @@ final class MeetingRecorder {
         configurationObserver = nil
     }
 
+    /// 用户主动暂停。中断自动恢复不走这里，避免把中断误标成用户暂停。
     func pause() {
         guard state == .recording else { return }
+        pausedByUser = true
         pausedAt = MeetingCaptureTimeline.now
         sink?.setPaused(true)
         state = .paused
     }
 
+    private func pauseForInterruption() {
+        guard state == .recording else { return }
+        pausedByUser = false
+        pausedAt = MeetingCaptureTimeline.now
+        sink?.setPaused(true)
+        state = .paused
+    }
+
+    private func cancelRecoveryTracking() {
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        recoveryGeneration = UUID()
+        sleepPendingWake = false
+        needsMicrophoneRestart = false
+        needsSystemAudioRestart = false
+        pausedByUser = false
+    }
+
+    /// 录音被系统打断（休眠、设备变化、麦克风停摆、系统声音采集失败）的统一入口：
+    /// 先冻结时间线并提醒用户，再立即尝试恢复，失败后按 CaptureRecoveryPolicy 退避重试。
+    private func noteInterruption(reason: CaptureRecoveryReason, microphone: Bool, system: Bool) {
+        guard state == .recording || state == .paused, sink != nil else { return }
+        if state == .recording { pauseForInterruption() }
+        pausedByUser = false
+        if microphone { needsMicrophoneRestart = true; canRetryMicrophone = true }
+        if system { needsSystemAudioRestart = true }
+        if sleepPendingWake { return }
+        // 麦克风反复停摆（刚恢复 20 秒内又停）说明设备可能已损坏，连续 3 次后交给用户处理，避免反复闪提醒。
+        if reason == .microphoneStalled {
+            let uptime = ProcessInfo.processInfo.systemUptime
+            if uptime - lastRecoveryCompletedAt < 20, rapidStallRecoveries >= 2 {
+                failure = MeetingRecorderError.microphoneStalled
+                recoveryReason = nil
+                pendingRecoveryWarning = CaptureRecoveryCopy.failedMessage
+                lastRecoveryError = failure
+                onRecovery?(.failed(reason: .microphoneStalled, message: CaptureRecoveryCopy.failedMessage))
+                return
+            }
+        }
+        let episode = recoveryReason ?? reason
+        pendingRecoveryWarning = episode.recoveringMessage
+        recoveryReason = episode
+        lastRecoveryError = nil
+        let message = (episode == .systemSleep && recoveryTask != nil) ? episode.resumedRecoveryMessage : episode.recoveringMessage
+        onRecovery?(.interrupted(reason: episode, message: message, autoRetrying: true))
+        startRecoveryLoop(reason: episode)
+    }
+
+    private func startRecoveryLoop(reason: CaptureRecoveryReason) {
+        recoveryTask?.cancel()
+        let generation = UUID()
+        recoveryGeneration = generation
+        let session = sessionID
+        recoveryStartedAt = ProcessInfo.processInfo.systemUptime
+        recoveryAttempts = 0
+        recoveryTask = Task { [weak self] in
+            await self?.runRecoveryLoop(generation: generation, reason: reason, session: session)
+        }
+    }
+
+    private func runRecoveryLoop(generation: UUID, reason: CaptureRecoveryReason, session: UUID) async {
+        var attempt = 0
+        while !Task.isCancelled {
+            guard sessionID == session, recoveryGeneration == generation, state == .paused, !sleepPendingWake else { return }
+            attempt += 1
+            recoveryAttempts = attempt
+            let ok = await attemptRecoveryOnce(session: session, generation: generation)
+            guard sessionID == session, recoveryGeneration == generation else { return }
+            if ok {
+                completeRecovery(reason: recoveryReason ?? reason)
+                return
+            }
+            let elapsed = ProcessInfo.processInfo.systemUptime - recoveryStartedAt
+            if !CaptureRecoveryPolicy.mayRetry(elapsed: elapsed) {
+                giveUpRecovery(reason: recoveryReason ?? reason)
+                return
+            }
+            let delay = CaptureRecoveryPolicy.delay(afterFailedAttempt: attempt)
+            do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
+        }
+    }
+
+    /// 单次恢复尝试：只重建真正失效的声道，成功后再解除时间线暂停；失败保留待重建标记等下次重试。
+    private func attemptRecoveryOnce(session: UUID, generation: UUID) async -> Bool {
+        guard state == .paused, let sink else { return false }
+        if needsMicrophoneRestart {
+            do { try restartMicrophone(sink: sink) }
+            catch {
+                lastRecoveryError = error
+                return false
+            }
+            guard sessionID == session, recoveryGeneration == generation, state == .paused else { return false }
+            needsMicrophoneRestart = false
+        }
+        if needsSystemAudioRestart {
+            do { try await restartSystemAudio(sink: sink, session: session, generation: generation) }
+            catch {
+                if error is CancellationError { return false }
+                lastRecoveryError = Self.classifySystemAudioError(error)
+                return false
+            }
+            guard sessionID == session, recoveryGeneration == generation, state == .paused else { return false }
+            needsSystemAudioRestart = false
+        }
+        return true
+    }
+
+    private func completeRecovery(reason: CaptureRecoveryReason?) {
+        finishResumeTransition()
+        recoveryTask = nil
+        recoveryGeneration = UUID()
+        recoveryReason = nil
+        lastRecoveryError = nil
+        if let reason {
+            let now = ProcessInfo.processInfo.systemUptime
+            if reason == .microphoneStalled {
+                rapidStallRecoveries = now - lastRecoveryCompletedAt < 20 ? rapidStallRecoveries + 1 : 1
+            } else {
+                rapidStallRecoveries = 0
+            }
+            lastRecoveryCompletedAt = now
+            onRecovery?(.recovered(reason: reason))
+        }
+    }
+
+    private func giveUpRecovery(reason: CaptureRecoveryReason) {
+        recoveryTask = nil
+        recoveryGeneration = UUID()
+        failure = lastRecoveryError ?? MeetingRecorderError.message(CaptureRecoveryCopy.failedMessage)
+        pendingRecoveryWarning = CaptureRecoveryCopy.failedMessage
+        onRecovery?(.failed(reason: reason, message: CaptureRecoveryCopy.failedMessage))
+    }
+
+    private func finishResumeTransition() {
+        if let pausedAt { pausedDuration += MeetingCaptureTimeline.now - pausedAt }
+        pausedAt = nil
+        sink?.setPaused(false)
+        state = .recording
+        failure = nil
+        canRetryMicrophone = false
+        needsMicrophoneRestart = false
+        needsSystemAudioRestart = false
+        pausedByUser = false
+        sleepPendingWake = false
+        pendingRecoveryWarning = nil
+    }
+
+    private func restartMicrophone(sink: MeetingAudioSink) throws {
+        removeConfigurationObserver()
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        engine = nil
+        try startMicrophoneCapture(sink: sink)
+    }
+
+    private func restartSystemAudio(sink: MeetingAudioSink, session: UUID, generation: UUID) async throws {
+        let previous = stream
+        stream = nil
+        systemDelegate = nil
+        if let previous { try? await previous.stopCapture() }
+        guard sessionID == session, recoveryGeneration == generation, state == .paused else { throw CancellationError() }
+        let filter = try await Self.systemAudioFilter()
+        guard sessionID == session, recoveryGeneration == generation, state == .paused else { throw CancellationError() }
+        let configuration = Self.makeSystemStreamConfiguration()
+        let delegate = makeSystemDelegate()
+        let candidate = SCStream(filter: filter, configuration: configuration, delegate: delegate)
+        try candidate.addStreamOutput(sink, type: .audio, sampleHandlerQueue: sink.queue)
+        do {
+            try await candidate.startCapture()
+            guard sessionID == session, recoveryGeneration == generation, state == .paused else {
+                try? await candidate.stopCapture()
+                throw CancellationError()
+            }
+            if let error = delegate.lastError { throw error }
+        } catch {
+            try? await candidate.stopCapture()
+            if error is CancellationError { throw error }
+            throw Self.classifySystemAudioError(error)
+        }
+        stream = candidate
+        systemDelegate = delegate
+    }
+
+    private func handleSystemAudioStreamFailure(_ error: Error, source: SCStream) {
+        switch state {
+        case .recording:
+            noteInterruption(reason: .systemAudioStopped, microphone: false, system: true)
+        case .paused:
+            needsSystemAudioRestart = true
+            if pausedByUser {
+                // 用户主动暂停时系统声音流断开：不自动续录，但保留死流信息并提示可重试恢复。
+                stream = nil
+                systemDelegate = nil
+                reportFailure(Self.classifySystemAudioError(error))
+            } else if !sleepPendingWake, recoveryTask != nil {
+                // 正在自动恢复时系统声音流又断了：把当前退避等待提前成一次立即尝试。
+                let episode = recoveryReason ?? .systemAudioStopped
+                lastRecoveryError = nil
+                onRecovery?(.interrupted(reason: episode, message: episode.recoveringMessage, autoRetrying: true))
+                startRecoveryLoop(reason: episode)
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleSystemSleep() {
+        guard state == .recording, sink != nil else { return }
+        pauseForInterruption()
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        recoveryGeneration = UUID()
+        sleepPendingWake = true
+        recoveryReason = .systemSleep
+        lastRecoveryError = nil
+        pendingRecoveryWarning = CaptureRecoveryCopy.sleepMessage
+        needsMicrophoneRestart = activeSources.microphone
+        needsSystemAudioRestart = activeSources.systemAudio
+        canRetryMicrophone = activeSources.microphone
+        // 休眠前主动释放音频硬件，唤醒后按需重建，避免系统回收设备留下半死引擎。
+        removeConfigurationObserver()
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        engine = nil
+        let previous = stream
+        stream = nil
+        systemDelegate = nil
+        if let previous { Task { try? await previous.stopCapture() } }
+        onRecovery?(.interrupted(reason: .systemSleep, message: CaptureRecoveryCopy.sleepMessage, autoRetrying: false))
+    }
+
+    private func handleSystemWake() {
+        guard state == .paused, sleepPendingWake, sink != nil else { return }
+        sleepPendingWake = false
+        recoveryReason = .systemSleep
+        lastRecoveryError = nil
+        onRecovery?(.interrupted(reason: .systemSleep, message: CaptureRecoveryReason.systemSleep.resumedRecoveryMessage, autoRetrying: true))
+        startRecoveryLoop(reason: .systemSleep)
+    }
+
+    /// 同步手动恢复：只处理需要重建麦克风的场景；系统声音需要异步重建时由 resumeAfterDraining 接手。
     @discardableResult
     func resume() -> Bool {
         guard state == .paused else { return false }
-        if canRetryMicrophone {
-            do {
-                removeConfigurationObserver()
-                if let engine {
-                    engine.inputNode.removeTap(onBus: 0)
-                    engine.stop()
-                }
-                engine = nil
-                guard let sink else {
-                    throw MeetingRecorderError.message("录音音轨不可用，已有录音仍会保留；请停止并保存。")
-                }
-                try startMicrophoneCapture(sink: sink)
-            } catch {
+        if needsSystemAudioRestart { return false }
+        if needsMicrophoneRestart || canRetryMicrophone {
+            guard let sink else {
+                let error = MeetingRecorderError.message("录音音轨不可用，已有录音仍会保留；请停止并保存。")
+                failure = error
+                onError?(error)
+                return false
+            }
+            do { try restartMicrophone(sink: sink) }
+            catch {
+                lastRecoveryError = error
                 failure = error
                 onError?(error)
                 return false
@@ -332,25 +686,55 @@ final class MeetingRecorder {
         } else if failure != nil {
             return false
         }
-        if let pausedAt { pausedDuration += MeetingCaptureTimeline.now - pausedAt }
-        pausedAt = nil
-        sink?.setPaused(false)
-        state = .recording
-        failure = nil
-        canRetryMicrophone = false
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        recoveryGeneration = UUID()
+        finishResumeTransition()
+        recoveryReason = nil
         return true
     }
 
+    /// 界面上的“重试并继续”：取消当前退避等待、立即执行一次恢复尝试；
+    /// 失败且仍可恢复时重新进入自动重试循环，真正不可恢复时才把错误交还界面。
     func resumeAfterDraining() async -> Bool {
         guard state == .paused, let sink else { return false }
         let session = sessionID
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        recoveryGeneration = UUID()
+        sleepPendingWake = false
+        pausedByUser = false
         do { try await sink.prepareToResume() }
         catch { failure = error; onError?(error); return false }
         guard state == .paused, sessionID == session else { return false }
-        return resume()
+        // 没有任何采集重建任务却留着致命错误（例如写盘失败、权限被拒）：保持暂停并再次明确报错。
+        if !needsMicrophoneRestart && !needsSystemAudioRestart && !canRetryMicrophone, let failure {
+            onError?(failure)
+            return false
+        }
+        let generation = UUID()
+        recoveryGeneration = generation
+        recoveryStartedAt = ProcessInfo.processInfo.systemUptime
+        recoveryAttempts = 1
+        let episodeReason = recoveryReason
+        if await attemptRecoveryOnce(session: session, generation: generation) {
+            completeRecovery(reason: episodeReason)
+            return true
+        }
+        guard sessionID == session, recoveryGeneration == generation, state == .paused else { return false }
+        if needsMicrophoneRestart || needsSystemAudioRestart {
+            let reason = recoveryReason ?? .microphoneChanged
+            onRecovery?(.interrupted(reason: reason, message: reason.recoveringMessage, autoRetrying: true))
+            startRecoveryLoop(reason: reason)
+        } else if let lastRecoveryError {
+            failure = lastRecoveryError
+            onError?(lastRecoveryError)
+        }
+        return false
     }
 
     private func startMicrophoneCapture(sink: MeetingAudioSink) throws {
+        removeConfigurationObserver()
         try Self.requireMicrophone()
         let engine = AVAudioEngine()
         let input = engine.inputNode
@@ -375,13 +759,16 @@ final class MeetingRecorder {
         let engineID = ObjectIdentifier(engine)
         configurationObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.state == .recording, self.activeSources.microphone,
+                guard let self, self.activeSources.microphone,
                       let activeEngine = self.engine, ObjectIdentifier(activeEngine) == engineID else { return }
-                // Rebuild the input engine on the same recording. If the new
-                // device is unavailable, keep the session paused and retryable.
-                self.canRetryMicrophone = true
-                self.pause()
-                _ = self.resume()
+                // 录音中换设备（插拔耳机、切换输入）：暂停时间线后自动重建输入引擎并退避重试；
+                // 用户主动暂停期间换设备只标记待重建，等用户继续时再一并重建。
+                if self.state == .recording {
+                    self.noteInterruption(reason: .microphoneChanged, microphone: true, system: false)
+                } else if self.state == .paused {
+                    self.needsMicrophoneRestart = true
+                    self.canRetryMicrophone = true
+                }
             }
         }
     }
@@ -392,6 +779,9 @@ final class MeetingRecorder {
             throw MeetingRecorderError.message("没有正在进行的录音。")
         }
         let duration = seconds
+        cancelRecoveryTracking()
+        recoveryReason = nil
+        lastRecoveryError = nil
         sessionID = UUID(); sourceSwitchID = nil
         removeConfigurationObserver()
         state = .finishing
@@ -415,7 +805,7 @@ final class MeetingRecorder {
         }
         let destination = try await Task.detached(priority: .utility) { try sink.finishCanonical(duration: duration) }.value
         let manifest = try JSONDecoder().decode(BalancedRecordingManifest.self, from: Data(contentsOf: destination))
-        let captureWarning = (failure ?? stopFailure ?? sink.recordingError)?.localizedDescription
+        let captureWarning = (failure ?? stopFailure ?? sink.recordingError)?.localizedDescription ?? pendingRecoveryWarning
         return MeetingRecording(audioURL: destination,
                                 microphoneURL: manifest.streams.contains { $0.streamID == "microphone" } ? directory.appendingPathComponent("microphone/final.manifest.json") : nil,
                                 systemAudioURL: manifest.streams.contains { $0.streamID == "system" } ? directory.appendingPathComponent("system/final.manifest.json") : nil,
