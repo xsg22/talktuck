@@ -17,13 +17,18 @@ struct AutoRecordMeetingApp: Identifiable, Hashable {
     let symbol: String
     /// 网页版会议时，浏览器窗口标题里会出现的特征词（中英文界面都要覆盖）。
     let webKeywords: [String]
+    /// 有些 App 光占麦克风并不代表在通话：微信的「语音输入 / 按住说话」只开输入，
+    /// 并不会打开音频输出；真正的语音 / 视频通话会同时占用输入和输出。
+    /// 对这类 App 必须要求同一个进程的输出也活跃，避免把发语音消息误判成通话。
+    let requiresAudioOutput: Bool
 
-    init(id: String, name: String, bundleIDs: [String], symbol: String, webKeywords: [String] = []) {
+    init(id: String, name: String, bundleIDs: [String], symbol: String, webKeywords: [String] = [], requiresAudioOutput: Bool = false) {
         self.id = id
         self.name = name
         self.bundleIDs = bundleIDs
         self.symbol = symbol
         self.webKeywords = webKeywords
+        self.requiresAudioOutput = requiresAudioOutput
     }
 
     /// 已安装时定位到的 App 路径（优先第一个可用 bundle id）。
@@ -57,12 +62,24 @@ struct AutoRecordMeetingApp: Identifiable, Hashable {
               webKeywords: ["Zoom Meeting", "Zoom 会议", "Zoom Web Client", "Zoom Webinar", "Zoom 网络研讨会"]),
         .init(id: "teams", name: "Microsoft Teams", bundleIDs: ["com.microsoft.teams2", "com.microsoft.teams"], symbol: "person.3",
               webKeywords: ["Microsoft Teams", "Teams 会议", "Teams Meeting"]),
-        .init(id: "wechat", name: "微信通话", bundleIDs: ["com.tencent.xinWeChat"], symbol: "phone.bubble"),
+        .init(id: "wechat", name: "微信通话", bundleIDs: ["com.tencent.xinWeChat"], symbol: "phone.bubble", requiresAudioOutput: true),
         .init(id: "qq", name: "QQ 通话", bundleIDs: ["com.tencent.qq", "com.tencent.mqq"], symbol: "phone"),
     ]
 
     static func app(forBundleID bundleID: String) -> AutoRecordMeetingApp? {
         catalog.first { $0.matches(bundleID: bundleID) }
+    }
+
+    /// 把「正在占用麦克风的进程」映射成会议 App。
+    /// 微信这类需要同时有音频输出才算通话的 App，会在只有语音输入 / 语音消息录音时被排除。
+    static func activeApps(from processes: [MicrophoneInputProbe.InputProcess]) -> [AutoRecordMeetingApp] {
+        var apps: [AutoRecordMeetingApp] = []
+        for process in processes {
+            guard let app = app(forBundleID: process.bundleID), !apps.contains(app) else { continue }
+            guard !app.requiresAudioOutput || process.isOutputRunning else { continue }
+            apps.append(app)
+        }
+        return apps
     }
 }
 
@@ -247,19 +264,31 @@ enum MicrophoneInputProbe {
         return bundleID
     }
 
-    /// 正在使用麦克风的进程对应的 bundle id 集合。
-    static func runningInputBundleIDs() -> Set<String> {
-        var result: Set<String> = []
+    struct InputProcess {
+        let bundleID: String
+        /// 同一进程是否同时有活跃的音频输出流（例如微信通话会同时用输入和输出）。
+        let isOutputRunning: Bool
+    }
+
+    /// 正在使用麦克风的进程及其音频输出状态。
+    static func activeInputProcesses() -> [InputProcess] {
+        var result: [InputProcess] = []
         for object in processObjects() {
             guard uint32(object, kAudioProcessPropertyIsRunningInput) == 1 else { continue }
+            let outputRunning = uint32(object, kAudioProcessPropertyIsRunningOutput) == 1
             if let bundleID = bundleID(object) {
-                result.insert(bundleID)
+                result.append(InputProcess(bundleID: bundleID, isOutputRunning: outputRunning))
             } else if let pid = pid(object), let app = NSRunningApplication(processIdentifier: pid),
                       let bundleID = app.bundleIdentifier {
-                result.insert(bundleID)
+                result.append(InputProcess(bundleID: bundleID, isOutputRunning: outputRunning))
             }
         }
         return result
+    }
+
+    /// 正在使用麦克风的进程对应的 bundle id 集合。
+    static func runningInputBundleIDs() -> Set<String> {
+        Set(activeInputProcesses().map(\.bundleID))
     }
 
     /// 旧系统（14.0–14.1）没有进程级属性时的兜底：只看默认输入设备是否被任何进程占用。
@@ -670,16 +699,12 @@ final class AutoRecordService: ObservableObject {
     }
 
     private func detectActiveApps() -> [AutoRecordMeetingApp] {
-        let bundleIDs = MicrophoneInputProbe.runningInputBundleIDs()
-        var apps: [AutoRecordMeetingApp] = []
-        for bundleID in bundleIDs {
-            guard let app = AutoRecordMeetingApp.app(forBundleID: bundleID), !apps.contains(app) else { continue }
-            apps.append(app)
-        }
+        var apps = AutoRecordMeetingApp.activeApps(from: MicrophoneInputProbe.activeInputProcesses())
         if apps.isEmpty, MicrophoneInputProbe.anyInputInUse(), !MicrophoneInputProbe.supportsProcessAttribution {
             // 旧系统兜底：无法归属进程，只看「有输入占用 + 监听中的 App 正在运行」。
+            // 无法区分微信语音输入和通话，这类 App 不在旧系统上做自动识别，避免误报。
             let running = AutoRecordMeetingApp.catalog.filter { app in
-                enabledAppIDs.contains(app.id) && app.bundleIDs.contains { NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty == false }
+                !app.requiresAudioOutput && enabledAppIDs.contains(app.id) && app.bundleIDs.contains { NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty == false }
             }
             apps = running
         }
