@@ -6,6 +6,7 @@ struct AgentSetup {
     let dataRoot: URL
     var cliURL: URL { appURL.appendingPathComponent("Contents/MacOS/talktuck") }
     var skillURL: URL { appURL.appendingPathComponent("Contents/Resources/AgentSkill/talktuck/SKILL.md") }
+    var skillIconURL: URL { skillURL.deletingLastPathComponent().appendingPathComponent("_icon.png") }
     var version: String {
         let info = NSDictionary(contentsOf: appURL.appendingPathComponent("Contents/Info.plist"))
         return info?["CFBundleShortVersionString"] as? String ?? "development"
@@ -85,6 +86,13 @@ struct AgentSetup {
         if FileManager.default.fileExists(atPath: metadata.path) { files["agents/openai.yaml"] = try String(contentsOf: metadata, encoding: .utf8) }
         return files
     }
+
+    /// 二进制技能资源：WorkBuddy 用 Skill 根目录的 `_icon.png` 作为本地技能图标。
+    func skillAssetFiles() throws -> [String: Data] {
+        guard FileManager.default.fileExists(atPath: skillIconURL.path) else { return [:] }
+        return ["_icon.png": try Data(contentsOf: skillIconURL)]
+    }
+
     var doubaoPluginURL: URL { appURL.appendingPathComponent("Contents/Resources/AgentIntegrations/doubao-plugin") }
     func descriptor() throws -> [String: Any] {
         let files = try skillFiles()

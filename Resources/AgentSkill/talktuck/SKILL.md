@@ -1,6 +1,10 @@
 ---
 name: talktuck
+display_name: TalkTuck 转写
+display_name_en: TalkTuck
 description: Query this Mac's TalkTuck recordings, transcripts, speakers and audio references; transcribe a local audio or video file through TalkTuck when the user explicitly asks; start, pause, resume or stop TalkTuck only when the user requests recording control.
+description_zh: 查询本机 TalkTuck 录音与转写，按需导入本机音视频转写，并支持控制录音。
+description_en: Query this Mac's TalkTuck recordings, transcripts, speakers and audio references; transcribe a local audio or video file through TalkTuck when the user explicitly asks; start, pause, resume or stop TalkTuck only when the user requests recording control.
 ---
 
 Read `references/connection.json` for the actual CLI path, app path, data root and optional stdio MCP configuration. Pass paths as individual arguments; do not guess installation paths. Skills installed in a cloud sandbox may not have access to the user's Mac: explain that limitation instead of inventing results.

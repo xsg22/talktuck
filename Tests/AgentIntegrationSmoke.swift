@@ -39,14 +39,21 @@ import Foundation
 
         // 技能型 Agent：写入各自原生目录，内容与 setup 输出一致，重复安装幂等。
         let expected = try setup.skillFiles()
+        let expectedAssets = try setup.skillAssetFiles()
         check(expected["SKILL.md"] == (try String(contentsOf: repo.appendingPathComponent("Resources/AgentSkill/talktuck/SKILL.md"), encoding: .utf8)))
+        check(expected["SKILL.md"]?.contains("display_name: TalkTuck 转写") == true)
+        check(expected["SKILL.md"]?.contains("description_zh:") == true)
         check(expected["references/connection.json"] != nil)
+        check(expectedAssets["_icon.png"] != nil, "skill icon asset")
         for id in [AgentIntegrationID.codex, .claudeCode, .workbuddy] {
             let written = try AgentIntegrationInstaller.install(id, setup: setup, home: home)
             let directory = AgentIntegrationInstaller.skillDirectory(for: id, home: home)!
             check(written.count == 1 && written[0].standardizedFileURL.path == directory.standardizedFileURL.path, "written dir \(id)")
             for (relative, content) in expected {
                 check(try String(contentsOf: directory.appendingPathComponent(relative), encoding: .utf8) == content, "content \(id) \(relative)")
+            }
+            for (relative, content) in expectedAssets {
+                check(try Data(contentsOf: directory.appendingPathComponent(relative)) == content, "asset \(id) \(relative)")
             }
             check(AgentIntegrationInstaller.status(for: id, setup: setup, home: home).phase == .installed, "installed \(id)")
             _ = try AgentIntegrationInstaller.install(id, setup: setup, home: home)
@@ -59,6 +66,13 @@ import Foundation
         check(AgentIntegrationInstaller.status(for: .codex, setup: setup, home: home).phase == .updateAvailable)
         _ = try AgentIntegrationInstaller.install(.codex, setup: setup, home: home)
         check(AgentIntegrationInstaller.status(for: .codex, setup: setup, home: home).phase == .installed)
+
+        // 图标资源变化同样应触发可更新。
+        let workbuddyDirectory = AgentIntegrationInstaller.skillDirectory(for: .workbuddy, home: home)!
+        try Data("stale".utf8).write(to: workbuddyDirectory.appendingPathComponent("_icon.png"), options: .atomic)
+        check(AgentIntegrationInstaller.status(for: .workbuddy, setup: setup, home: home).phase == .updateAvailable)
+        _ = try AgentIntegrationInstaller.install(.workbuddy, setup: setup, home: home)
+        check(AgentIntegrationInstaller.status(for: .workbuddy, setup: setup, home: home).phase == .installed)
 
         // 非自有同名技能目录：拒绝覆盖，原文件保持不变。
         let foreignHome = root.appendingPathComponent("foreign-home")
@@ -123,6 +137,7 @@ import Foundation
         try unzip(skillZip, to: skillUnzip)
         check(fm.fileExists(atPath: skillUnzip.appendingPathComponent("talktuck/SKILL.md").path))
         check(fm.fileExists(atPath: skillUnzip.appendingPathComponent("talktuck/references/connection.json").path))
+        check(try Data(contentsOf: skillUnzip.appendingPathComponent("talktuck/_icon.png")) == expectedAssets["_icon.png"])
 
         let pluginZip = exports.appendingPathComponent("talktuck-doubao-plugin.zip")
         try AgentIntegrationInstaller.exportDoubaoPlugin(setup: setup, to: pluginZip)

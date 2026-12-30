@@ -75,7 +75,9 @@ enum AgentIntegrationInstaller {
         switch id {
         case .codex, .claudeCode, .workbuddy:
             guard let directory = skillDirectory(for: id, home: home) else { return .init(phase: .notInstalled) }
-            if let files = try? setup.skillFiles(), filesMatch(files, in: directory) {
+            if let files = try? setup.skillFiles(),
+               let assets = try? setup.skillAssetFiles(),
+               filesMatch(files, binaryFiles: assets, in: directory) {
                 return .init(phase: .installed, location: directory)
             }
             if directoryIsManagedSkill(directory) { return .init(phase: .updateAvailable, location: directory) }
@@ -111,7 +113,8 @@ enum AgentIntegrationInstaller {
         case .codex, .claudeCode, .workbuddy:
             guard let directory = skillDirectory(for: id, home: home) else { throw AgentIntegrationError.unsupportedTarget(id.rawValue) }
             let files = try setup.skillFiles()
-            try writeSkillFiles(files, to: directory, isManaged: { directoryIsManagedSkill(directory) })
+            let assets = try setup.skillAssetFiles()
+            try writeSkillFiles(files, binaryFiles: assets, to: directory, isManaged: { directoryIsManagedSkill(directory) })
             return [directory]
         case .geminiCLI:
             let directory = geminiExtensionDirectory(home: home)
@@ -150,7 +153,7 @@ enum AgentIntegrationInstaller {
         return files
     }
 
-    private static func writeSkillFiles(_ files: [String: String], to directory: URL, isManaged: () -> Bool) throws {
+    private static func writeSkillFiles(_ files: [String: String], binaryFiles: [String: Data] = [:], to directory: URL, isManaged: () -> Bool) throws {
         if fm.fileExists(atPath: directory.path) {
             let existing = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
             if !existing.isEmpty && !isManaged() {
@@ -162,20 +165,33 @@ enum AgentIntegrationInstaller {
             }
         }
         for (relative, content) in files.sorted(by: { $0.key < $1.key }) {
-            let components = relative.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-            guard !relative.hasPrefix("/"), !components.contains(".."), !components.contains(""), !components.contains(".") else {
-                throw AgentIntegrationError.invalidRelativePath(relative)
-            }
-            let url = directory.appendingPathComponent(relative)
+            let url = try skillFileURL(relative, in: directory)
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(content.utf8).write(to: url, options: .atomic)
         }
+        for (relative, content) in binaryFiles.sorted(by: { $0.key < $1.key }) {
+            let url = try skillFileURL(relative, in: directory)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try content.write(to: url, options: .atomic)
+        }
     }
 
-    private static func filesMatch(_ files: [String: String], in directory: URL) -> Bool {
+    private static func skillFileURL(_ relative: String, in directory: URL) throws -> URL {
+        let components = relative.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard !relative.hasPrefix("/"), !components.contains(".."), !components.contains(""), !components.contains(".") else {
+            throw AgentIntegrationError.invalidRelativePath(relative)
+        }
+        return directory.appendingPathComponent(relative)
+    }
+
+    private static func filesMatch(_ files: [String: String], binaryFiles: [String: Data] = [:], in directory: URL) -> Bool {
         for (relative, content) in files {
             guard let data = try? Data(contentsOf: directory.appendingPathComponent(relative)),
                   data == Data(content.utf8) else { return false }
+        }
+        for (relative, content) in binaryFiles {
+            guard let data = try? Data(contentsOf: directory.appendingPathComponent(relative)),
+                  data == content else { return false }
         }
         return true
     }
@@ -276,7 +292,8 @@ exit 127
     static func exportSkillPackage(_ id: AgentIntegrationID, setup: AgentSetup, to destination: URL) throws {
         guard [.codex, .claudeCode, .workbuddy].contains(id) else { throw AgentIntegrationError.unsupportedTarget(id.rawValue) }
         let files = try setup.skillFiles()
-        try export(files: files, to: destination)
+        let assets = try setup.skillAssetFiles()
+        try export(files: files, binaryFiles: assets, to: destination)
     }
 
     /// 导出豆包标准协议插件包（plugin.json + com.doubao + skills），用于豆包插件上传或分享。
@@ -294,18 +311,19 @@ exit 127
         try zip(package, to: destination)
     }
 
-    private static func export(files: [String: String], to destination: URL) throws {
+    private static func export(files: [String: String], binaryFiles: [String: Data] = [:], to destination: URL) throws {
         let staging = fm.temporaryDirectory.appendingPathComponent("talktuck-skill-export-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: staging) }
         let package = staging.appendingPathComponent("talktuck")
         for (relative, content) in files {
-            let components = relative.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-            guard !relative.hasPrefix("/"), !components.contains(".."), !components.contains("") else {
-                throw AgentIntegrationError.invalidRelativePath(relative)
-            }
-            let url = package.appendingPathComponent(relative)
+            let url = try skillFileURL(relative, in: package)
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(content.utf8).write(to: url, options: .atomic)
+        }
+        for (relative, content) in binaryFiles {
+            let url = try skillFileURL(relative, in: package)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try content.write(to: url, options: .atomic)
         }
         try zip(package, to: destination)
     }
