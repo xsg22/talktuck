@@ -317,7 +317,7 @@ enum MicrophoneInputProbe {
 /// 只在总开关打开时启动轮询。识别到会议（桌面 App 或网页版）持续占用麦克风 `startDelay` 秒后，
 /// **不会直接开始录音**，而是发出一个 `prompt = .start(...)`，由右上角的提醒卡片让用户点
 /// 「开始录音」或「忽略」；会议结束、麦克风释放 `stopDelay` 秒后同样发出 `prompt = .stop(...)`，
-/// 由用户决定「结束录音」还是「继续录制」。提醒会倒计时 `promptCountdown` 秒（10 秒），
+/// 由用户决定「结束录音」还是「继续录制」。提醒会倒计时 `promptCountdown` 秒（默认 5 秒），
 /// 期间没有任何操作就按默认动作自动确认：开始提醒 → 自动开始录音，结束提醒 → 自动结束录音。
 @MainActor
 final class AutoRecordService: ObservableObject {
@@ -328,12 +328,16 @@ final class AutoRecordService: ObservableObject {
         static let browsers = "autoRecord.browserIDs"
         static let startDelay = "autoRecord.startDelay"
         static let stopDelay = "autoRecord.stopDelay"
+        static let promptCountdown = "autoRecord.promptCountdown"
     }
 
     /// 延迟结束的可选档位：和延迟开始一致（立即 / 3 / 5 / 10 秒）。
     static let stopDelayOptions: [Double] = [0, 3, 5, 10]
     /// 默认延迟结束秒数：和延迟开始默认值一致。
     static let defaultStopDelay: Double = 3
+    /// 提醒停留的可选档位与默认值（秒）。
+    static let promptCountdownOptions: [TimeInterval] = [3, 5, 10]
+    static let defaultPromptCountdown: TimeInterval = 5
 
     enum Stage: Equatable {
         case off
@@ -365,7 +369,9 @@ final class AutoRecordService: ObservableObject {
         didSet { UserDefaults.standard.set(stopDelay, forKey: Key.stopDelay) }
     }
     /// 提醒停留的倒计时秒数：期间不操作就按默认动作自动确认。
-    static let promptCountdown: TimeInterval = 10
+    @Published var promptCountdown: TimeInterval {
+        didSet { UserDefaults.standard.set(promptCountdown, forKey: Key.promptCountdown) }
+    }
 
     @Published private(set) var stage: Stage = .off
     /// 正在屏幕右上角显示的询问（开始 / 结束）。由 `AutoRecordPromptController` 呈现。
@@ -419,6 +425,8 @@ final class AutoRecordService: ObservableObject {
             // 旧版本的 15 / 30 / 60 秒档位已下线：归到新档位并写回，避免分段控件无选中项。
             defaults.set(resolvedStop, forKey: Key.stopDelay)
         }
+        let savedPromptCountdown = defaults.object(forKey: Key.promptCountdown) as? Double
+        promptCountdown = savedPromptCountdown.flatMap { Self.promptCountdownOptions.contains($0) ? $0 : nil } ?? Self.defaultPromptCountdown
         if enabled { startMonitoring() }
     }
 
@@ -476,11 +484,11 @@ final class AutoRecordService: ObservableObject {
 
     // MARK: 提醒回应
 
-    /// 弹出提醒并开始 10 秒倒计时；倒计时结束仍没动作就自动确认默认动作。
+    /// 弹出提醒并按设置的停留时长倒计时；倒计时结束仍没动作就自动确认默认动作。
     private func showPrompt(_ next: AutoRecordPrompt) {
         prompt = next
-        promptDeadline = Date().addingTimeInterval(Self.promptCountdown)
-        promptSecondsLeft = Self.promptCountdown
+        promptDeadline = Date().addingTimeInterval(promptCountdown)
+        promptSecondsLeft = promptCountdown
         startPromptCountdown()
     }
 
@@ -532,7 +540,7 @@ final class AutoRecordService: ObservableObject {
                 releasedSince = nil
                 keepRecordingAfterEnd = false
                 lastMessage = wasAutomatic
-                    ? L10n.format("10 秒未操作，已自动为 {0} 开始录音", meeting.displayName)
+                    ? L10n.format("{0} 秒未操作，已自动为 {1} 开始录音", String(Int(promptCountdown)), meeting.displayName)
                     : L10n.format("已为 {0} 开始录音", meeting.displayName)
                 Self.log.notice("auto_record start confirmed app=\(meeting.app.id, privacy: .public) web=\(meeting.isWeb, privacy: .public) auto=\(wasAutomatic, privacy: .public)")
             } else {
@@ -548,7 +556,7 @@ final class AutoRecordService: ObservableObject {
             keepRecordingAfterEnd = false
             onStop?()
             lastMessage = wasAutomatic
-                ? L10n.format("10 秒未操作，已自动结束 {0} 的录音", meeting.displayName)
+                ? L10n.format("{0} 秒未操作，已自动结束 {1} 的录音", String(Int(promptCountdown)), meeting.displayName)
                 : L10n.format("已结束 {0} 的录音", meeting.displayName)
             Self.log.notice("auto_record stop confirmed app=\(meeting.app.id, privacy: .public) auto=\(wasAutomatic, privacy: .public)")
         }
@@ -617,7 +625,7 @@ final class AutoRecordService: ObservableObject {
         }
     }
 
-    /// 仅用于预览 / 自动化验收：直接把界面置于某个提醒状态（同样带 10 秒倒计时自动确认）。
+    /// 仅用于预览 / 自动化验收：直接把界面置于某个提醒状态（同样带倒计时自动确认）。
     func previewSetPrompt(_ next: AutoRecordPrompt?) {
         if let next { showPrompt(next) } else { clearPrompt() }
         switch next {

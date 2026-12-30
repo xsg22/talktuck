@@ -28,7 +28,7 @@ struct AutoRecordView: View {
                 Text(L10n.text("自动录制"))
                     .font(.system(size: 23, weight: .semibold))
                     .foregroundStyle(TalkTuckTheme.ink)
-                Text(L10n.text("这些会议软件和网页版会议开始用麦克风时，TalkTuck 会在屏幕右上角弹出提醒，10 秒不操作自动开始；结束时同样提醒，10 秒不操作自动结束。"))
+                Text(L10n.format("这些会议软件和网页版会议开始用麦克风时，TalkTuck 会在屏幕右上角弹出提醒，{0} 秒不操作自动开始；结束时同样提醒，{0} 秒不操作自动结束。", promptCountdownSecondsText))
                     .font(AppTypography.secondary)
                     .foregroundStyle(TalkTuckTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -76,7 +76,7 @@ struct AutoRecordView: View {
                     .background(TalkTuckTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 6) {
                     Text(L10n.text("开启自动录制")).font(AppTypography.heading)
-                    Text(L10n.text("开启后，会议开始和结束会在屏幕右上角提醒你，10 秒不操作自动确认；不抢焦点，也不打断会议。"))
+                    Text(L10n.format("开启后，会议开始和结束会在屏幕右上角提醒你，{0} 秒不操作自动确认；不抢焦点，也不打断会议。", promptCountdownSecondsText))
                         .font(AppTypography.secondary)
                         .foregroundStyle(TalkTuckTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -318,6 +318,8 @@ struct AutoRecordView: View {
 
     // MARK: 提醒时机
 
+    private var promptCountdownSecondsText: String { String(Int(service.promptCountdown)) }
+
     private var timingCard: some View {
         TalkTuckCard(spacing: 14) {
             Text(L10n.text("提醒时机")).font(AppTypography.heading)
@@ -337,10 +339,22 @@ struct AutoRecordView: View {
                 )
             }
             Divider().overlay(TalkTuckTheme.border.opacity(0.7))
-            Text(L10n.text("提醒停留 10 秒：不操作会自动开始录音或结束录音；期间可以点「忽略」「继续录制」或关闭，按你的选择来。"))
-                .font(AppTypography.secondary)
-                .foregroundStyle(TalkTuckTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 24) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.text("提醒停留")).font(AppTypography.body)
+                    Text(L10n.text("弹窗倒计时结束后，没操作会自动开始或结束录音；期间可以点「忽略」「继续录制」或关闭，按你的选择来。"))
+                        .font(AppTypography.secondary)
+                        .foregroundStyle(TalkTuckTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                TalkTuckSegmentedPicker(
+                    items: [(L10n.text("3 秒"), 3.0), (L10n.text("5 秒"), 5.0), (L10n.text("10 秒"), 10.0)],
+                    selection: Binding(get: { service.promptCountdown }, set: { service.promptCountdown = $0 })
+                )
+                .frame(width: 260)
+                .accessibilityIdentifier("auto-record-prompt-countdown")
+            }
         }
         .disabled(!service.enabled)
         .opacity(service.enabled ? 1 : 0.55)

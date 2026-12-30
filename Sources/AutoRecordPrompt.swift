@@ -8,7 +8,7 @@ import SwiftUI
 /// 用无边框、不抢焦点的浮动 `NSPanel` 呈现：会议窗口在前台甚至全屏时也能看到，
 /// 点按钮不会把会议窗口切走；和其他 App 共处所有桌面空间（`.canJoinAllSpaces` + `.fullScreenAuxiliary`）。
 /// 提醒只由 `AutoRecordService.prompt` 驱动，用户点「开始录音 / 忽略 / 结束录音 / 继续录制」
-/// 直接回调服务，状态机统一在 `AutoRecordService` 里维护；提醒停留 10 秒没操作会按默认动作自动确认，
+/// 直接回调服务，状态机统一在 `AutoRecordService` 里维护；提醒停留设置的秒数内没操作会按默认动作自动确认，
 /// 卡片里实时显示倒计时和进度条。
 @MainActor
 final class AutoRecordPromptController: NSObject {
@@ -111,7 +111,7 @@ struct AutoRecordPromptView: View {
                 : L10n.format("{0} 秒后自动结束录音", String(secondsLeft))
     }
     private var progress: Double {
-        min(1, max(0, service.promptSecondsLeft / AutoRecordService.promptCountdown))
+        min(1, max(0, service.promptSecondsLeft / max(1, service.promptCountdown)))
     }
 
     var body: some View {
