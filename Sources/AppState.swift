@@ -623,6 +623,20 @@ final class AppState: ObservableObject {
         ICloudSyncCoordinator.shared.attach(library: library, storageRoot: storage)
     }
 
+    /// 启动归档合并落库：把本机采集的稳定归档合并为单 m4a，使其能参与同步。
+    func startCaptureCanonicalization() {
+        guard let library else { return }
+        CaptureAudioCanonicalizer.shared.attach(library: library)
+        CaptureAudioCanonicalizer.shared.isRecordBusy = { [weak self] id in
+            guard let self else { return false }
+            if self.activeRecordingID == id { return true }
+            return self.playing && self.selection == id
+        }
+        if let records = try? library.list() {
+            CaptureAudioCanonicalizer.shared.noteStableCaptures(in: records)
+        }
+    }
+
     private var accountRestorationTask: Task<Void, Never>?
     private var connectorStatusTask: Task<Void, Never>?
     private var connectorStatusCheckedAt = Date.distantPast
@@ -682,6 +696,7 @@ final class AppState: ObservableObject {
         let editorWasClean = current.map { title == $0.title && text == $0.text } ?? true
         do {
             organization = try library.organization(); history = try library.list(); trashedHistory = try library.listTrashed()
+            CaptureAudioCanonicalizer.shared.noteStableCaptures(in: history)
             if !groupFilter.isEmpty, !organization.groups.contains(where: { $0.id.uuidString == groupFilter }) { groupFilter = "" }
             if let selection, !history.contains(where: { $0.id == selection }) { self.selection = nil; text = ""; title = ""; stopPlayback() }
             else if editorWasClean, let current { title = current.title;text = current.text }

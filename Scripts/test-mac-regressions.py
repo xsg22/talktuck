@@ -43,7 +43,7 @@ EXTRA = [
     ("cli-fixture", "AgentCLIFixture", False), ("account", "TalkTuckAccountSmoke", True),
     ("hotword-sync", "HotwordSyncE2E", True), ("cloud-sync", "CloudSyncSmoke", True), ("offline-asr", "OfflineASR", False),
     ("format-asr", "RecordingFormatSmoke", True), ("append-asr", "RecordingAppendSmoke", True),
-    ("canonical-capture", "MacCanonicalCaptureSmoke", True), ("canonical-long", "MacCanonicalLongCaptureSmoke", True),
+    ("canonical-capture", "MacCanonicalCaptureSmoke", True), ("capture-canonicalize", "CaptureCanonicalizeSmoke", True), ("canonical-long", "MacCanonicalLongCaptureSmoke", True),
     ("segmented-manifest", "MacSegmentedManifestSmoke", False), ("segmented-track", "MacSegmentedTrackSmoke", False),
     ("canonical-player", "MeetingAudioPlayerSmoke", True), ("canonical-transcription", "CanonicalTranscriptionSmoke", False),
     ("offline-windows", "OfflineWindowSmoke", False), ("canonical-windows", "CanonicalOfflineWindowSmoke", False),
@@ -111,7 +111,7 @@ def main():
     (app/"Contents/Info.plist").write_bytes(plistlib.dumps(dict(CFBundleIdentifier="com.xsg.talktuck.regressions", CFBundleExecutable="regressions", CFBundlePackageType="APPL")))
     shutil.copy2(source/"Resources/SentenceRules.json",app/"Contents/Resources/SentenceRules.json")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
-    canonical_cases = ["canonical-capture","canonical-long","segmented-manifest","segmented-track","canonical-player","canonical-transcription","offline-windows","canonical-windows","window-speakers", "long-windows", "profile-long-windows", "live-long-utterance", "live-cache"]
+    canonical_cases = ["canonical-capture","capture-canonicalize","canonical-long","segmented-manifest","segmented-track","canonical-player","canonical-transcription","offline-windows","canonical-windows","window-speakers", "long-windows", "profile-long-windows", "live-long-utterance", "live-cache"]
     plan = ["compile"]+canonical_cases+[x[0] for x in CORE]+["cli-compile", "cli-fixture", "cli-mcp", "group-cli", "localization-catalog", "agent-setup", "speaker-fragments", "sentence-speakers", "multilingual-native", "speaker-timeline", "language-policy", "inference-policy", "alignment-windows", "alignment-context", "repeat-recovery", "reporting"]
     if args.server_repo and args.node: plan += ["server-typecheck", "server-contracts", "account", "hotword-sync"]
     if args.engine_dir and args.model_root: plan += ["synthesize", "convert", "offline-asr", "format-asr", "append-asr", "synthesize-cantonese", "convert-cantonese", "live-cantonese", "synthesize-english", "english-final-speakers", "canonical-real-asr", "quiet-real-asr"]

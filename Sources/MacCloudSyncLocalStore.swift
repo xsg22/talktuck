@@ -195,6 +195,11 @@ import CryptoKit
         var entryPoint: [String] = []
         var files: [CloudSyncAssetFile] = []
         if !audioRemoved {
+            // 稳定的本机采集归档先合并为单 m4a 再参与同步；本轮跳过，合并完成后下一轮自然纳入。
+            if CaptureAudioCanonicalizer.isStableCapture(record) {
+                CaptureAudioCanonicalizer.shared.note(record.id)
+                return nil
+            }
             // 仅单音频文件参与同步；多段、平衡录音归档或采集会话先跳过。
             guard record.audioFiles.count == 1, record.syncedAudio == nil, record.continuousSegmentFiles.isEmpty,
                   record.importedCaptureSessions.isEmpty else { return nil }
