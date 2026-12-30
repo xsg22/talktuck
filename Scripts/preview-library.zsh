@@ -27,6 +27,7 @@ ditto Integrations/Doubao/talktuck/com.doubao "$app/Contents/Resources/AgentInte
 ditto Integrations/Doubao/talktuck/skills "$app/Contents/Resources/AgentIntegrations/doubao-plugin/skills"
 ditto Resources/Localization "$app/Contents/Resources/Localization"
 ditto Resources/ProviderLogos "$app/Contents/Resources/ProviderLogos"
+ditto Resources/AgentIcons "$app/Contents/Resources/AgentIcons"
 if [[ -L "$app/Contents/Resources/Engine" ]]; then unlink "$app/Contents/Resources/Engine"; fi
 if [[ ! -d "$app/Contents/Resources/Engine" ]]; then
     cp -cR /Applications/TalkTuck.app/Contents/Resources/Engine "$app/Contents/Resources/Engine"

@@ -59,15 +59,13 @@ struct ConnectorsView: View {
 
     @ViewBuilder private var accessContent: some View {
         TalkTuckCard(spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
-                Image(systemName: "sparkles").font(.system(size: 19)).foregroundStyle(TalkTuckTheme.accent)
-                    .frame(width: 44, height: 44)
-                    .background(TalkTuckTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.text("连接你的 AI 助手")).font(AppTypography.heading)
-                    Text(L10n.text("为每个常用助手准备好对应的插件、扩展或 Skill，点一下即可安装到它自己的目录；豆包在插件页启用后即可调用本机转写。"))
-                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 18) {
+                    agentHeaderLead
+                    Spacer(minLength: 18)
+                    AgentBrandStack(size: 34).padding(.top, 4)
                 }
+                agentHeaderLead
             }
         }
         AgentIntegrationsSection(state: state)
@@ -102,6 +100,19 @@ struct ConnectorsView: View {
             if let issue = state.agentPublicationError { TalkTuckInfo(text: L10n.text(issue), warning: true) }
         }
         TalkTuckInfo(text: L10n.text("需要助手支持本机文件或命令访问。只读接入，无需登录；接入时不会自动录音，使用外部助手查询时相关文字会交给该助手处理，原始音频保留在本机。"))
+    }
+
+    private var agentHeaderLead: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "sparkles").font(.system(size: 19)).foregroundStyle(TalkTuckTheme.accent)
+                .frame(width: 44, height: 44)
+                .background(TalkTuckTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.text("连接你的 AI 助手")).font(AppTypography.heading)
+                Text(L10n.text("为每个常用助手准备好对应的插件、扩展或 Skill，点一下即可安装到它自己的目录；豆包在插件页启用后即可调用本机转写。"))
+                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     @ViewBuilder private var agentActions: some View {

@@ -14,6 +14,7 @@ ditto Integrations/Doubao/talktuck/com.doubao .build/TalkTuckAgentPreview.app/Co
 ditto Integrations/Doubao/talktuck/skills .build/TalkTuckAgentPreview.app/Contents/Resources/AgentIntegrations/doubao-plugin/skills
 ditto Resources/Localization .build/TalkTuckAgentPreview.app/Contents/Resources/Localization
 ditto Resources/ProviderLogos .build/TalkTuckAgentPreview.app/Contents/Resources/ProviderLogos
+ditto Resources/AgentIcons .build/TalkTuckAgentPreview.app/Contents/Resources/AgentIcons
 xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 Sources/AgentSchema.swift Sources/TalkTuckControl.swift Sources/AgentSetup.swift Native/AgentCLI/main.swift -o .build/TalkTuckAgentPreview.app/Contents/MacOS/talktuck
 python3 - <<'PY'
 from pathlib import Path
