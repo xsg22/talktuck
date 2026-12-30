@@ -40,7 +40,7 @@ import Foundation
         var imported = MeetingRecord(title: "导入视频", text: "第一段第二段", status: .completed)
         imported.source = .imported
         imported.speakerAnalysisStatus = .partial
-        imported.speakerNames = ["spk1": "张三", "spk2": "发言人 2"]
+        imported.speakerNames = ["spk1": "示例说话人 A", "spk2": "发言人 2"]
         imported.transcriptParagraphs = [TranscriptParagraph(text: "第一段", speakerIDs: ["spk1"]), TranscriptParagraph(text: "第二段", speakerIDs: ["spk2"])]
         imported.importedMedia = ImportedMedia(originalFileName: "周会.mp4", mediaKind: "video", contentHash: "abc123", byteSize: 1024,
             request: AgentTranscriptionRequest(language: "en", hotwords: ["词一"], context: "产品评审"))
@@ -51,7 +51,7 @@ import Foundation
         precondition(importedSnapshot.importInfo == AgentImportInfo(originalFileName: "周会.mp4", mediaKind: "video", contentHash: "abc123", byteSize: 1024))
         precondition(importedSnapshot.appliedOptions == AgentAppliedOptions(language: "zh", personalHotwordCount: 3, requestHotwordCount: 1, contextProvided: true))
         precondition(Dictionary(uniqueKeysWithValues: importedSnapshot.speakers.map { ($0.id, $0.named) }) == ["spk1": true, "spk2": false])
-        precondition(importedSnapshot.paragraphs.count == 2 && importedSnapshot.paragraphs[0].speakers == ["张三"])
+        precondition(importedSnapshot.paragraphs.count == 2 && importedSnapshot.paragraphs[0].speakers == ["示例说话人 A"])
         // 旧 v1 快照仍可读，并派生 processing/readiness/named，不因升级失效。
         let legacyRoot = fm.temporaryDirectory.appendingPathComponent("talktuck-agent-legacy-" + UUID().uuidString)
         defer { try? fm.removeItem(at: legacyRoot) }
@@ -59,7 +59,7 @@ import Foundation
         let legacyDir = legacyRoot.appendingPathComponent("recordings/\(legacyID.uuidString)")
         try fm.createDirectory(at: legacyDir, withIntermediateDirectories: true)
         let legacyJSON = """
-        {"schemaVersion":1,"id":"\(legacyID.uuidString)","title":"旧录音","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","status":"completed","language":"zh","duration":1,"revision":1,"contentDigest":"x","transcriptionReady":true,"speakerAnalysisStatus":"partial","ready":true,"finalText":"你好","originalSubtitles":"","markdown":"","paragraphs":[],"audioFiles":[],"speakers":[{"id":"a","name":"发言人 1"},{"id":"b","name":"李四"}],"previewIsFinal":false,"legacyContentAvailable":false}
+        {"schemaVersion":1,"id":"\(legacyID.uuidString)","title":"旧录音","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","status":"completed","language":"zh","duration":1,"revision":1,"contentDigest":"x","transcriptionReady":true,"speakerAnalysisStatus":"partial","ready":true,"finalText":"你好","originalSubtitles":"","markdown":"","paragraphs":[],"audioFiles":[],"speakers":[{"id":"a","name":"发言人 1"},{"id":"b","name":"示例说话人 B"}],"previewIsFinal":false,"legacyContentAvailable":false}
         """
         try Data(legacyJSON.utf8).write(to: legacyDir.appendingPathComponent("record.json"))
         let legacy = try AgentReadStore(root: legacyRoot).read(legacyID)
