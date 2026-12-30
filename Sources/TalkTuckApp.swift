@@ -15,10 +15,12 @@ private let feedbackDiagnosticLog = Logger(subsystem: Bundle.main.bundleIdentifi
     var state: AppState?
     private var miniController: MiniRecordingController?
     private var autoRecordPrompt: AutoRecordPromptController?
+    private var recordingInterruptionPrompt: RecordingInterruptionPromptController?
     @MainActor func attach(_ state: AppState) {
         self.state = state
         if miniController == nil { miniController = MiniRecordingController(state: state) }
         if autoRecordPrompt == nil { autoRecordPrompt = AutoRecordPromptController(service: state.autoRecord) }
+        if recordingInterruptionPrompt == nil { recordingInterruptionPrompt = RecordingInterruptionPromptController(state: state) }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         FeedbackDiagnostics.shared.record("app", "launch")

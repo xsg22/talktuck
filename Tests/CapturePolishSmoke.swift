@@ -37,6 +37,21 @@ import Foundation
         check(CaptureHealth.microphoneStalled(started: 0, lastFrame: nil, now: 9), "没有帧的断流可检测")
         check(!CaptureHealth.microphoneStalled(started: 0, lastFrame: 9.8, now: 10), "真正静音仍有帧，不能误报断连")
 
+        // 中断恢复策略：立即首试后按固定退避重试，只在窗口内自动恢复。
+        check(CaptureRecoveryPolicy.retryDelays == [0.5, 1, 2, 4, 8, 15, 30], "退避序列固定")
+        check(CaptureRecoveryPolicy.delay(afterFailedAttempt: 1) == 0.5, "首次失败后 0.5 秒重试")
+        check(CaptureRecoveryPolicy.delay(afterFailedAttempt: 2) == 1, "第二次失败退避 1 秒")
+        check(CaptureRecoveryPolicy.delay(afterFailedAttempt: 6) == 15, "第六次失败退避 15 秒")
+        check(CaptureRecoveryPolicy.delay(afterFailedAttempt: 7) == 30 && CaptureRecoveryPolicy.delay(afterFailedAttempt: 99) == 30, "退避上限 30 秒")
+        check(CaptureRecoveryPolicy.delay(afterFailedAttempt: 0) == 0.5, "非法尝试序号按首次处理")
+        check(CaptureRecoveryPolicy.mayRetry(elapsed: 0) && CaptureRecoveryPolicy.mayRetry(elapsed: 299.9), "恢复窗口内继续自动重试")
+        check(!CaptureRecoveryPolicy.mayRetry(elapsed: 300) && !CaptureRecoveryPolicy.mayRetry(elapsed: 600), "超过 5 分钟窗口交给用户")
+        check(!CaptureRecoveryPolicy.mayRetry(elapsed: -1) && !CaptureRecoveryPolicy.mayRetry(elapsed: .nan), "异常耗时不能无限重试")
+        check(CaptureRecoveryReason.microphoneStalled.recoveringMessage.contains("正在自动恢复"), "中断文案说明自动恢复中")
+        check(CaptureRecoveryCopy.failedMessage.contains("重试继续") && CaptureRecoveryCopy.recoveredMessage.contains("无法补录"), "失败与恢复提示保留原音说明")
+        let notice = RecordingInterruptionNotice(kind: .recovering, message: CaptureRecoveryReason.microphoneStalled.recoveringMessage, reason: .microphoneStalled)
+        check(notice.kind == .recovering && notice.reason == .microphoneStalled, "中断提醒携带恢复状态")
+
         let healthDirectory = root.appendingPathComponent("Health")
         try fm.createDirectory(at: healthDirectory, withIntermediateDirectories: true)
         let healthSink = MeetingAudioSink(directory: healthDirectory, started: 100) { _ in }

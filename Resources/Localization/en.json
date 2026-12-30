@@ -2507,5 +2507,22 @@
   "重新打开 Claude Code 会话，确认 talktuck Skill 已加载。": "Reopen Claude Code and confirm the talktuck Skill is loaded.",
   "除上面的助手外，也可以复制接入提示词，让助手按 setup 返回的 Skill 自行配置。": "For assistants other than those above, copy the setup prompt so the assistant can configure the Skill returned by setup.",
   "需要至少一个音视频文件路径。": "Provide at least one audio or video file path.",
-  "音轨导出失败。": "Failed to export the audio track."
+  "音轨导出失败。": "Failed to export the audio track.",
+  "Mac 已休眠，录音已暂停；唤醒后会自动继续录音，原音已保存。": "Your Mac went to sleep and recording is paused. Recording will resume automatically after wake; existing audio is saved.",
+  "麦克风连接发生变化，正在自动恢复录音，原音已保存。": "The microphone connection changed. Recording is recovering automatically; existing audio is saved.",
+  "麦克风已停止提供音频，正在自动恢复录音，原音已保存。": "The microphone stopped providing audio. Recording is recovering automatically; existing audio is saved.",
+  "系统声音采集中断，正在自动恢复录音，原音已保存。": "System audio capture was interrupted. Recording is recovering automatically; existing audio is saved.",
+  "Mac 已唤醒，正在自动继续录音，原音已保存。": "Your Mac woke up. Recording is resuming automatically; existing audio is saved.",
+  "录音中断后未能自动恢复，请检查音频设备后重试继续，或停止并保存；原音已保存。": "Recording was interrupted and could not recover automatically. Check your audio devices and retry, or stop and save; existing audio is saved.",
+  "录音已自动恢复，中断期间的声音无法补录。": "Recording resumed automatically. Audio during the interruption could not be captured.",
+  "录音已中断，正在自动恢复": "Recording interrupted — recovering automatically",
+  "录音中断，正在自动恢复": "Recording interrupted — recovering automatically",
+  "Mac 已休眠，录音已暂停": "Mac went to sleep — recording paused",
+  "录音中断，未能自动恢复": "Recording interrupted — automatic recovery failed",
+  "唤醒后自动继续": "Resumes automatically after wake",
+  "正在自动恢复": "Recovering automatically",
+  "关闭提醒": "Dismiss reminder",
+  "立即重试": "Retry now",
+  "录音已自动恢复": "Recording resumed automatically",
+  "TalkTuck 录音中断提醒": "TalkTuck recording interruption alert"
 }
