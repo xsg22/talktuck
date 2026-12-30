@@ -45,7 +45,7 @@ import Foundation
         check(expected["SKILL.md"]?.contains("description_zh:") == true)
         check(expected["references/connection.json"] != nil)
         check(expectedAssets["_icon.png"] != nil, "skill icon asset")
-        for id in [AgentIntegrationID.codex, .claudeCode, .workbuddy] {
+        for id in [AgentIntegrationID.codex, .claudeCode, .workbuddy, .antigravity] {
             let written = try AgentIntegrationInstaller.install(id, setup: setup, home: home)
             let directory = AgentIntegrationInstaller.skillDirectory(for: id, home: home)!
             check(written.count == 1 && written[0].standardizedFileURL.path == directory.standardizedFileURL.path, "written dir \(id)")
@@ -59,6 +59,9 @@ import Foundation
             _ = try AgentIntegrationInstaller.install(id, setup: setup, home: home)
             check(AgentIntegrationInstaller.status(for: id, setup: setup, home: home).phase == .installed, "idempotent \(id)")
         }
+
+        // Antigravity：写入个人全局技能目录，App / IDE / CLI 共用。
+        check(AgentIntegrationInstaller.skillDirectory(for: .antigravity, home: home)?.path == home.appendingPathComponent(".gemini/config/skills/talktuck").path, "antigravity skill path")
 
         // 旧文件内容不一致 -> 可更新；更新后恢复已安装。
         let codexDirectory = AgentIntegrationInstaller.skillDirectory(for: .codex, home: home)!
@@ -87,28 +90,6 @@ import Foundation
             check(error == .conflictingDirectory(foreignDirectory.path))
         }
         check(try String(contentsOf: foreignMarker, encoding: .utf8) == "name: someone-else\n")
-
-        // Gemini CLI 原生扩展：manifest 注册 MCP，GEMINI.md 含完整使用边界，并附原生 Skill 目录。
-        _ = try AgentIntegrationInstaller.install(.geminiCLI, setup: setup, home: home)
-        let gemini = AgentIntegrationInstaller.geminiExtensionDirectory(home: home)
-        let manifestData = try Data(contentsOf: gemini.appendingPathComponent("gemini-extension.json"))
-        let manifest = try JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
-        check(manifest["name"] as? String == "talktuck" && manifest["version"] as? String == setup.version)
-        check(manifest["contextFileName"] as? String == "GEMINI.md")
-        let mcp = manifest["mcpServers"] as? [String: [String: Any]]
-        let server = mcp?["talktuck"]
-        check(server?["command"] as? String == setup.cliURL.path)
-        check(server?["args"] as? [String] == ["--root", setup.dataRoot.path, "mcp"])
-        let geminiContext = try String(contentsOf: gemini.appendingPathComponent("GEMINI.md"), encoding: .utf8)
-        check(geminiContext.hasPrefix("# TalkTuck\n\nRead `references/connection.json`"), "gemini context strips front matter")
-        check(geminiContext.contains("## Import and transcribe a local file"))
-        check(try String(contentsOf: gemini.appendingPathComponent("skills/talktuck/SKILL.md"), encoding: .utf8) == expected["SKILL.md"])
-        check(try String(contentsOf: gemini.appendingPathComponent("skills/talktuck/references/connection.json"), encoding: .utf8) == expected["references/connection.json"])
-        check(AgentIntegrationInstaller.status(for: .geminiCLI, setup: setup, home: home).phase == .installed)
-        try Data("{\"name\":\"talktuck\",\"version\":\"0\"}".utf8).write(to: gemini.appendingPathComponent("gemini-extension.json"))
-        check(AgentIntegrationInstaller.status(for: .geminiCLI, setup: setup, home: home).phase == .updateAvailable)
-        _ = try AgentIntegrationInstaller.install(.geminiCLI, setup: setup, home: home)
-        check(AgentIntegrationInstaller.status(for: .geminiCLI, setup: setup, home: home).phase == .installed)
 
         // 豆包：连接器 shim 写入已有 profile；启用插件后状态升级为已启用。
         _ = try AgentIntegrationInstaller.install(.doubao, setup: setup, home: home)
@@ -147,7 +128,7 @@ import Foundation
         check(fm.fileExists(atPath: pluginUnzip.appendingPathComponent("talktuck/com.doubao/cli.json").path))
         check(fm.fileExists(atPath: pluginUnzip.appendingPathComponent("talktuck/skills/talktuck/SKILL.md").path))
 
-        print("PASS: 各助手原生目录安装、状态检测、幂等更新、拒绝覆盖非自有技能、Gemini 扩展 manifest/MCP、豆包 shim/插件状态、技能包与豆包插件包导出")
+        print("PASS: 各助手原生目录安装、状态检测、幂等更新、拒绝覆盖非自有技能、Antigravity 技能目录、豆包 shim/插件状态、技能包与豆包插件包导出")
     }
 
     private static func unzip(_ archive: URL, to destination: URL) throws {

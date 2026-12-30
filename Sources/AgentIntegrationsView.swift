@@ -15,7 +15,7 @@ struct AgentBrandIcon: View {
         case .workbuddy: return "agent-workbuddy"
         case .codex: return colorScheme == .dark ? "agent-codex-dark" : "agent-codex-light"
         case .claudeCode: return "agent-claudecode"
-        case .geminiCLI: return "agent-gemini"
+        case .antigravity: return "agent-antigravity"
         }
     }
 
@@ -23,7 +23,7 @@ struct AgentBrandIcon: View {
     private var hasOwnTile: Bool {
         switch id {
         case .doubao, .workbuddy, .codex: return true
-        case .claudeCode, .geminiCLI: return false
+        case .claudeCode, .antigravity: return false
         }
     }
 
@@ -33,7 +33,7 @@ struct AgentBrandIcon: View {
         case .workbuddy: return "briefcase.fill"
         case .codex: return "terminal.fill"
         case .claudeCode: return "chevron.left.forwardslash.chevron.right"
-        case .geminiCLI: return "diamond.fill"
+        case .antigravity: return "a.circle.fill"
         }
     }
 
@@ -391,12 +391,12 @@ struct AgentIntegrationsSection: View {
                     L10n.text("重新打开 Claude Code 会话，确认 talktuck Skill 已加载。"),
                     L10n.text("只有你明确给出本机音视频路径并要求转写时，Agent 才会导入；不会自动录音。")
                 ])
-        case .geminiCLI:
-            return Copy(name: "Gemini CLI", kind: L10n.text("CLI 扩展"),
-                summary: L10n.text("安装 TalkTuck Gemini CLI 扩展，同时注册本机 MCP 服务与使用说明。"),
+        case .antigravity:
+            return Copy(name: "Antigravity", kind: L10n.text("本地技能"),
+                summary: L10n.text("把 TalkTuck Skill 安装到 Antigravity 个人技能目录，在 App、IDE 和 CLI 中都能调用本机转写。"),
                 steps: [
-                    L10n.format("安装扩展到 {0}，写入 gemini-extension.json、GEMINI.md 与 Skill。", "~/.gemini/extensions/talktuck"),
-                    L10n.text("重启 Gemini CLI，确认 talktuck 扩展与 MCP 工具已加载。"),
+                    L10n.format("把 Skill 写入 {0}，包含 SKILL.md 与连接配置。", "~/.gemini/config/skills/talktuck"),
+                    L10n.text("打开 Antigravity 新会话，确认 talktuck Skill 已加载。"),
                     L10n.text("只有你明确给出本机音视频路径并要求转写时，Agent 才会导入；不会自动录音。")
                 ])
         }

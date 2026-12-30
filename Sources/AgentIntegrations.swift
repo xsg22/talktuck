@@ -1,13 +1,13 @@
 import Foundation
 
 /// TalkTuck 在「连接器 → AI 访问」里直接安装到的本机 Agent 目录。
-/// 每个 Agent 使用其原生发现机制：Codex / Claude Code / WorkBuddy 的 Skill 目录，Gemini CLI 的扩展目录，豆包的连接器 shim。
+/// 每个 Agent 使用其原生发现机制：Codex / Claude Code / WorkBuddy / Antigravity 的 Skill 目录，豆包的连接器 shim。
 enum AgentIntegrationID: String, CaseIterable, Identifiable {
     case doubao
     case workbuddy
     case codex
     case claudeCode = "claude-code"
-    case geminiCLI = "gemini-cli"
+    case antigravity
 
     var id: String { rawValue }
 }
@@ -55,25 +55,22 @@ enum AgentIntegrationInstaller {
 
     // MARK: 路径
 
-    /// 技能型 Agent 的个人技能目录；豆包和 Gemini CLI 不使用这个返回值。
+    /// 技能型 Agent 的个人技能目录；豆包不使用这个返回值。
     static func skillDirectory(for id: AgentIntegrationID, home: URL = defaultHome) -> URL? {
         switch id {
         case .codex: return home.appendingPathComponent(".agents/skills/talktuck")
         case .claudeCode: return home.appendingPathComponent(".claude/skills/talktuck")
         case .workbuddy: return home.appendingPathComponent(".workbuddy/skills/talktuck")
-        case .geminiCLI, .doubao: return nil
+        case .antigravity: return home.appendingPathComponent(".gemini/config/skills/talktuck")
+        case .doubao: return nil
         }
-    }
-
-    static func geminiExtensionDirectory(home: URL = defaultHome) -> URL {
-        home.appendingPathComponent(".gemini/extensions/talktuck")
     }
 
     // MARK: 状态
 
     static func status(for id: AgentIntegrationID, setup: AgentSetup, home: URL = defaultHome) -> AgentIntegrationStatus {
         switch id {
-        case .codex, .claudeCode, .workbuddy:
+        case .codex, .claudeCode, .workbuddy, .antigravity:
             guard let directory = skillDirectory(for: id, home: home) else { return .init(phase: .notInstalled) }
             if let files = try? setup.skillFiles(),
                let assets = try? setup.skillAssetFiles(),
@@ -81,17 +78,6 @@ enum AgentIntegrationInstaller {
                 return .init(phase: .installed, location: directory)
             }
             if directoryIsManagedSkill(directory) { return .init(phase: .updateAvailable, location: directory) }
-            return .init(phase: .notInstalled, location: directory)
-        case .geminiCLI:
-            let directory = geminiExtensionDirectory(home: home)
-            if let files = try? geminiExtensionFiles(setup), filesMatch(files, in: directory) {
-                return .init(phase: .installed, location: directory)
-            }
-            let manifest = directory.appendingPathComponent("gemini-extension.json")
-            if let data = try? Data(contentsOf: manifest),
-               let text = String(data: data, encoding: .utf8), text.contains("\"talktuck\"") {
-                return .init(phase: .updateAvailable, location: directory)
-            }
             return .init(phase: .notInstalled, location: directory)
         case .doubao:
             if let enabled = doubaoEnabledSkillURL(home: home) {
@@ -110,47 +96,16 @@ enum AgentIntegrationInstaller {
     @discardableResult
     static func install(_ id: AgentIntegrationID, setup: AgentSetup, home: URL = defaultHome) throws -> [URL] {
         switch id {
-        case .codex, .claudeCode, .workbuddy:
+        case .codex, .claudeCode, .workbuddy, .antigravity:
             guard let directory = skillDirectory(for: id, home: home) else { throw AgentIntegrationError.unsupportedTarget(id.rawValue) }
             let files = try setup.skillFiles()
             let assets = try setup.skillAssetFiles()
             try writeSkillFiles(files, binaryFiles: assets, to: directory, isManaged: { directoryIsManagedSkill(directory) })
             return [directory]
-        case .geminiCLI:
-            let directory = geminiExtensionDirectory(home: home)
-            let files = try geminiExtensionFiles(setup)
-            let managed = { () -> Bool in
-                guard let data = try? Data(contentsOf: directory.appendingPathComponent("gemini-extension.json")),
-                      let text = String(data: data, encoding: .utf8) else { return false }
-                return text.contains("\"talktuck\"")
-            }
-            try writeSkillFiles(files, to: directory, isManaged: managed)
-            return [directory]
         case .doubao:
             let urls = try installDoubaoConnector(home: home)
             return urls
         }
-    }
-
-    /// Gemini CLI 的本地扩展：manifest 内注册 TalkTuck MCP，GEMINI.md 提供完整使用边界，skills/talktuck 提供原生 Skill。
-    static func geminiExtensionFiles(_ setup: AgentSetup) throws -> [String: String] {
-        let manifest: [String: Any] = [
-            "name": "talktuck",
-            "version": setup.version,
-            "description": "Transcribe local audio or video with TalkTuck on this Mac and read structured transcripts.",
-            "mcpServers": ["talktuck": setup.mcpConfiguration],
-            "contextFileName": "GEMINI.md"
-        ]
-        let json = (try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]))
-            .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        var files: [String: String] = [:]
-        for (relative, content) in try setup.skillFiles() {
-            files["skills/talktuck/" + relative] = content
-        }
-        files["gemini-extension.json"] = json
-        let skill = files["skills/talktuck/SKILL.md"] ?? ""
-        files["GEMINI.md"] = "# TalkTuck\n\n" + stripFrontMatter(skill)
-        return files
     }
 
     private static func writeSkillFiles(_ files: [String: String], binaryFiles: [String: Data] = [:], to directory: URL, isManaged: () -> Bool) throws {
@@ -202,14 +157,6 @@ enum AgentIntegrationInstaller {
         guard let data = try? Data(contentsOf: directory.appendingPathComponent("SKILL.md")),
               let text = String(data: data, encoding: .utf8) else { return false }
         return text.contains("name: talktuck")
-    }
-
-    private static func stripFrontMatter(_ markdown: String) -> String {
-        guard markdown.hasPrefix("---\n"), let end = markdown.range(of: "\n---\n", range: markdown.dropFirst(4).startIndex..<markdown.endIndex) else {
-            return markdown
-        }
-        let body = String(markdown[end.upperBound...])
-        return String(body.drop(while: { $0 == "\n" || $0 == "\r" }))
     }
 
     // MARK: 豆包
@@ -290,7 +237,7 @@ exit 127
 
     /// 导出任意技能型 Agent 的本地技能包 ZIP（顶层目录 talktuck/），用于 WorkBuddy「上传技能」等包导入入口。
     static func exportSkillPackage(_ id: AgentIntegrationID, setup: AgentSetup, to destination: URL) throws {
-        guard [.codex, .claudeCode, .workbuddy].contains(id) else { throw AgentIntegrationError.unsupportedTarget(id.rawValue) }
+        guard [.codex, .claudeCode, .workbuddy, .antigravity].contains(id) else { throw AgentIntegrationError.unsupportedTarget(id.rawValue) }
         let files = try setup.skillFiles()
         let assets = try setup.skillAssetFiles()
         try export(files: files, binaryFiles: assets, to: destination)

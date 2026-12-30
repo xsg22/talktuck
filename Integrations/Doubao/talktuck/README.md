@@ -17,7 +17,7 @@
 2. `talktuck wait <recordingId>` 等待转写与分人完成。
 3. `talktuck result <recordingId>` 读取转写全文、段落、时间戳、发言人、声纹命名与导入元数据。
 
-除豆包外，支持 Shell 或 MCP 的 Agent（Codex、Gemini CLI、Claude Code 等）也可以复用同一个 `talktuck` CLI / `talktuck mcp` 与 `Resources/AgentSkill/talktuck/SKILL.md`。
+除豆包外，支持 Shell 或 MCP 的 Agent（Codex、Antigravity、Claude Code 等）也可以复用同一个 `talktuck` CLI / `talktuck mcp` 与 `Resources/AgentSkill/talktuck/SKILL.md`。
 
 ## 开发与上传
 
