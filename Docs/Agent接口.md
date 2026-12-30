@@ -12,7 +12,7 @@
 
 可加 `--root '/实际资料目录/AgentData'`。返回 `schemaVersion`、`appVersion`、`connection`、`installation`、`skill.files`、`verification` 和 `capabilities`。`skill.files` 是相对路径到 UTF-8 内容的映射：
 
-- `SKILL.md`：查询与显式录音控制流程。
+- `SKILL.md`：运行前体检、查询/搜索/分页阅读、导入转写、任务队列、录音整理、热词、片段导出、交付与显式录音控制流程。
 - `references/connection.json`：实际 CLI/App/数据目录与可选 stdio MCP 配置。
 - `agents/openai.yaml`：可选 Codex 展示信息。
 
@@ -20,19 +20,64 @@
 
 同一份信息也由只读 MCP 工具 `get_agent_setup`、资源 `talktuck://setup` 提供。App 发布的 `AgentData/SETUP.md` 包含 CLI 入口、Skill 的本机文件位置与连接 JSON，供只能读文件的 Agent 使用。读取安装说明不创建数据目录、不启动 App、不安装 Skill、不开始录音。
 
-## 查询与控制
+## 查询、运行前检查与任务队列
 
 | CLI | MCP | 行为 |
 | --- | --- | --- |
-| `list` | `list_recordings` | 列出录音；暂无单独搜索接口 |
-| `read UUID` | `get_recording` / `get_transcript` | 定稿、段落、发言人及就绪状态 |
+| `doctor [--human]` | `doctor` | 只读体检：App 运行状态、语音模型/云端语音、引擎检查、资料库、磁盘、队列；`ok=false` 时看 `checks[].action` |
+| `list [--query 文本] [--group UUID] [--ungrouped]` | `list_recordings` | 列出录音与阶段，可按标题/正文/分组筛选 |
+| `search 文本 [...]` | `search_recordings` | 搜索标题、分组名和定稿段落，返回命中片段、段落 ID、发言人、时间位置；支持日期、发言人、分组、阶段和分页 |
+| `outline UUID` | `get_recording_outline` | 时间轴目录：把连续同发言人段落合并为 `turns`，含段落范围、起止时间、字数和预览 |
+| `read UUID [--offset N --limit M --max-chars N --paragraphs START-END]` | `get_transcript`（可带分页参数） | 读取快照；分页模式只返回元数据、`page` 与对应段落，不返回 `finalText` |
+| `read UUID --format txt\|md\|json\|srt` | `get_recording` | 完整定稿、段落、发言人及就绪状态 |
 | `audio UUID` | `get_audio_files` | 音频引用，不上传音频 |
 | `changes --since N` | `get_changes` | 增量事件；需要重同步时重新列出 |
+| `wait UUID --timeout N` | `wait_for_recording` | 等待单条录音进入终态或超时 |
+| `jobs [--all]` / `jobs wait ID...` | `list_jobs` / `wait_for_recordings` | 列出活跃、失败任务与排队命令；批量等待最多 50 条录音 |
+| `jobs cancel UUID` / `jobs retry UUID` | `cancel_job` / `retry_job` | 取消仅限 queued；重试 failed/interrupted 或尚无正文的 recorded 录音 |
 | `status` | `get_recording_status` | 实际采集状态，必须检查 `available` |
 | `result COMMAND_UUID` | `get_command_result`（`commandId`） | 读取 accepted/rejected 回执；不等于实际采集成功 |
-| `control ACTION` | `control_recording` | 异步控制；唯一非只读工具 |
+| `control ACTION` | `control_recording` | 异步控制录音；`--launch` 仅支持开始动作和默认资料目录 |
 
 `read` 可选 `--format json|txt|md|srt`。只有明确需要实时草稿时才使用 `--include-preview` / `includePreview`。`transcriptionReady` 表示正文已保存；分人仍在进行时 `ready` 可以为 false。部分分析失败不隐藏已有定稿。
+
+### 分页与搜索
+
+`search` 只搜索标题、分组名和定稿段落（不搜索私有笔记、AI 总结或凭据）。返回的 `hits[]` 含 `recordingId`、`title`、`createdAt`、`stage`、`match`（`title`/`group`/`transcript`）、`snippet`；段落命中还带 `paragraphId`、`paragraphIndex`、`speakers`、`start`/`end`、`audioPart`、`localStart`。按标题、分组、正文排序，同分按时间倒序；`limit` 1–200，默认 50；`offset` 支持翻页；响应含 `total`、`returned`、`hasMore`。
+
+`outline` 返回时长、语言、`processing`/`readiness`、`speakers`、`paragraphCount`、`charCount` 与 `turns[]`：连续段落若说话人集合相同、合并后不超过 12 段且不超过 1200 字则合为一轮；字段为 `paragraphStart`、`paragraphEnd`、`start`/`end`（可用时）、`speakers`、`charCount`、`preview`。没有段落时给 `textPreview`。
+
+`read --offset/--limit/--max-chars/--paragraphs` 为 0-based 段落分页，`--limit` 是段落数，`--paragraphs START-END` 包含两端；`page` 字段：`totalParagraphs`、`offset`、`limit`、`returned`、`charCount`、`hasMore`、`nextOffset`（末页为 `null`）。MCP `get_transcript` 传 `offset`/`limit`/`maxChars` 时返回同样分页对象；不传时返回完整定稿 + 段落。长录音建议先 `outline`，再按 `nextOffset` 逐页读取。
+
+### 导入元数据与任务
+
+`import` / `import_media` 新增可选 `title`（≤200）、`group`（分组名或 UUID，≤40）、`sourceURL`（http/https）、`externalID`（≤200）。`title` 决定新录音标题；`group` 复用同名分组或新建；前两者与内容指纹写入 `importInfo`（`sourceURL`、`externalID` 可选）。未指定 `force` 时，先按 `externalID` 查重，再按 `contentHash` 查重；命中返回 `existing` 与原 `recordingId`。分组创建失败返回 `group_failed` 并清理已复制文件。
+
+`jobs` 列出未完成任务、失败/中断任务与排队命令；`jobs wait` / `wait_for_recordings` 等待至终态或超时，返回 `recordings`、`missing`、`timedOut`。`cancel` 只清除 `queuedTranscriptionAt != nil` 且不在 transcribing/recording 的任务；`retry` 只接受 failed/interrupted，或没有正文且未排队的 recorded 录音，重置排队时间并触发调度。写操作通过 Control/queue 执行，App 拒绝过期命令（`command_expired`）、忙碌冲突（`app_busy`）或非法参数（`invalid_request`）。
+
+### 整理、热词、片段导出与外部交付
+
+| CLI | MCP | 行为 |
+| --- | --- | --- |
+| `group create NAME` / `group rename ID NAME` / `group delete ID` | `organize_library`（`group_create`/`group_rename`/`group_delete`） | 管理分组；删除分组只解除录音关联 |
+| `move ID... --group UUID` / `--ungrouped` | `organize_library`（`move`） | 最多 100 条录音移动/移出分组 |
+| `rename ID TITLE` | `organize_library`（`rename`） | 修改录音标题 |
+| `speaker rename ID SPEAKER_ID NAME [--merge-into TARGET]` / `speaker merge ID SOURCE TARGET` | `organize_library`（`speaker_rename`/`speaker_merge`） | 重命名单条录音的发言人，可选合并；需使用快照中的说话人 ID |
+| `hotwords list` | `list_hotwords` | 列出个人热词 |
+| `hotwords add WORD...` / `remove WORD` | `manage_hotwords`（`add`/`remove`） | 整批校验、去重并写入个人词库；单个 2–40 字符，单次最多 100 个，总容量 1000 |
+| `clip UUID (--paragraph P \| --part N --start S --end E) --output /abs/x.m4a` | `clip_recording` | 导出新的 M4A 片段；输出必须不存在，不改原录音 |
+| `deliver UUID --to feishu_minutes\|feishu_doc\|dingtalk_doc\|notion_doc [--wait]` | `deliver_recording` | 交付已定稿录音到已连接服务；`wait` 省略返回 `commandId` |
+
+所有整理/热词/任务命令通过 `TalkTuckControlQueue.enqueueAgent` 入队，CLI/MCP 等待对应 `Control/results/<commandId>.json`；`clip` 与 `deliver` 为异步长任务，先在 App 端 claim 再执行，完成时写入结果文件。`organize` 校验锁定状态（`locked`）、录音不存在（`not_found`）、账号不匹配、重复分组名等；`speaker_merge` 会合并说话人 ID、姓名与别名。删除分组走 `removeCollection`，录音变为未分组。
+
+`clip` 两种来源：`paragraphId` 使用 `TranscriptPlaybackRange(paragraph:record:)` 解析该段落的音频分段与本地起止；或显式 `part`（从 1 开始）+ `start`/`end`（本地秒数）。输出父目录必须存在且目标文件不存在；若源为 `final.manifest.json` 先经 `CanonicalAudioExport.prepare` 转成可播放 M4A，再用 `AVAssetExportSession` 导出片段。结果写回 `recordingId,outputPath,audioPart,start,end,duration,bytes`，段落模式附带 `paragraphId,audioPartDuration`。
+
+`deliver` 四个目标：
+
+- `feishu_minutes`：复用 `MeetingAudioExport.prepare` → `FeishuMinutesAudio` → `uploadMinutesAudio` → `submitMinutes`，要求账号已连接且 `minutesReady`，返回回执/链接或错误。
+- `feishu_doc`、`dingtalk_doc`、`notion_doc`：调用各自账号连接的 `sync(title:text:)`，正文用 `AgentDataPublisher.presentationMarkdown(record)`，返回 `tool,receipt,remoteURL?,warning?,notificationStatus?`。
+
+写接口不会删除本地录音、修改音频源文件或上传未授权账号的数据；交付仅发往用户在 TalkTuck 中已连接的目标。
 
 正式客户端在应用启动时恢复已登录账号并发布对应的本机索引，不依赖主窗口显示或获得焦点。已验证的未过期账号缓存可在离线时恢复；若登录钥匙串尚未解锁，客户端在后台重试。登出、过期凭据和切换账号仍按账号隔离，不为后台查询开放其他账号的录音。只读查询不主动打开窗口或开始录音。
 

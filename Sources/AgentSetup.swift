@@ -23,7 +23,7 @@ struct AgentSetup {
     }
     var prompt: String {
         """
-        请为你当前的 Agent 环境安装这台 Mac 上 TalkTuck 提供的 Skill（标识为 talktuck），让我可以查询转录结果、按我的明确要求把本机音视频导入 TalkTuck 转写，并在明确要求时控制录音。
+        请为你当前的 Agent 环境安装这台 Mac 上 TalkTuck 提供的 Skill（标识为 talktuck），让我可以查询、搜索和分段阅读转录结果，按我的明确要求把本机音视频导入 TalkTuck 转写，并在明确要求时整理录音、管理热词、导出片段、交付到已连接服务或控制录音。
 
         先运行以下只读命令获取当前版本的安装说明和完整 Skill 文件：
         \(invocation) setup --json
@@ -32,13 +32,13 @@ struct AgentSetup {
 
         确认你自己的产品、版本、安装范围与执行环境，按支持的方式为当前 Agent 安装。setup 返回 skill.files，各键是 Skill 目录内的相对文件路径，各值是文件内容。只写 TalkTuck 的 Skill 和必要接入配置，不替其他 Agent 安装，不覆盖已有同名非自有技能。路径以接口实际返回为准，不猜测安装目录。无法访问本机或不能安装时，说明限制并提供明确导入步骤。
 
-        安装后验证 Skill 可被加载，再列出最近录音、读取一条可用定稿验证接口；没有录音时验证接口即可。分别报告安装、加载和查询结果，不把文件存在当作连接成功。此次接入不要自动开始录音、不要自动导入文件，也不要上传原始音频或整库。之后只有我明确要求录音时才使用控制接口，只有我明确给出本机文件并要求转写时才使用导入接口。
+        安装后验证 Skill 可被加载，再列出最近录音、读取一条可用定稿验证接口；没有录音时验证接口即可。分别报告安装、加载和查询结果，不把文件存在当作连接成功。此次接入不要自动开始录音、不要自动导入文件、不要改动录音库，也不要上传原始音频或整库。之后导入前可先运行只读 doctor 检查 App、模型与磁盘；只有我明确要求录音时才使用控制接口，只有我明确给出本机文件并要求转写时才使用导入接口，只有我明确要求整理、改热词、剪片段或对外交付时才使用对应的写接口。
         """
     }
     func prompt(interfaceLanguage: String) -> String {
         guard interfaceLanguage == "en" else { return prompt }
         return """
-        Install the TalkTuck Skill (talktuck) for your own agent environment on this Mac so I can query transcripts, import local audio or video for transcription only when explicitly requested, and control recording only when explicitly requested.
+        Install the TalkTuck Skill (talktuck) for your own agent environment on this Mac so I can query, search and read transcripts in pages, import local audio or video for transcription only when explicitly requested, and organize recordings, manage hotwords, export clips, deliver to connected services, or control recording only when explicitly requested.
 
         First run this read-only command to obtain the current installation instructions and complete Skill files:
         \(invocation) setup --json
@@ -47,7 +47,7 @@ struct AgentSetup {
 
         Identify your product, version, installation scope and execution environment. Install for your own agent using its supported mechanism. setup returns skill.files: relative paths and complete file contents. Write only the TalkTuck Skill (talktuck) and necessary connection configuration. Do not install for other agents or overwrite unrelated existing skills. Use the actual returned paths; never guess installation directories. If local files or installation are unavailable, explain the limitation and supported import steps.
 
-        Verify that the Skill can be discovered, list recent recordings and read one available final transcript. With an empty library, verify the interface only. Report installation, discovery and query results separately; file existence alone does not prove a working connection. This setup must not start recording, import files, or upload original audio or the whole library. Use recording controls later only when I explicitly request recording, and import only when I explicitly provide a local file and ask for transcription.
+        Verify that the Skill can be discovered, list recent recordings and read one available final transcript. With an empty library, verify the interface only. Report installation, discovery and query results separately; file existence alone does not prove a working connection. This setup must not start recording, import files, modify the library, or upload original audio or the whole library. Run read-only doctor before importing. Use recording controls later only when I explicitly request recording, import only when I explicitly provide a local file and ask for transcription, and use organize/hotword/clip/deliver write actions only when I explicitly request them.
         """
     }
     var guide: String {
@@ -64,9 +64,13 @@ struct AgentSetup {
         无法执行命令时，读取此 App 自带的 Skill：
         \(skillURL.path)
 
+        运行前体检查看 App、语音模型、引擎、资料库、磁盘与队列：
+        \(invocation) doctor
         导入转写（只在用户明确给出文件并要求转写时使用）：
-        \(invocation) import /绝对路径/文件.m4a --wait --timeout 1800
-        会复制文件到本机录音库并排队完成 ASR、个人热词、分人与声纹命名，不修改源文件；同一内容指纹已入库时返回原录音。任务阶段见 record.json 的 processing.stage；也可用 wait UUID --timeout 秒 或 MCP import_media / wait_for_recording。
+        \(invocation) import /绝对路径/文件.m4a --title "会议标题" --group "项目组" --source-url "https://..." --external-id "外部ID" --wait --timeout 1800
+        会复制文件到本机录音库并排队完成 ASR、个人热词、分人与声纹命名，不修改源文件；同一内容指纹或 externalID 已入库时返回原录音。任务阶段见 record.json 的 processing.stage；也可用 wait UUID --timeout 秒、jobs wait 或 MCP import_media / wait_for_recordings。
+        查找与长录音：search "关键词" [--speaker 人名] [--from 日期] [--to 日期]；outline UUID 看时间轴目录；read UUID --offset N --limit M 或 --paragraphs START-END 分页读取段落。
+        任务与整理：jobs [--all]、jobs retry/cancel UUID；group create/rename/delete、move、rename、speaker rename/merge；hotwords list/add/remove；clip 导出 M4A 片段；deliver 交付到飞书妙记、飞书文档、钉钉文档或 Notion。完整参数见下面的 Skill 文件。
         将它保存为 talktuck/SKILL.md，并将以下 JSON 保存为同一 Skill 的 references/connection.json：
         ```json
         \(String(decoding: json, as: UTF8.self))
@@ -101,7 +105,11 @@ struct AgentSetup {
                     "instructions": guide],
                 "skill": ["name": "talktuck", "files": files],
                 "verification": ["Load the installed skill", "list_recordings or CLI list", "Read one available final transcript; empty library is valid"],
-                "capabilities": ["query": true, "recordingControl": true, "explicitStartRequired": true, "controlResultIsNotRecordingState": true, "importTranscription": true, "explicitImportRequired": true]]
+                "capabilities": ["query": true, "search": true, "outlineAndPagination": true, "doctor": true, "jobs": true,
+                    "recordingControl": true, "explicitStartRequired": true, "controlResultIsNotRecordingState": true,
+                    "importTranscription": true, "importMetadata": true, "explicitImportRequired": true,
+                    "organize": true, "hotwords": true, "clipExport": true, "externalDelivery": true,
+                    "deliveryTargets": TalkTuckDeliverRequest.targets]]
     }
 }
 

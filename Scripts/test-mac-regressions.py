@@ -33,7 +33,7 @@ CORE = [
     ("language", "TranscriptionLanguageSmoke", False), ("localization", "LocalizationSmoke", False),
     ("library", "LibrarySmoke", False), ("agent-data", "AgentDataSmoke", False),
     ("speaker-edit", "SpeakerEditingSmoke", False), ("paragraph-playback", "ParagraphPlaybackSmoke", True),
-    ("organization", "OrganizationSmoke", False), ("recording-domain", "RecordingDomainSmoke", False),
+    ("organization", "OrganizationSmoke", False), ("agent-operations", "AgentOperationsSmoke", True), ("recording-domain", "RecordingDomainSmoke", False),
     ("mini", "MiniRecordingSmoke", True), ("recording-browsing", "RecordingBrowsingSmoke", True),
     ("capture-polish", "CapturePolishSmoke", True), ("live-recording", "LiveRecordingSmoke", False),
     ("cold-start", "AgentColdStartSmoke", True), ("lan-import", "LANImportSmoke", True),

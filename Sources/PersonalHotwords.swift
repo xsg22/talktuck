@@ -129,6 +129,26 @@ struct HotwordCandidate: Codable, Identifiable, Equatable {
     func accept(_ candidate: HotwordCandidate) { add(candidate.word) }
     func reject(_ candidate: HotwordCandidate) { commit(DataFile(words: words, candidates: candidates.filter { $0.id != candidate.id })) }
     func remove(_ word: String) { commit(DataFile(words: words.filter { $0 != word }, candidates: candidates)) }
+
+    /// Agent 批量新增：整批先校验再一次提交，避免只写入一半或触发多次同步。
+    @discardableResult func addWords(_ incoming: [String]) -> Bool {
+        guard !readFailed else { status = "词库读取失败，请先恢复原文件。"; return false }
+        let cleaned = incoming.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard !cleaned.isEmpty, cleaned.allSatisfy({ Self.clean($0) != nil }) else {
+            status = "每个热词须为 2–40 个字符且不含换行。"; return false
+        }
+        var additions: [String] = []
+        for word in cleaned where !words.contains(where: { $0.localizedCaseInsensitiveCompare(word) == .orderedSame })
+            && !additions.contains(where: { $0.localizedCaseInsensitiveCompare(word) == .orderedSame }) {
+            additions.append(word)
+        }
+        guard !additions.isEmpty else { status = "词库中已有这些词。"; return false }
+        guard words.count + additions.count <= 1000 else { status = "词库已达 1000 词上限。"; return false }
+        let pending = candidates.filter { candidate in
+            !additions.contains(where: { $0.localizedCaseInsensitiveCompare(candidate.word) == .orderedSame })
+        }
+        return commit(DataFile(words: words + additions, candidates: pending))
+    }
     private static func retained(_ stored: [VocabularyCorrection], words: [String]) -> [VocabularyCorrection] {
         let known = Set(words)
         let spellings = Set(words.map { $0.lowercased() })

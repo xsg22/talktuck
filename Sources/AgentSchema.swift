@@ -58,6 +58,8 @@ struct AgentImportInfo: Codable, Equatable {
     var mediaKind: String
     var contentHash: String
     var byteSize: Int64? = nil
+    var sourceURL: String? = nil
+    var externalID: String? = nil
 }
 /// Options actually applied to this transcription run, so an agent can state provenance.
 struct AgentAppliedOptions: Codable, Equatable {

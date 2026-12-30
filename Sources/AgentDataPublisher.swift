@@ -80,7 +80,7 @@ final class AgentDataPublisher {
         }
         let processing = AgentProcessing(stage: stage, errorCode: errorCode, message: processingMessage)
         let readiness = AgentRecording.derivedReadiness(transcriptionReady: transcriptionReady, speakerAnalysisStatus: record.speakerAnalysisStatus.rawValue)
-        let importInfo = record.importedMedia.map { AgentImportInfo(originalFileName: $0.originalFileName, mediaKind: $0.mediaKind, contentHash: $0.contentHash, byteSize: $0.byteSize) }
+        let importInfo = record.importedMedia.map { AgentImportInfo(originalFileName: $0.originalFileName, mediaKind: $0.mediaKind, contentHash: $0.contentHash, byteSize: $0.byteSize, sourceURL: $0.sourceURL, externalID: $0.externalID) }
         let appliedOptions = record.appliedTranscription.map { AgentAppliedOptions(language: $0.language, personalHotwordCount: $0.personalHotwordCount, requestHotwordCount: $0.requestHotwordCount, contextProvided: $0.contextProvided) }
         return AgentRecording(organization: organization, id: record.id, title: record.title, createdAt: record.created, updatedAt: record.updated, status: record.status.rawValue,
             language: record.language, duration: record.duration, revision: revision, contentDigest: "", transcriptionReady: transcriptionReady,
@@ -224,20 +224,22 @@ final class AgentDataPublisher {
         ["id": record.id.uuidString, "title": record.title, "status": record.status, "revision": String(record.revision)]
     }
     static let instructions = """
-    # TalkTuck · 本机 Agent 接口 v2
-    用App包内 Contents/MacOS/talktuck 执行 setup --json 获取 Skill 和安装说明，或执行 list、read UUID --format json|md|txt|srt、audio UUID、changes --since N、import PATH... [--language zh|yue|en|auto] [--hotwords 词1,词2] [--context 领域说明] [--wait] [--timeout 秒] [--launch]、wait UUID --timeout 秒 或 mcp。文件接入说明见 SETUP.md。
-    MCP配置：command为该可执行文件的绝对路径，args为["mcp"]；不需要账号、不开放端口。
-    默认只返回最终正文；read可显式增加--include-preview读取未定稿草稿。草稿不得视为最终转录。
-    record.json为单文件原子快照；跨文件可能处于不同版本，优先读取它。schemaVersion=2；revision为单条版本，contentDigest标记内容变化。
-    processing.stage表示任务状态：queued、transcribing、analyzing_speakers、completed、partial、failed、interrupted、recording、not_requested；终态为completed、partial、failed、interrupted、not_requested。
-    readiness.transcript表示正文可用，readiness.speakers为分人/声纹状态，readiness.usable表示现在就能消费正文。completed表示正文与分人命名已完成；partial表示正文可用但分人/声纹只完成一部分，错误码见processing.errorCode。
-    speakers[].named为true表示已由声纹或用户改名得到真实姓名，false为“发言人 N”等占位标签。appliedOptions记录本次实际应用的语言、热词数量与领域背景。importInfo仅导入文件存在，包含原始文件名、媒体类型、内容指纹contentHash与字节数。
-    import会复制文件到本机录音库并排队转写，绝不修改或删除源文件；相同contentHash已入库时直接返回既有录音，除非force=true。视频会先抽取音轨。导入需要TalkTuck正在运行（--launch可冷启动已安装App的默认资料目录），模型未下载时任务停留在queued。
-    organization包含分组及独立revision；分类变化发出metadata事件，转录revision/contentDigest保持不变。list支持query/groupId/ungrouped筛选。
-    transcriptionReady表示完整正文已保存，ready还要求分人不处于processing；分人failed/partial/cancelled时文字仍可使用。
-    events.json最多保留2000条，changes的resyncRequired=true时请重新list。删除事件不包含原文。
-    音频以本机绝对路径引用，不复制；available在发布时检查，实际读取前需再次确认。不要修改内部Meetings目录。
-    不包含历史AI总结、问答、笔记或账号凭据；旧附加内容仍保留在App原始数据中。
-    本机文件遵循当前用户的文件权限。CLI读取不会启动App、恢复录音或加载模型；只有import/control会写队列。
+    # TalkTuck · 本机 Agent 接口 v3
+    用 App 包内 Contents/MacOS/talktuck 执行 setup --json 获取 Skill 和安装说明，或执行 doctor、list、search、outline、read、audio、changes、wait、jobs、group、move、rename、speaker、hotwords、clip、deliver、import、control 或 mcp；文件接入说明见 SETUP.md。
+    MCP 配置：command 为该可执行文件的绝对路径，args 为 ["--root", 数据目录, "mcp"]；不需要账号、不开放端口。只读命令直接读发布快照；写命令通过 Control/commands 队列交给正在运行的 App 执行，结果写入 Control/results/<commandId>.json。
+    doctor 是只读运行前体检，检查 App 运行状态、语音模型/云端语音、引擎检查结果、资料库、磁盘与队列；ok=false 时先按 checks[].action 处理。status 只读 runtime.json，不代表转写就绪。
+    默认只返回最终正文；read 可显式增加 --include-preview 读取未定稿草稿。草稿不得视为最终转录。search 只搜标题、分组和定稿段落，返回命中段落 ID、发言人、片段与音频位置；outline 合并连续同发言人段落形成时间轴目录；read --offset/--limit/--max-chars/--paragraphs 分页读取段落，返回 page.nextOffset/hasMore，长录音先 outline 再分页读。
+    record.json 为单文件原子快照；跨文件可能处于不同版本，优先读取它。schemaVersion=2；revision 为单条版本，contentDigest 标记内容变化。
+    processing.stage 表示任务状态：queued、transcribing、analyzing_speakers、completed、partial、failed、interrupted、recording、not_requested；终态为 completed、partial、failed、interrupted、not_requested。
+    readiness.transcript 表示正文可用，readiness.speakers 为分人/声纹状态，readiness.usable 表示现在就能消费正文。completed 表示正文与分人命名已完成；partial 表示正文可用但分人/声纹只完成一部分，错误码见 processing.errorCode。
+    speakers[].named 为 true 表示已由声纹或用户改名得到真实姓名，false 为“发言人 N”等占位标签。appliedOptions 记录本次实际应用的语言、热词数量与领域背景。importInfo 包含原始文件名、媒体类型、内容指纹 contentHash、字节数，以及可选的 sourceURL/externalID。
+    import 会复制文件到本机录音库并排队转写，绝不修改或删除源文件；相同 contentHash 或 externalID 已入库时直接返回既有录音，除非 force=true。可用 title、group（分组名或 UUID）、sourceURL、externalID 归档导入；视频会先抽取音轨。导入需要 TalkTuck 正在运行（--launch 可冷启动已安装 App 的默认资料目录），模型未下载时任务停留在 queued。
+    jobs 列出未完成任务、失败/中断任务与排队命令；jobs wait 批量等待终态；jobs cancel 只能取消 queued 任务；jobs retry 重试 failed/interrupted 或尚无正文的 recorded 录音。
+    organization 包含分组及独立 revision；group create/rename/delete、move、rename、speaker rename/merge 通过 organize 命令修改，分类变化发出 metadata 事件，转录 revision/contentDigest 保持不变。hotwords list/add/remove 管理个人热词；add 整批校验并去重。clip 从段落 ID 或 audioPart+本地起止秒数导出新 M4A，输出文件必须不存在且不修改原录音。deliver 把已定稿录音交付到用户已连接的 feishu_minutes、feishu_doc、dingtalk_doc、notion_doc；不改变本地录音。
+    transcriptionReady 表示完整正文已保存，ready 还要求分人不处于 processing；分人 failed/partial/cancelled 时文字仍可使用。
+    events.json 最多保留 2000 条，changes 的 resyncRequired=true 时请重新 list。删除事件不包含原文。
+    音频以本机绝对路径引用，不复制；available 在发布时检查，实际读取前需再次确认。不要修改内部 Meetings 目录。
+    不包含历史 AI 总结、问答、笔记或账号凭据；旧附加内容仍保留在 App 原始数据中。
+    本机文件遵循当前用户的文件权限。CLI 只读命令不会启动 App、恢复录音或加载模型；写命令需要 App 正在运行（import 与 start_recording 支持 --launch）。
     """
 }

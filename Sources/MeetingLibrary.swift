@@ -107,6 +107,9 @@ struct ImportedMedia: Codable, Equatable {
     var contentHash: String
     var byteSize: Int64? = nil
     var request: AgentTranscriptionRequest? = nil
+    /// 调用方提供的来源链接与稳定外部标识，仅用于追溯与幂等，不参与转写。
+    var sourceURL: String? = nil
+    var externalID: String? = nil
 }
 
 /// 单次导入请求附带的转写参数，只作用于本条录音，不写回用户的热词或声纹库。

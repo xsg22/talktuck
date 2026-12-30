@@ -65,7 +65,7 @@ final class AppState: ObservableObject {
             matchCache = nil; selectedMatch = 0
         }
     }
-    @Published private(set) var organization = LibraryOrganization() { didSet { filteredCache = nil } }
+    @Published var organization = LibraryOrganization() { didSet { filteredCache = nil } }
     @Published private(set) var organizationIssue: String?
     @Published var groupFilter = "" { didSet { filteredCache = nil } }
     private var filteredCache: [MeetingRecord]?
@@ -299,7 +299,7 @@ final class AppState: ObservableObject {
     private var engine: TranscriptionEngine?
     @Published private(set) var recordingID: UUID?
     @Published private(set) var transcriptionRecordingID: UUID?
-    private var library: MeetingLibrary?
+    var library: MeetingLibrary?
     private var autosave: Task<Void, Never>?
     private var accountSubscriptions = Set<AnyCancellable>()
     private var talkTuckControlTimer: Timer?
@@ -834,7 +834,9 @@ final class AppState: ObservableObject {
             recordingID: recordingID ?? selection, status: status, issue: recordingIssue,
             liveRefinementState: liveRefinementState, liveHotwordCount: liveHotwordCount,
             liveRefinementIssue: liveRefinementIssue, liveRefinementAppliedBatches: liveRefinementAppliedBatches,
-            liveRefinementCache: "applicationCache", liveRefinementCacheReady: liveRefinementCacheReady)
+            liveRefinementCache: "applicationCache", liveRefinementCacheReady: liveRefinementCacheReady,
+            localSpeechModelReady: speechModels.ready, cloudSpeechConfigured: activeCloudSpeechProvider != nil,
+            runtimeChecked: runtimeChecked, runtimeIssue: runtimeIssue, libraryAvailable: library != nil, queueDepth: queueDepth())
         guard let data = try? AgentCodec.encoder().encode(snapshot) else { return }
         let url = agentDataURL.appendingPathComponent("runtime.json")
         guard (try? TalkTuckControlQueue.requireContained(url, root: agentDataURL)) != nil else { return }
@@ -858,13 +860,35 @@ final class AppState: ObservableObject {
                 enqueueAgentImport(command)
                 continue
             }
-            if Date().timeIntervalSince(command.createdAt) > 30 || command.createdAt.timeIntervalSinceNow > 5 {
-                TalkTuckControlQueue.finish(url, root: agentDataURL, result: "命令已过期，请查询状态后重新发起。", accepted: false)
+            if command.action == TalkTuckControlQueue.clipAction || command.action == TalkTuckControlQueue.deliverAction {
+                if Date().timeIntervalSince(command.createdAt) > TalkTuckControlQueue.commandLifetime || command.createdAt.timeIntervalSinceNow > 5 {
+                    TalkTuckControlQueue.finish(url, root: agentDataURL, result: "命令已过期，请查询状态后重新发起。", accepted: false, details: ["errorCode": "command_expired"])
+                    continue
+                }
+                guard TalkTuckControlQueue.claim(url, root: agentDataURL) else { continue }
+                if command.action == TalkTuckControlQueue.clipAction {
+                    guard command.clipRequest != nil else {
+                        TalkTuckControlQueue.complete(id: command.id, root: agentDataURL, result: "片段导出请求缺少参数。", accepted: false, details: ["errorCode": "invalid_request"])
+                        continue
+                    }
+                    Task { [self] in await performAgentClip(command) }
+                } else {
+                    guard command.deliverRequest != nil else {
+                        TalkTuckControlQueue.complete(id: command.id, root: agentDataURL, result: "外部交付请求缺少参数。", accepted: false, details: ["errorCode": "invalid_request"])
+                        continue
+                    }
+                    Task { [self] in await performAgentDeliver(command) }
+                }
                 continue
             }
-            if preparing || recoveryBusy || quitting || syncing ||
-                ((busy || continuousProcessing) && command.action == "retry_transcription") {
-                TalkTuckControlQueue.finish(url, root: agentDataURL, result: "当前任务忙碌，请稍后重试。", accepted: false)
+            if Date().timeIntervalSince(command.createdAt) > 30 || command.createdAt.timeIntervalSinceNow > 5 {
+                TalkTuckControlQueue.finish(url, root: agentDataURL, result: "命令已过期，请查询状态后重新发起。", accepted: false, details: ["errorCode": "command_expired"])
+                continue
+            }
+            if quitting || (!TalkTuckControlQueue.agentActions.contains(command.action) &&
+                (preparing || recoveryBusy || syncing ||
+                 ((busy || continuousProcessing) && command.action == "retry_transcription"))) {
+                TalkTuckControlQueue.finish(url, root: agentDataURL, result: "当前任务忙碌，请稍后重试。", accepted: false, details: ["errorCode": "app_busy", "retryable": true])
                 continue
             }
             switch command.action {
@@ -886,6 +910,24 @@ final class AppState: ObservableObject {
                 if recording && paused { pauseRecording(); result = "录音继续请求已接受" } else { result = "当前不需要继续录音" }
             case "retry_transcription":
                 if let current, !recording, current.audioFiles.isEmpty == false { transcribe(recordingID:current.id); result = "转录重试请求已接受" } else { result = "当前没有可重试音频" }
+            case TalkTuckControlQueue.organizeAction:
+                let outcome: AgentOperationOutcome
+                if let request = command.organizeRequest { outcome = performAgentOrganize(request) }
+                else { outcome = AgentOperationOutcome(accepted: false, result: "整理请求缺少参数。", details: ["errorCode": "invalid_request"]) }
+                TalkTuckControlQueue.finish(url, root: agentDataURL, result: outcome.result, accepted: outcome.accepted, details: outcome.details)
+                continue
+            case TalkTuckControlQueue.hotwordsAction:
+                let outcome: AgentOperationOutcome
+                if let request = command.hotwordsRequest { outcome = performAgentHotwords(request) }
+                else { outcome = AgentOperationOutcome(accepted: false, result: "热词请求缺少参数。", details: ["errorCode": "invalid_request"]) }
+                TalkTuckControlQueue.finish(url, root: agentDataURL, result: outcome.result, accepted: outcome.accepted, details: outcome.details)
+                continue
+            case TalkTuckControlQueue.jobAction:
+                let outcome: AgentOperationOutcome
+                if let request = command.jobRequest { outcome = performAgentJob(request) }
+                else { outcome = AgentOperationOutcome(accepted: false, result: "任务请求缺少参数。", details: ["errorCode": "invalid_request"]) }
+                TalkTuckControlQueue.finish(url, root: agentDataURL, result: outcome.result, accepted: outcome.accepted, details: outcome.details)
+                continue
             default: result = "未识别控制动作"; accepted = false
             }
             TalkTuckControlQueue.finish(url, root: agentDataURL, result: result, accepted: accepted)
@@ -952,7 +994,11 @@ final class AppState: ObservableObject {
         guard byteSize <= 10 * 1024 * 1024 * 1024 else { throw AgentImportError.code("file_too_large", "文件超过 10 GB 上限：\(source.lastPathComponent)") }
 
         let hash = try await Task.detached(priority: .utility) { try AgentImportSupport.sha256(ofFile: source) }.value
-        if !request.force, let existing = history.first(where: { $0.importedMedia?.contentHash == hash }) {
+        let existingMatch: MeetingRecord? = {
+            if let externalID = request.externalID, let match = history.first(where: { $0.importedMedia?.externalID == externalID }) { return match }
+            return history.first(where: { $0.importedMedia?.contentHash == hash })
+        }()
+        if !request.force, let existing = existingMatch {
             var record = existing
             var requeued = false
             if record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -978,11 +1024,12 @@ final class AppState: ObservableObject {
         }
         defer { if let temporaryAudio { try? FileManager.default.removeItem(at: temporaryAudio) } }
 
-        var record = MeetingRecord(title: source.deletingPathExtension().lastPathComponent, language: request.language ?? language, status: .recorded)
+        var record = MeetingRecord(title: request.title ?? source.deletingPathExtension().lastPathComponent, language: request.language ?? language, status: .recorded)
         record.source = .imported
         record.queuedTranscriptionAt = Date()
         record.importedMedia = ImportedMedia(originalFileName: source.lastPathComponent, mediaKind: mediaKind, contentHash: hash, byteSize: byteSize,
-            request: AgentTranscriptionRequest(language: request.language, hotwords: request.hotwords, context: request.context))
+            request: AgentTranscriptionRequest(language: request.language, hotwords: request.hotwords, context: request.context),
+            sourceURL: request.sourceURL, externalID: request.externalID)
         do {
             let destination = try library.importDestination(for: record.id, source: importURL)
             do {
@@ -1000,6 +1047,14 @@ final class AppState: ObservableObject {
             if let duration = try? await AVURLAsset(url: destination).load(.duration), duration.seconds.isFinite, duration.seconds > 0 {
                 record.duration = duration.seconds
                 record.audioDurations[destination.lastPathComponent] = duration.seconds
+            }
+            if let group = request.group {
+                do { record.groupID = try ensureAgentGroup(group) }
+                catch {
+                    try? FileManager.default.removeItem(at: destination)
+                    try? FileManager.default.removeItem(at: destination.deletingLastPathComponent().deletingLastPathComponent())
+                    throw AgentImportError.code("group_failed", error.localizedDescription)
+                }
             }
             do {
                 try library.registerImportedAudio(destination, into: &record)
@@ -1021,7 +1076,7 @@ final class AppState: ObservableObject {
         return result
     }
 
-    private func update(_ record: MeetingRecord) throws {
+    func update(_ record: MeetingRecord) throws {
         guard let library else { throw TranscriptionError.message("本地录音资料库不可用。") }
         let saved = try library.save(record)
         publishStoredRecord(saved)
