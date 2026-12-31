@@ -5,10 +5,9 @@ import OSLog
 /// opt-out from Settings → 数据与隐私. Only allowlisted event names and
 /// low-cardinality properties leave the device; no transcripts, recordings,
 /// titles, account identities, device identifiers or advertising IDs are used.
-/// Events carry a random, locally generated install id and are sent in batches
-/// to the TalkTuck server, which relays them to PostHog without the client IP.
-/// Mirrors the iOS client and shares the server-side allowlist in
-/// `server/src/usage-analytics.ts`; adjust both together.
+/// Events carry a random, locally generated install id and are sent directly to
+/// PostHog US Cloud (write-only project token) with person profiles and GeoIP
+/// disabled. Mirrors the iOS client; keep both schemas aligned.
 enum UsageAnalyticsValue: Codable, Equatable {
     case string(String)
     case bool(Bool)
@@ -101,15 +100,17 @@ final class UsageAnalytics: @unchecked Sendable {
     private static let maxBatchEvents = 40
     private static let maxEventAge: TimeInterval = 14 * 24 * 3600
     private static let triggerThreshold = 10
-    /// Same service origin as the account API. The route validates a platform
-    /// header and relays allowlisted events to PostHog.
-    static let defaultAPIBase = URL(string: "https://xueshengguo.com/talktuck")!
+    /// Write-only PostHog project token (safe to ship in clients) and US Cloud
+    /// ingest endpoint. A `TALKTUCK_POSTHOG_HOST` override points at a fixture.
+    static let projectToken = ""
+    static let defaultEndpoint = URL(string: "https://us.i.posthog.com/batch/")!
 
     private let logger = Logger(subsystem: "com.xsg.talktuck", category: "usage-analytics")
     private let defaults: UserDefaults
     private let queue: DispatchQueue
     private let fileURL: URL?
     private let endpoint: URL?
+    private let projectToken: String
     private let session: URLSession
     private let appVersion: String
     private let appBuild: String
@@ -124,7 +125,8 @@ final class UsageAnalytics: @unchecked Sendable {
          session: URLSession? = nil,
          appVersion: String? = nil,
          appBuild: String? = nil,
-         queue: DispatchQueue? = nil) {
+         queue: DispatchQueue? = nil,
+         projectToken: String? = nil) {
         self.defaults = defaults
         if let fileURL {
             self.fileURL = fileURL
@@ -135,7 +137,8 @@ final class UsageAnalytics: @unchecked Sendable {
                 .appendingPathComponent("UsageAnalytics", isDirectory: true)
                 .appendingPathComponent("queue-v1.json")
         }
-        self.endpoint = endpoint ?? Self.batchEndpoint(base: Self.resolvedBaseURL())
+        self.endpoint = endpoint ?? Self.resolvedEndpoint()
+        self.projectToken = projectToken ?? Self.projectToken
         if let session {
             self.session = session
         } else {
@@ -238,18 +241,28 @@ final class UsageAnalytics: @unchecked Sendable {
         guard let endpoint, let installID = installIDIfNeeded() else { logger.debug("flush skipped no endpoint"); return }
 
         let batch = Array(events.prefix(Self.maxBatchEvents))
-        let payload: [String: Any] = [
-            "v": 1,
-            "installId": installID,
-            "platform": "macos",
-            "appVersion": appVersion,
-            "build": appBuild,
-            "events": batch.map { event -> [String: Any] in
-                var object: [String: Any] = ["name": event.name, "ts": event.ts]
-                if !event.props.isEmpty { object["props"] = event.props.mapValues(\.jsonObject) }
-                return object
-            }
-        ]
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let batchBody: [[String: Any]] = batch.map { event in
+            var properties: [String: Any] = [
+                "distinct_id": installID,
+                "$lib": "talktuck-usage",
+                "$process_person_profile": false,
+                "$geoip_disable": true,
+                "platform": "macos",
+                "app_version": appVersion,
+                "app_build": appBuild
+            ]
+            for (key, value) in event.props { properties[key] = value.jsonObject }
+            return [
+                "event": event.name,
+                "distinct_id": installID,
+                "timestamp": formatter.string(from: Date(timeIntervalSince1970: Double(event.ts) / 1000)),
+                "properties": properties
+            ]
+        }
+        guard !projectToken.isEmpty else { logger.debug("flush skipped no token"); return }
+        let payload: [String: Any] = ["api_key": projectToken, "batch": batchBody]
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else { logger.debug("flush skipped encoding"); return }
 
         var request = URLRequest(url: endpoint)
@@ -288,17 +301,12 @@ final class UsageAnalytics: @unchecked Sendable {
         persistLocked()
     }
 
-    static func resolvedBaseURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
-        if let override = environment["TALKTUCK_USAGE_API_BASE_URL"], !override.isEmpty {
-            return URL(string: override)
+    static func resolvedEndpoint(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+        if let raw = environment["TALKTUCK_POSTHOG_HOST"], !raw.isEmpty, let base = URL(string: raw) {
+            let loopback = base.host == "localhost" || base.host == "127.0.0.1" || base.host == "::1"
+            guard base.scheme == "https" || (base.scheme == "http" && loopback) else { return nil }
+            return base.appendingPathComponent("batch/")
         }
-        return defaultAPIBase
-    }
-
-    static func batchEndpoint(base: URL?) -> URL? {
-        guard let base else { return nil }
-        let loopback = base.host == "localhost" || base.host == "127.0.0.1" || base.host == "::1"
-        guard base.scheme == "https" || (base.scheme == "http" && loopback) else { return nil }
-        return base.appendingPathComponent("v1/usage/batch")
+        return defaultEndpoint
     }
 }

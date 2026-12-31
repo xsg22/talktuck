@@ -68,11 +68,12 @@ private func waitForRequests(_ count: Int, timeout: TimeInterval = 5) -> Bool {
         precondition(UsageAnalyticsSchema.durationBucket(seconds: 600) == "10to60m")
         precondition(UsageAnalyticsSchema.durationBucket(seconds: 3600) == "gt60m")
 
-        // Endpoint: same service origin, https or loopback only.
-        precondition(UsageAnalytics.batchEndpoint(base: URL(string: "https://xueshengguo.com/talktuck"))?.absoluteString == "https://xueshengguo.com/talktuck/v1/usage/batch")
-        precondition(UsageAnalytics.batchEndpoint(base: URL(string: "http://127.0.0.1:1234"))?.absoluteString == "http://127.0.0.1:1234/v1/usage/batch")
-        precondition(UsageAnalytics.batchEndpoint(base: URL(string: "http://example.com")) == nil)
-        precondition(UsageAnalytics.resolvedBaseURL(environment: ["TALKTUCK_USAGE_API_BASE_URL": "http://127.0.0.1:9"])?.absoluteString == "http://127.0.0.1:9")
+        // Endpoint: direct PostHog US Cloud /batch/, loopback fixture override allowed.
+        precondition(UsageAnalytics.defaultEndpoint.absoluteString == "https://us.i.posthog.com/batch/")
+        precondition(UsageAnalytics.projectToken.hasPrefix("phc_"))
+        precondition(UsageAnalytics.resolvedEndpoint(environment: ["TALKTUCK_POSTHOG_HOST": "http://127.0.0.1:9"])?.absoluteString == "http://127.0.0.1:9/batch/")
+        precondition(UsageAnalytics.resolvedEndpoint(environment: ["TALKTUCK_POSTHOG_HOST": "http://example.com"]) == nil)
+        precondition(UsageAnalytics.resolvedEndpoint(environment: [:])?.absoluteString == "https://us.i.posthog.com/batch/")
 
         let suite = "talktuck-usage-smoke-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -82,9 +83,10 @@ private func waitForRequests(_ count: Int, timeout: TimeInterval = 5) -> Bool {
         let queueFile = root.appendingPathComponent("queue-v1.json")
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [CaptureUsageProtocol.self]
-        let endpoint = URL(string: "https://fixture.invalid/v1/usage/batch")!
+        let endpoint = URL(string: "https://fixture.invalid/batch/")!
         let analytics = UsageAnalytics(defaults: defaults, fileURL: queueFile, endpoint: endpoint,
-                                      session: URLSession(configuration: config), appVersion: "2.6.0", appBuild: "2146")
+                                      session: URLSession(configuration: config), appVersion: "2.6.0", appBuild: "2146",
+                                      projectToken: "phc_fixture")
 
         // On by default: app_open is queued without touching the toggle and flushed on activation.
         precondition(analytics.isEnabled)
@@ -97,13 +99,18 @@ private func waitForRequests(_ count: Int, timeout: TimeInterval = 5) -> Bool {
         let first = CaptureUsageProtocol.requests[0]
         let installID = defaults.string(forKey: "talktuck.analytics.install-id.v1") ?? ""
         precondition(UUID(uuidString: installID) != nil && installID == installID.lowercased())
-        precondition(first["v"] as? Int == 1)
-        precondition(first["installId"] as? String == installID)
-        precondition(first["platform"] as? String == "macos")
-        precondition(first["appVersion"] as? String == "2.6.0")
-        precondition(first["build"] as? String == "2146")
-        let opened = first["events"] as? [[String: Any]]
-        precondition(opened?.count == 1 && opened?.first?["name"] as? String == "app_open")
+        precondition(first["api_key"] as? String == "phc_fixture")
+        let opened = first["batch"] as? [[String: Any]]
+        precondition(opened?.count == 1 && opened?.first?["event"] as? String == "app_open")
+        precondition(opened?.first?["distinct_id"] as? String == installID)
+        precondition((opened?.first?["timestamp"] as? String)?.hasSuffix("Z") == true)
+        let openedProps = opened?.first?["properties"] as? [String: Any]
+        precondition(openedProps?["platform"] as? String == "macos")
+        precondition(openedProps?["app_version"] as? String == "2.6.0")
+        precondition(openedProps?["app_build"] as? String == "2146")
+        precondition(openedProps?["$process_person_profile"] as? Bool == false)
+        precondition(openedProps?["$geoip_disable"] as? Bool == true)
+        precondition(openedProps?["$lib"] as? String == "talktuck-usage")
         Thread.sleep(forTimeInterval: 0.3)
 
         // Valid events batch together; rejected events never enter the batch.
@@ -117,11 +124,11 @@ private func waitForRequests(_ count: Int, timeout: TimeInterval = 5) -> Bool {
         analytics.flushIfNeeded()
         precondition(waitForRequests(2))
         let second = CaptureUsageProtocol.requests[1]
-        let batch = second["events"] as? [[String: Any]] ?? []
+        let batch = second["batch"] as? [[String: Any]] ?? []
         precondition(batch.count == 4)
-        precondition(batch.map { $0["name"] as? String ?? "" } == ["page_view", "recording_end", "transcription_end", "export"])
-        precondition((batch[1]["props"] as? [String: Any])?["duration"] as? String == "10to60m")
-        precondition((batch[2]["props"] as? [String: Any])?["engine"] as? String == "cloud")
+        precondition(batch.map { $0["event"] as? String ?? "" } == ["page_view", "recording_end", "transcription_end", "export"])
+        precondition((batch[1]["properties"] as? [String: Any])?["duration"] as? String == "10to60m")
+        precondition((batch[2]["properties"] as? [String: Any])?["engine"] as? String == "cloud")
         precondition(!String(describing: second).contains("transcript-content"))
         Thread.sleep(forTimeInterval: 0.3)
 
@@ -142,12 +149,13 @@ private func waitForRequests(_ count: Int, timeout: TimeInterval = 5) -> Bool {
         Thread.sleep(forTimeInterval: 0.2)
         precondition(FileManager.default.fileExists(atPath: queueFile.path))
         let relaunched = UsageAnalytics(defaults: defaults, fileURL: queueFile, endpoint: endpoint,
-                                       session: URLSession(configuration: config), appVersion: "2.6.0", appBuild: "2146")
+                                       session: URLSession(configuration: config), appVersion: "2.6.0", appBuild: "2146",
+                                       projectToken: "phc_fixture")
         relaunched.flushIfNeeded()
         precondition(waitForRequests(4))
-        let persisted = CaptureUsageProtocol.requests[3]["events"] as? [[String: Any]] ?? []
-        precondition(persisted.count == 1 && persisted[0]["name"] as? String == "app_open")
-        precondition(CaptureUsageProtocol.requests[3]["installId"] as? String == installID)
+        let persisted = CaptureUsageProtocol.requests[3]["batch"] as? [[String: Any]] ?? []
+        precondition(persisted.count == 1 && persisted[0]["event"] as? String == "app_open")
+        precondition(persisted[0]["distinct_id"] as? String == installID)
         Thread.sleep(forTimeInterval: 0.3)
 
         // Opt-out: stops recording, clears the queue and deletes the install id.
@@ -166,11 +174,11 @@ private func waitForRequests(_ count: Int, timeout: TimeInterval = 5) -> Bool {
         let secondInstallID = defaults.string(forKey: "talktuck.analytics.install-id.v1") ?? ""
         precondition(UUID(uuidString: secondInstallID) != nil && secondInstallID != installID)
         precondition(waitForRequests(5))
-        let afterOptIn = CaptureUsageProtocol.requests[4]["events"] as? [[String: Any]] ?? []
-        precondition(CaptureUsageProtocol.requests[4]["installId"] as? String == secondInstallID)
-        precondition(afterOptIn.count == 1 && afterOptIn[0]["name"] as? String == "analytics_opt_in")
-        precondition((afterOptIn[0]["props"] as? [String: Any])?["enabled"] as? Bool == true)
+        let afterOptIn = CaptureUsageProtocol.requests[4]["batch"] as? [[String: Any]] ?? []
+        precondition(afterOptIn.count == 1 && afterOptIn[0]["event"] as? String == "analytics_opt_in")
+        precondition(afterOptIn[0]["distinct_id"] as? String == secondInstallID)
+        precondition((afterOptIn[0]["properties"] as? [String: Any])?["enabled"] as? Bool == true)
 
-        print("PASS: default-on analytics allowlist, macos batch payload, 4xx drop, queue persistence, opt-out clears install id")
+        print("PASS: default-on analytics allowlist, direct PostHog batch payload, 4xx drop, queue persistence, opt-out clears install id")
     }
 }
