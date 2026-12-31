@@ -249,7 +249,7 @@ struct RecordingAppConfigurationView: View {
                 HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(L10n.text("匿名使用统计")).font(AppTypography.heading)
-                        Text(L10n.text("默认关闭。开启后只记录功能使用、页面访问和导出等匿名事件，附带一个随机安装标识；不包含录音、文字、联系人或账号信息，用于汇总分析，不用于追踪你。可随时关闭。"))
+                        Text(L10n.text("默认开启。开启后只记录功能使用、页面访问、导出等匿名事件，附带一个随机安装标识；不包含录音、文字、联系人或账号信息，用于汇总分析，不用于追踪你。可随时关闭。"))
                             .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }

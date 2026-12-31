@@ -1513,6 +1513,7 @@ final class AppState: ObservableObject {
         let engine = TranscriptionEngine(); self.engine = engine
         let selectedCorrections = hotwords.corrections
         let allowParaformerFallback = true
+        let analyticsEngine = cloudSpeech == nil ? "local" : "cloud"
         task = Task { [self] in
             let start = Date()
             var textCommitted = false
@@ -1664,6 +1665,7 @@ final class AppState: ObservableObject {
                 try update(analyzed)
                 if selection == id { text = analyzed.text }
                 queueEvent("transcription-finished", id: id, phase: "analysis", outcome: analyzed.speakerAnalysisStatus == .completed ? "success" : "partial", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
+                UsageAnalytics.shared.record("transcription_end", ["outcome": "success", "engine": analyticsEngine])
                 transcriptPhase = .completed
                 let finishedLabel = cloudSpeech != nil ? "云端转写完成" : (appending && latest.audioFiles.count > 1 ? "续录转写已追加" : "转录完成")
                 let voiceprintSuffix = voiceprintNamedCount > 0 ? " · 已按声纹匹配 \(voiceprintNamedCount) 位发言人" : ""
@@ -1671,6 +1673,7 @@ final class AppState: ObservableObject {
 
             } catch is CancellationError {
                 queueEvent("transcription-finished", id: id, phase: textCommitted ? "analysis" : "recognition", outcome: "cancelled", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
+                UsageAnalytics.shared.record("transcription_end", ["outcome": "cancelled", "engine": analyticsEngine])
                 if textCommitted {
                     saveEdits()
                     if var latest = try? library.load(id) {
@@ -1685,6 +1688,7 @@ final class AppState: ObservableObject {
                 }
             } catch {
                 queueEvent("transcription-finished", id: id, phase: textCommitted ? "analysis" : "recognition", outcome: "failed", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
+                UsageAnalytics.shared.record("transcription_end", ["outcome": textCommitted ? "success" : "failed", "engine": analyticsEngine])
                 if textCommitted {
                     saveEdits()
                     if var latest = try? library.load(id) {
@@ -2104,6 +2108,7 @@ final class AppState: ObservableObject {
 
     private func finishRecording(finalize: Bool = true, onSaved: (() -> Void)? = nil) {
         switchingRecordingSource = nil
+        let wasAutoRecording = autoRecordStartedRecording
         autoRecordStartedRecording = false
         autoRecord.noteRecordingEnded()
         preparing = true; if !busy { transcriptPhase = .saving }
@@ -2159,6 +2164,11 @@ final class AppState: ObservableObject {
                 status = result.warning == nil ? "录音已保存，可以开始转录" : "中断前音频已保存，正在处理已有录音"
                 saved = true
                 shouldFinalize = finalize
+                UsageAnalytics.shared.record("recording_end", [
+                    "outcome": "saved",
+                    "duration": UsageAnalyticsSchema.durationBucket(seconds: result.seconds),
+                    "auto": wasAutoRecording
+                ])
             } catch {
                 liveSession?.cancel()
                 if finishingSession == nil { progressiveGeneration = nil }
@@ -2168,6 +2178,7 @@ final class AppState: ObservableObject {
                     do { try update(record) } catch { }
                 }
                 self.error = error.localizedDescription; status = "原始音轨已保留，请检查录音"
+                UsageAnalytics.shared.record("recording_end", ["outcome": "failed", "auto": wasAutoRecording])
             }
             flushLivePresentation()
             recording = false; preparing = false; paused = false; level = 0; recordingID = nil

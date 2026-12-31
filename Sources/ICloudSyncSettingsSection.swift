@@ -100,6 +100,9 @@ struct ICloudSyncSettingsSection: View {
         .sheet(isPresented: $showGuide) { ICloudSyncGuideSheet() }
         .task { refreshFolderState() }
         .onChange(of: folderPath) { _, _ in refreshFolderState() }
+        .onChange(of: isEnabled) { _, enabled in
+            if enabled { UsageAnalytics.shared.record("feature_use", ["feature": "icloud_sync"]) }
+        }
     }
 
     // MARK: - 状态

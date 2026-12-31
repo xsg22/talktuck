@@ -1,12 +1,13 @@
 import Foundation
 import OSLog
 
-/// Opt-in, anonymous product analytics events for the Mac app. Only allowlisted
-/// event names and low-cardinality properties leave the device; no transcripts,
-/// recordings, titles, account identities, device identifiers or advertising IDs
-/// are used. Events carry a random, locally generated install id and are sent in
-/// batches to the TalkTuck server, which relays them to PostHog without the
-/// client IP. Mirrors the iOS client and shares the server-side allowlist in
+/// Anonymous product analytics events for the Mac app, on by default and
+/// opt-out from Settings → 数据与隐私. Only allowlisted event names and
+/// low-cardinality properties leave the device; no transcripts, recordings,
+/// titles, account identities, device identifiers or advertising IDs are used.
+/// Events carry a random, locally generated install id and are sent in batches
+/// to the TalkTuck server, which relays them to PostHog without the client IP.
+/// Mirrors the iOS client and shares the server-side allowlist in
 /// `server/src/usage-analytics.ts`; adjust both together.
 enum UsageAnalyticsValue: Codable, Equatable {
     case string(String)
@@ -42,7 +43,7 @@ enum UsageAnalyticsSchema {
 
     static let features: Set<String> = [
         "record_start", "import_audio", "ai_summary", "auto_record",
-        "voiceprint_enroll", "connector_sync", "iphone_sync", "agent_install"
+        "voiceprint_enroll", "connector_sync", "iphone_sync", "agent_install", "icloud_sync"
     ]
 
     static let exportKinds: Set<String> = [
@@ -54,8 +55,24 @@ enum UsageAnalyticsSchema {
         "page_view": ["page": .oneOf(pages)],
         "feature_use": ["feature": .oneOf(features)],
         "export": ["kind": .oneOf(exportKinds)],
+        "recording_end": [
+            "outcome": .oneOf(["saved", "failed"]),
+            "duration": .oneOf(["lt1m", "1to10m", "10to60m", "gt60m"]),
+            "auto": .flag
+        ],
+        "transcription_end": [
+            "outcome": .oneOf(["success", "failed", "cancelled"]),
+            "engine": .oneOf(["local", "cloud"])
+        ],
         "analytics_opt_in": ["enabled": .flag]
     ]
+
+    static func durationBucket(seconds: TimeInterval) -> String {
+        if seconds < 60 { return "lt1m" }
+        if seconds < 600 { return "1to10m" }
+        if seconds < 3600 { return "10to60m" }
+        return "gt60m"
+    }
 
     static func sanitized(name: String, props: [String: Any]) -> [String: UsageAnalyticsValue]? {
         guard let rules = events[name] else { return nil }
@@ -135,7 +152,11 @@ final class UsageAnalytics: @unchecked Sendable {
         self.queue = queue ?? DispatchQueue(label: "com.xsg.talktuck.usage-analytics")
     }
 
-    var isEnabled: Bool { defaults.bool(forKey: Self.enabledDefaultsKey) }
+    /// On by default; only an explicit opt-out stored in defaults disables it.
+    var isEnabled: Bool {
+        guard defaults.object(forKey: Self.enabledDefaultsKey) != nil else { return true }
+        return defaults.bool(forKey: Self.enabledDefaultsKey)
+    }
 
     /// Turning analytics off stops collection immediately and clears the queued
     /// events and install id so a later opt-in starts from a fresh identity.

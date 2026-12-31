@@ -2637,6 +2637,6 @@
   "数据与隐私": "Data & Privacy",
   "管理匿名使用统计等隐私选项。": "Manage privacy options such as anonymous usage analytics.",
   "匿名使用统计": "Anonymous usage analytics",
-  "默认关闭。开启后只记录功能使用、页面访问和导出等匿名事件，附带一个随机安装标识；不包含录音、文字、联系人或账号信息，用于汇总分析，不用于追踪你。可随时关闭。": "Off by default. When on, only anonymous events such as feature usage, page views and exports are recorded together with a random install identifier. It never includes recordings, text, contacts or account details, and is used for aggregate analysis, not to track you. You can turn it off at any time.",
-  "关闭时会清空尚未发送的事件并删除安装标识。录音、转写和账号数据仍按原有方式保存在本机或你的账号中。": "Turning it off clears unsent events and deletes the install identifier. Recordings, transcripts and account data stay stored on this Mac or in your account as before."
+  "关闭时会清空尚未发送的事件并删除安装标识。录音、转写和账号数据仍按原有方式保存在本机或你的账号中。": "Turning it off clears unsent events and deletes the install identifier. Recordings, transcripts and account data stay stored on this Mac or in your account as before.",
+  "默认开启。开启后只记录功能使用、页面访问、导出等匿名事件，附带一个随机安装标识；不包含录音、文字、联系人或账号信息，用于汇总分析，不用于追踪你。可随时关闭。": "On by default. When on, only anonymous events such as feature usage, page views and exports are recorded together with a random install identifier. It never includes recordings, text, contacts or account details, and is used for aggregate analysis, not to track you. You can turn it off at any time."
 }
