@@ -8,6 +8,7 @@ struct RecordingAppConfigurationView: View {
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var section = "recording"
     @State private var newHotword = ""
+    @State private var analyticsEnabled = UsageAnalytics.shared.isEnabled
     @StateObject private var hotwordModel = HotwordModelStore.shared
     /// 内嵌在主窗口右侧面板时：顶部横向分节，不再带独立窗口的左侧栏和固定尺寸。
     var embedded = false
@@ -15,12 +16,13 @@ struct RecordingAppConfigurationView: View {
         self.state = state; self.embedded = embedded; _section = State(initialValue: initialSection)
     }
     /// 「本地模型」「连接器」「iPhone 同步」已分别收进侧栏对应页面，这里不再重复。
-    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.badge.plus"), ("data", "本机资料", "externaldrive"), ("icloud", "iCloud 同步", "icloud"), ("about", "关于", "info.circle")]
+    private let sections = [("recording", "录音与转录", "waveform"), ("hotwords", "个人热词", "text.badge.plus"), ("data", "本机资料", "externaldrive"), ("icloud", "iCloud 同步", "icloud"), ("privacy", "数据与隐私", "hand.raised"), ("about", "关于", "info.circle")]
     @ViewBuilder private var sectionContent: some View {
         switch section {
         case "hotwords": hotwordSettings
         case "data": data
         case "icloud": ICloudSyncSettingsSection()
+        case "privacy": privacy
         case "about": about
         default: recording
         }
@@ -240,6 +242,34 @@ struct RecordingAppConfigurationView: View {
                 .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
+    private var privacy: some View {
+        Group {
+            TalkTuckPageHeader(title: L10n.text("数据与隐私"), subtitle: L10n.text("管理匿名使用统计等隐私选项。")) { EmptyView() }
+            TalkTuckCard(spacing: 14) {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L10n.text("匿名使用统计")).font(AppTypography.heading)
+                        Text(L10n.text("默认关闭。开启后只记录功能使用、页面访问和导出等匿名事件，附带一个随机安装标识；不包含录音、文字、联系人或账号信息，用于汇总分析，不用于追踪你。可随时关闭。"))
+                            .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Toggle("", isOn: Binding(
+                        get: { analyticsEnabled },
+                        set: { enabled in
+                            analyticsEnabled = enabled
+                            UsageAnalytics.shared.setEnabled(enabled)
+                        }
+                    ))
+                    .labelsHidden().toggleStyle(.switch).tint(TalkTuckTheme.positive)
+                    .accessibilityLabel(L10n.text("匿名使用统计"))
+                    .accessibilityIdentifier("usage-analytics-toggle")
+                }
+            }
+            TalkTuckInfo(text: L10n.text("关闭时会清空尚未发送的事件并删除安装标识。录音、转写和账号数据仍按原有方式保存在本机或你的账号中。"))
+        }
+    }
+
     private var about: some View {
         Group {
             TalkTuckPageHeader(title: L10n.text("关于 TalkTuck"), subtitle: L10n.text("查看当前版本，并检查是否有新的安装包。")) { EmptyView() }

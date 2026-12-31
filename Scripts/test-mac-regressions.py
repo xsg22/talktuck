@@ -31,6 +31,7 @@ CORE = [
     ("timing-estimate", "TimingEstimateSmoke", False),
     ("appearance", "AppAppearanceSmoke", False), ("window-policy", "ASRWindowPolicySmoke", False), ("live-refinement", "LivePreviewRefinerSmoke", False), ("hotwords", "PersonalHotwordsSmoke", True),
     ("language", "TranscriptionLanguageSmoke", False), ("localization", "LocalizationSmoke", False),
+    ("usage-analytics", "UsageAnalyticsSmoke", False),
     ("library", "LibrarySmoke", False), ("agent-data", "AgentDataSmoke", False),
     ("speaker-edit", "SpeakerEditingSmoke", False), ("paragraph-playback", "ParagraphPlaybackSmoke", True),
     ("organization", "OrganizationSmoke", False), ("agent-operations", "AgentOperationsSmoke", True), ("recording-domain", "RecordingDomainSmoke", False),

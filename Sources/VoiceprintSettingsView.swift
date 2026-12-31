@@ -700,6 +700,7 @@ struct VoiceprintRecordingSheet: View {
             switch result {
             case .success(let id):
                 saved = true; onSaved(id)
+                UsageAnalytics.shared.record("feature_use", ["feature": "voiceprint_enroll"])
                 try? await Task.sleep(for: .milliseconds(650))
                 dismiss()
             case .failure(let error):

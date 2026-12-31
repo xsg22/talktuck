@@ -774,6 +774,7 @@ final class AppState: ObservableObject {
                     self.lanSyncMessage = "与 iPhone 同步完成。"
                     self.noteLANSyncActivity()
                     FeedbackDiagnostics.shared.record("lan-sync", "vault-sync-completed")
+                    UsageAnalytics.shared.record("feature_use", ["feature": "iphone_sync"])
                 })
             lanVaultService = service
         }
@@ -1299,6 +1300,8 @@ final class AppState: ObservableObject {
         guard canImportAudio else { return }
         var seen = Set<URL>()
         let files = urls.filter { seen.insert($0.standardizedFileURL).inserted }
+        guard !files.isEmpty else { return }
+        UsageAnalytics.shared.record("feature_use", ["feature": "import_audio"])
         for url in files { useAudio(url, enqueueIfIdle: enqueueIfIdle || files.count > 1) }
     }
 
@@ -1907,6 +1910,9 @@ final class AppState: ObservableObject {
                 switchingRecordingSource = nil
                 recording = true; paused = false; elapsed = 0
                 status = deferredTranscriptionReason ?? "正在录音 · 实时出字、快速修正、分批定稿"
+                if !continuing {
+                    UsageAnalytics.shared.record("feature_use", ["feature": autoRecordStartedRecording ? "auto_record" : "record_start"])
+                }
             } catch {
                 liveSession?.cancel(); liveRefiner?.cancel(); liveRefiner = nil; liveSession = nil; liveGeneration = nil; recorder.onAudio = nil
                 progressiveSession?.cancel(); progressiveSession = nil
@@ -2775,11 +2781,25 @@ final class AppState: ObservableObject {
         panel.allowedContentTypes = [UTType(filenameExtension: document.ext) ?? .plainText]
         panel.nameFieldStringValue = document.name
         if panel.runModal() == .OK, let url = panel.url {
-            do { try document.content.write(to: url, atomically: true, encoding: .utf8) }
+            do {
+                try document.content.write(to: url, atomically: true, encoding: .utf8)
+                UsageAnalytics.shared.record("export", ["kind": Self.analyticsExportKind(kind)])
+            }
             catch { self.error = "导出失败：\(error.localizedDescription)" }
         }
     }
     func export(subtitles: Bool) { export(kind: subtitles ? "字幕" : "文本") }
+    /// 把界面上的导出类型映射成固定枚举，避免把自由文本带进匿名统计。
+    private static func analyticsExportKind(_ kind: String) -> String {
+        switch kind {
+        case "字幕": return "subtitles"
+        case "Markdown": return "markdown"
+        case "JSON": return "json"
+        case "原始识别候选": return "candidates"
+        case "音频": return "audio"
+        default: return "text"
+        }
+    }
 
     var agentDataURL: URL { storage.appendingPathComponent("AgentData") }
     var agentPublicationError: String? { library?.publicationError }
@@ -2832,6 +2852,7 @@ final class AppState: ObservableObject {
                             cancelled: { Task.isCancelled })
                     }.value
                     NSWorkspace.shared.activateFileViewerSelecting([destination]); status = "全部录音片段已导出"
+                    UsageAnalytics.shared.record("export", ["kind": "audio"])
                 } catch { self.error = "音频导出失败，原始录音保留：\(error.localizedDescription)" }
             }
         } catch { self.error = "音频导出失败，原始录音保留：\(error.localizedDescription)" }
@@ -2927,6 +2948,7 @@ final class AppState: ObservableObject {
                 syncReceipt = receipt.result + (receipt.warning.map { "\n" + $0 } ?? "")
                 status = syncStatus
                 syncFeedback = syncStatus + "\n\n" + syncReceipt
+                UsageAnalytics.shared.record("feature_use", ["feature": "connector_sync"])
             } catch {
                 syncStatus = "同步未完成，未自动重试"
                 syncFeedback = syncStatus + "\n" + MCPConnectionStore.safeError(error)
@@ -2985,6 +3007,7 @@ final class AppState: ObservableObject {
                     minutesFeedback = receipt.result + (receipt.warning.map { "\n" + $0 } ?? "")
                     status = minutesStatus
                 }
+                UsageAnalytics.shared.record("feature_use", ["feature": "connector_sync"])
             } catch {
                 if selection == id {
                     minutesStatus = "导出未完成"

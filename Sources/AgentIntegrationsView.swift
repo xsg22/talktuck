@@ -293,6 +293,7 @@ struct AgentIntegrationsSection: View {
         do {
             let written = try AgentIntegrationInstaller.install(id, setup: setup, home: home)
             refresh()
+            UsageAnalytics.shared.record("feature_use", ["feature": "agent_install"])
             let phase = statuses[id]?.phase ?? .installed
             switch id {
             case .doubao:

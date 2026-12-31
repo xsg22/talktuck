@@ -291,6 +291,7 @@ struct SummaryReadingView: View {
                 guard generationToken == token else { return }
                 try state.saveGeneratedSummary(recordingID: targetID, result: result, expectedText: expectedText)
                 generationNotice = ""
+                UsageAnalytics.shared.record("feature_use", ["feature": "ai_summary"])
             } catch is CancellationError {
                 if generationToken == token { generationNotice = "" }
             } catch {

@@ -31,11 +31,13 @@ private let feedbackDiagnosticLog = Logger(subsystem: Bundle.main.bundleIdentifi
         ApplicationServices.state.startCaptureCanonicalization()
         ApplicationServices.state.startSyncBacklogReminders()
         ApplicationServices.state.refreshConnectorStatuses()
+        UsageAnalytics.shared.record("app_open")
     }
     func applicationDidBecomeActive(_ notification: Notification) {
         // 切回前台时立即补跑一次；失去焦点后仍保持后台自动同步（桌面端不能只在最前台才同步）。
         ICloudSyncCoordinator.shared.setActive(true)
         ApplicationServices.state.refreshConnectorStatuses()
+        UsageAnalytics.shared.flushIfNeeded()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard let state else { return true }
@@ -241,6 +243,9 @@ struct MainView: View {
                 }
             }
             .task { await updates.checkIfDue() }
+            .onChange(of: analyticsPage, initial: true) { _, page in
+                UsageAnalytics.shared.record("page_view", ["page": page])
+            }
             .onChange(of: state.recording) { _, recording in
                 feedbackDiagnosticLog.notice("Recording active: \(recording, privacy: .public)")
                 FeedbackDiagnostics.shared.record("recording", "active-changed", fields: ["active": recording])
@@ -306,6 +311,28 @@ struct MainView: View {
                   !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
             state.togglePlayback()
             return .handled
+        }
+    }
+
+    /// 当前展示的页面标识，只用于匿名使用统计的白名单枚举，不包含录音或账号信息。
+    private var analyticsPage: String {
+        if let utility {
+            switch utility {
+            case .textModels: return "text_models"
+            case .speechModels: return "speech_models"
+            case .voiceprints: return "voiceprints"
+            case .connectors: return "connectors"
+            case .autoRecord: return "auto_record"
+            case .sync: return "sync"
+            case .feedback: return "feedback"
+            case .settings: return "settings"
+            }
+        }
+        switch section {
+        case .overview: return reviewDay == nil ? "overview" : "daily_review"
+        case .recordings: return "recordings"
+        case .starred: return "starred"
+        case .trash: return "trash"
         }
     }
 
