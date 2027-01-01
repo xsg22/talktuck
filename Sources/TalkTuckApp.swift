@@ -84,7 +84,7 @@ struct TalkTuckApp: App {
         .defaultSize(width: 1440, height: 900)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button(L10n.text("导入音频…")) { state.chooseAudio() }.keyboardShortcut("o").disabled(!state.canImportAudio)
+                Button(L10n.text("导入音频或视频…")) { state.chooseAudio() }.keyboardShortcut("o").disabled(!state.canImportAudio)
             }
             CommandGroup(replacing: .saveItem) {
                 Button(L10n.text("导出转录 Markdown…")) { state.export(kind: "Markdown") }.keyboardShortcut("s").disabled(state.current == nil)
@@ -1148,7 +1148,7 @@ struct MainView: View {
             .id(appLanguage.effective).disabled(!state.canStartNewRecording)
             .help(L10n.text("录音设置")).accessibilityLabel(L10n.text("录音设置"))
             HStack(alignment: .top, spacing: 14) {
-                Button { state.chooseAudio() } label: { homeChoice("导入音频", detail: "支持 MP3、M4A、WAV\n常用音频格式", symbol: "doc.badge.plus") }.disabled(!state.canImportAudio)
+                Button { state.chooseAudio() } label: { homeChoice("导入音频或视频", detail: "支持音频与视频\nMP3、M4A、WAV、MP4、MOV", symbol: "doc.badge.plus") }.disabled(!state.canImportAudio)
                 Button { state.recordingMode = .systemAudio; state.toggleRecording() } label: { homeChoice("录制系统声音", detail: "录制线上会议、视频\n或电脑播放的声音", symbol: "desktopcomputer") }.disabled(!state.canStartNewRecording)
             }
             .buttonStyle(.plain)

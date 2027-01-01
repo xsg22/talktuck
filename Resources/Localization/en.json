@@ -2649,5 +2649,10 @@
   "编辑候选词": "Edit candidate",
   "正在提取候选词…": "Extracting candidates…",
   "正在提取候选词 · 第 {0} 段…": "Extracting candidates · part {0}…",
-  "文本模型未返回有效候选词，请重试。": "The text model did not return valid candidates. Please try again."
+  "文本模型未返回有效候选词，请重试。": "The text model did not return valid candidates. Please try again.",
+  "多选音频或视频会依次转录。文件会复制到本机；登录并开启同步时，原音会自动上传。": "Selected audio or video files are copied to this Mac. Multiple files are transcribed in order. If signed in with sync enabled, original audio uploads automatically.",
+  "导入音频或视频…": "Import audio or video…",
+  "导入音频或视频": "Import audio or video",
+  "支持音频与视频\nMP3、M4A、WAV、MP4、MOV": "Audio and video\nMP3, M4A, WAV, MP4, MOV",
+  "部分文件无法导入，请选择可读取的音频或视频文件。": "Some files could not be imported. Choose readable audio or video files."
 }

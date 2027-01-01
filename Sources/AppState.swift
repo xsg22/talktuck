@@ -1290,10 +1290,20 @@ final class AppState: ObservableObject {
         guard canImportAudio else { return }
         let queueWhenSelected = shouldQueueImportedAudio
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.audio, .mpeg4Audio, .mp3, .wav, .aiff]
+        panel.allowedContentTypes = [.audio, .mpeg4Audio, .mp3, .wav, .aiff, .movie, .video]
         panel.allowsMultipleSelection = true
-        panel.message = L10n.text("多选音频会依次转录。文件会复制到本机；登录并开启同步时，原音会自动上传。")
+        panel.message = L10n.text("多选音频或视频会依次转录。文件会复制到本机；登录并开启同步时，原音会自动上传。")
         if panel.runModal() == .OK { importAudioFiles(panel.urls, enqueueIfIdle: queueWhenSelected) }
+    }
+
+    private static func isImportableMedia(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension.lowercased()) else { return false }
+        return type.conforms(to: .audio) || type.conforms(to: .movie) || type.conforms(to: .video)
+    }
+
+    private static func isVideoMedia(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension.lowercased()) else { return false }
+        return type.conforms(to: .movie) || type.conforms(to: .video)
     }
 
     func importAudioFiles(_ urls: [URL], enqueueIfIdle: Bool = false) {
@@ -1314,14 +1324,14 @@ final class AppState: ObservableObject {
                 let url: URL? = await withCheckedContinuation { continuation in
                     _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
                 }
-                if let url, url.isFileURL, UTType(filenameExtension: url.pathExtension)?.conforms(to: .audio) == true {
+                if let url, url.isFileURL, Self.isImportableMedia(url) {
                     urls.append(url)
                 }
             }
             importAudioFiles(urls, enqueueIfIdle: queueWhenDropped)
             if urls.count != providers.count {
                 UsageAnalytics.shared.record("feature_error", ["feature": "import_audio", "reason": "invalid_format"])
-                error = "部分文件无法导入，请选择可读取的音频文件。"
+                error = "部分文件无法导入，请选择可读取的音频或视频文件。"
             }
         }
         return true
@@ -1353,8 +1363,11 @@ final class AppState: ObservableObject {
         var record = MeetingRecord(title: url.deletingPathExtension().lastPathComponent, language: language, status: .recorded)
         if shouldEnqueue { record.queuedTranscriptionAt = Date() }
         record.source = .imported
+        // 视频作为入口格式，只把音轨导出成库内统一的 m4a，不保存视频画面。
+        let isVideo = Self.isVideoMedia(url)
+        let destinationSource = isVideo ? URL(fileURLWithPath: "import.m4a") : url
         let destination: URL
-        do { destination = try library.importDestination(for: record.id, source: url) }
+        do { destination = try library.importDestination(for: record.id, source: destinationSource) }
         catch {
             UsageAnalytics.shared.record("feature_error", ["feature": "import_audio", "reason": "storage_failed"])
             reportRecoverableError("导入失败：\(error.localizedDescription)") { [weak self] in self?.useAudio(url, enqueueIfIdle: shouldEnqueue) }; return
@@ -1379,7 +1392,13 @@ final class AppState: ObservableObject {
             }
             do {
                 try await Task.detached(priority: .utility) {
-                    try copy(url, destination)
+                    if isVideo {
+                        let extracted = try await AgentImportSupport.extractAudioTrack(from: url)
+                        defer { try? FileManager.default.removeItem(at: extracted) }
+                        try copy(extracted, destination)
+                    } else {
+                        try copy(url, destination)
+                    }
                 }.value
                 do { try library.registerImportedAudio(destination, into: &record) }
                 catch { try? FileManager.default.removeItem(at: destination); throw error }
