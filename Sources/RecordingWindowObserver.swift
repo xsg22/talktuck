@@ -39,6 +39,27 @@ struct RecordingWindowObserver: NSViewRepresentable {
     }
 }
 
+/// 菜单栏图标：常驻 TalkTuck 的 tt 声波标；录音 / 暂停时换成带状态标的变体。
+/// 找不到模板图资源时退回原来的系统符号，保证功能不缺失。
+struct TalkTuckMenuBarLabel: View {
+    @ObservedObject var state: AppState
+    private var title: String {
+        L10n.text(state.recording ? (state.paused ? "录音已暂停" : state.recordingIsMuted ? "静音录制" : "正在录音") : state.locked ? "正在处理录音" : "TalkTuck")
+    }
+    private var icon: NSImage? {
+        if state.recording { return state.paused ? TalkTuckMenuBarIcon.paused : TalkTuckMenuBarIcon.recording }
+        return TalkTuckMenuBarIcon.idle
+    }
+    var body: some View {
+        if let icon {
+            Image(nsImage: icon).renderingMode(.template)
+                .accessibilityLabel(Text(title))
+        } else {
+            Label(title, systemImage: state.recording ? (state.paused ? "pause.circle" : "record.circle") : "waveform")
+        }
+    }
+}
+
 struct RecordingMenuBarView: View {
     @ObservedObject var state: AppState
     /// 常驻后空闲态也要有准确标题，不能把待机显示成“正在处理转录任务”。

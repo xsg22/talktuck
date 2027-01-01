@@ -31,6 +31,9 @@ verify_app() {
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$bundle/Contents/Info.plist")" == AppIcon ]]
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$bundle/Contents/Info.plist")" == AppIcon ]]
     cmp Resources/AppIcon.png "$bundle/Contents/Resources/AppIcon.png"
+    cmp Resources/MenuBarIconTemplate.png "$bundle/Contents/Resources/MenuBarIconTemplate.png"
+    cmp Resources/MenuBarIconRecordingTemplate.png "$bundle/Contents/Resources/MenuBarIconRecordingTemplate.png"
+    cmp Resources/MenuBarIconPausedTemplate.png "$bundle/Contents/Resources/MenuBarIconPausedTemplate.png"
     [[ -f "$bundle/Contents/Resources/AgentSkill/talktuck/SKILL.md" ]]
     cmp Resources/AgentSkill/talktuck/SKILL.md "$bundle/Contents/Resources/AgentSkill/talktuck/SKILL.md"
     [[ -f "$bundle/Contents/Resources/AgentIntegrations/doubao-plugin/plugin.json" ]]

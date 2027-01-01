@@ -98,7 +98,7 @@ struct TalkTuckApp: App {
         MenuBarExtra(isInserted: .constant(true)) {
             RecordingMenuBarView(state: state)
         } label: {
-            Label(L10n.text(state.recording ? (state.paused ? "录音已暂停" : state.recordingIsMuted ? "静音录制" : "正在录音") : state.locked ? "正在处理录音" : "TalkTuck"), systemImage: state.recording ? (state.paused ? "pause.circle" : "record.circle") : "waveform")
+            TalkTuckMenuBarLabel(state: state)
         }
         Settings {
             RecordingAppConfigurationView(state: state)

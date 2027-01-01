@@ -96,6 +96,23 @@ struct TalkTuckLogo: View {
     }
 }
 
+/// 菜单栏常驻图标：沿用 App 图标的「tt + 声波」标，模板图随系统明暗自动反色。
+/// 资源由 `Scripts/menu-bar-icon.swift` 从 `Resources/AppIcon.png` 生成，18pt 高（@2x）。
+/// 录音 / 暂停态在标记右侧加对应状态标，因为 MenuBarExtra 的 label 只渲染单个 Image。
+enum TalkTuckMenuBarIcon {
+    static let idle = load("MenuBarIconTemplate")
+    static let recording = load("MenuBarIconRecordingTemplate")
+    static let paused = load("MenuBarIconPausedTemplate")
+
+    private static func load(_ name: String) -> NSImage? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        image.size = NSSize(width: image.size.width / 2, height: image.size.height / 2)
+        image.isTemplate = true
+        return image
+    }
+}
+
 /// 衬线字标，对应 Auday Desktop 侧栏顶部的产品名。
 struct TalkTuckWordmark: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
