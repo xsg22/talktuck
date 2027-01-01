@@ -131,6 +131,7 @@ struct MainView: View {
     @State private var section: LibrarySection = .overview
     @State private var utility: UtilityPage?
     @State private var settingsSection = "recording"
+    @State private var settingsRequestID = 0
     @State private var modelTab: ModelSettingsTab = .local
     @State private var connectorTab: ConnectorTab = .access
     @State private var reviewDay: Date?
@@ -162,7 +163,7 @@ struct MainView: View {
     /// 侧栏的「模型与连接」入口：内嵌到右侧面板后，这些 state 标记不再弹 sheet。
     private func routeStateSheets() {
         if state.showModelDownload { state.showModelDownload = false; utility = .speechModels }
-        if state.showSettings { state.showSettings = false; utility = .settings }
+        if state.showSettings { state.showSettings = false; showSettingsSection("recording") }
     }
     private let accent = TalkTuckTheme.accent
     private var missingMicrophone: Bool { state.error?.contains("没有可用的麦克风输入设备") == true }
@@ -246,7 +247,15 @@ struct MainView: View {
             }
             .task {
                 AppUpdater.shared.consumeRelaunchResult()
-                await updates.checkIfDue()
+                while !Task.isCancelled {
+                    await updates.checkIfDue()
+                    let delay = max(60, updates.secondsUntilNextScheduledCheck())
+                    do {
+                        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    } catch {
+                        return
+                    }
+                }
             }
             .alert(L10n.text("更新未完成"), isPresented: Binding(get: { updater.lastRelaunchFailure != nil }, set: { if !$0 { updater.dismissRelaunchFailure() } })) {
                 Button(L10n.text("好"), role: .cancel) {}
@@ -395,6 +404,7 @@ struct MainView: View {
             utilityScroll { FeedbackMailView(embedded: true) }
         case .settings:
             RecordingAppConfigurationView(state: state, initialSection: settingsSection, embedded: true)
+                .id(settingsRequestID)
         }
     }
 
@@ -437,7 +447,7 @@ struct MainView: View {
             showTextModels: { utility = .textModels },
             showSpeechModels: { utility = .speechModels },
             showVoiceprints: { utility = .voiceprints },
-            showHotwords: { settingsSection = "hotwords"; utility = .settings },
+            showHotwords: { showSettingsSection("hotwords") },
             showSyncSettings: { utility = .sync },
             searchRecordings: { section = .recordings; DispatchQueue.main.async { searching = true } }
         )
@@ -480,8 +490,16 @@ struct MainView: View {
             VStack(spacing: 3) {
                 Divider().overlay(TalkTuckTheme.border).padding(.horizontal, 4).padding(.bottom, 8)
                 railButton("意见反馈", symbol: "bubble.left.and.bubble.right", active: utility == .feedback) { utility = .feedback }
-                railButton("设置", symbol: "gearshape", active: utility == .settings) { utility = .settings }
-                    .help(L10n.text("录音、个人热词与本机资料"))
+                if let release = updates.available {
+                    HStack(spacing: 4) {
+                        updateRailButton(release)
+                        railButton("设置", symbol: "gearshape", active: utility == .settings) { showSettingsSection("recording") }
+                            .help(L10n.text("录音、个人热词与本机资料"))
+                    }
+                } else {
+                    railButton("设置", symbol: "gearshape", active: utility == .settings) { showSettingsSection("recording") }
+                        .help(L10n.text("录音、个人热词与本机资料"))
+                }
             }
         }
         .padding(.horizontal, 14).padding(.bottom, 14)
@@ -493,6 +511,35 @@ struct MainView: View {
     private func railSectionTitle(_ title: String) -> some View {
         Text(L10n.text(title)).font(.system(size: 11, weight: .semibold)).foregroundStyle(TalkTuckTheme.muted)
             .padding(.horizontal, 12).padding(.bottom, 6).padding(.top, 2)
+    }
+
+    private func showSettingsSection(_ section: String) {
+        settingsSection = section
+        settingsRequestID += 1
+        utility = .settings
+    }
+
+    /// 有可用新版本时常驻在底部设置入口左侧；点击进入「设置 → 关于」查看增量/完整更新。
+    private func updateRailButton(_ release: UpdateChecker.AvailableRelease) -> some View {
+        Button { showSettingsSection("about") } label: {
+            HStack(spacing: 11) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 13, weight: .semibold)).frame(width: 18)
+                Text(L10n.text("更新")).font(.system(size: 14, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(TalkTuckTheme.highlightInk)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(TalkTuckTheme.highlight, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(TalkTuckTheme.highlightInk.opacity(0.2), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain).focusEffectDisabled()
+        .help(L10n.format("有新版本 {0} 可用。", release.displayVersion))
+        .accessibilityLabel(L10n.text("更新"))
+        .accessibilityHint(L10n.format("有新版本 {0} 可用。", release.displayVersion))
+        .accessibilityIdentifier("rail-update")
     }
 
     private func railButton(_ title: String, symbol: String, active: Bool, count: Int? = nil, dot: Color? = nil, action: @escaping () -> Void) -> some View {

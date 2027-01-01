@@ -39,6 +39,12 @@ import Foundation
         let checker = UpdateChecker(defaults: defaults)
         precondition(checker.status == .idle)
         precondition(checker.available == nil)
-        print("PASS: version feed/tag parsing, build comparison and Atom fallback parsing")
+        precondition(UpdateChecker.automaticCheckInterval == 12 * 60 * 60)
+        defaults.set(Date(timeIntervalSinceNow: -11 * 60 * 60), forKey: "TalkTuck.lastUpdateCheckAt")
+        let remaining = checker.secondsUntilNextScheduledCheck()
+        precondition(remaining > 0 && remaining <= 60 * 60 + 5)
+        defaults.set(Date(timeIntervalSinceNow: -13 * 60 * 60), forKey: "TalkTuck.lastUpdateCheckAt")
+        precondition(checker.secondsUntilNextScheduledCheck() == 0)
+        print("PASS: version feed/tag parsing, build comparison, Atom fallback parsing and 12-hour check cadence")
     }
 }

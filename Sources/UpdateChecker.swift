@@ -71,7 +71,8 @@ final class UpdateChecker: ObservableObject {
 
     private let defaults: UserDefaults
     private let lastCheckKey = "TalkTuck.lastUpdateCheckAt"
-    private let interval: TimeInterval = 24 * 60 * 60
+    /// 启动时检查一次；应用持续打开时按此间隔自动复查。
+    static let automaticCheckInterval: TimeInterval = 12 * 60 * 60
     static let feedURL = URL(string: "https://xueshengguo.com/apps/talktuck/version.json")!
     static let atomURL = URL(string: "https://github.com/xsg22/talktuck/releases.atom")!
 
@@ -92,11 +93,18 @@ final class UpdateChecker: ObservableObject {
         Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
     }
 
-    /// Automatic check, at most once per day. Failures stay silent in the UI.
+    /// Automatic check, at most once every 12 hours. Failures stay silent in the UI.
     func checkIfDue() async {
         guard status != .checking else { return }
-        if let last = defaults.object(forKey: lastCheckKey) as? Date, Date().timeIntervalSince(last) < interval { return }
+        if let last = defaults.object(forKey: lastCheckKey) as? Date,
+           Date().timeIntervalSince(last) < Self.automaticCheckInterval { return }
         await check()
+    }
+
+    /// 距离下一次按计划自动检查还有多少秒；供持续运行时的定时循环对齐上次检查时间。
+    func secondsUntilNextScheduledCheck(now: Date = Date()) -> TimeInterval {
+        guard let last = defaults.object(forKey: lastCheckKey) as? Date else { return 0 }
+        return max(0, Self.automaticCheckInterval - now.timeIntervalSince(last))
     }
 
     func check(force: Bool = true) async {

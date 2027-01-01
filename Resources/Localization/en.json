@@ -2763,5 +2763,6 @@
   "文字同步支持钉钉文档、飞书文档、企业微信文档和 Notion。": "Text sync supports DingTalk Docs, Feishu Docs, WeCom Docs, and Notion.",
   "只在你点击同步后发送选定文字；未点击时不会自动发送。": "Selected text is sent only after you click Sync; nothing is sent automatically.",
   "打开手机或电脑企业微信，使用「扫一扫」扫描二维码，按提示创建机器人；随后若出现「授权机器人可使用的能力」，请点「确认授权」（不要点「暂不授权」）。授权成功后会自动显示已连接。": "Open WeCom on your phone or computer, scan the QR code, and follow the prompts to create the bot. If the “Authorize bot capabilities” page appears, tap Confirm Authorization instead of Skip. Once authorized, this card will show Connected automatically.",
-  "在手机或电脑企业微信中打开：工作台 → 智能机器人 → 创建机器人 → 选择「API 模式」→ 连接方式选「使用长连接」，复制 Bot ID 和 Secret；保存后还要在机器人编辑页「可使用权限」里给「文档」授权。": "In WeCom, open Workbench → Smart Robot → Create Robot → API Mode → Long Connection, then copy the Bot ID and Secret. After saving, authorize Docs under Available Permissions on the bot's edit page."
+  "在手机或电脑企业微信中打开：工作台 → 智能机器人 → 创建机器人 → 选择「API 模式」→ 连接方式选「使用长连接」，复制 Bot ID 和 Secret；保存后还要在机器人编辑页「可使用权限」里给「文档」授权。": "In WeCom, open Workbench → Smart Robot → Create Robot → API Mode → Long Connection, then copy the Bot ID and Secret. After saving, authorize Docs under Available Permissions on the bot's edit page.",
+  "更新": "Update"
 }
