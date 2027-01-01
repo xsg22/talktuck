@@ -6,7 +6,7 @@
 
 [TalkTuck 官网](https://talktuck.tech/) · [iPhone 与 Apple Watch](https://apps.apple.com/cn/app/talktuck/id6833743118) · [个人主页](https://xueshengguo.com/) · [GitHub Releases](https://github.com/xsg22/talktuck/releases)
 
-**[下载 2.6.0（2146）预览版](https://github.com/xsg22/talktuck/releases/tag/v2.6.0-preview.2146)** · [PKG 直接下载](https://github.com/xsg22/talktuck/releases/download/v2.6.0-preview.2146/TalkTuck-2.6.0-arm64.pkg) · [SHA-256](https://github.com/xsg22/talktuck/releases/download/v2.6.0-preview.2146/TalkTuck-2.6.0-arm64.pkg.sha256)
+**[下载 2.7.0（2147）预览版](https://github.com/xsg22/talktuck/releases/tag/v2.7.0-preview.2147)** · [PKG 直接下载](https://github.com/xsg22/talktuck/releases/download/v2.7.0-preview.2147/TalkTuck-2.7.0-arm64.pkg) · [SHA-256](https://github.com/xsg22/talktuck/releases/download/v2.7.0-preview.2147/TalkTuck-2.7.0-arm64.pkg.sha256)
 
 适用于 Apple Silicon、macOS 14 或更新版本。Python 3.12 和语音引擎随包提供，首次使用仍需下载模型。当前为预览版，采用本地临时签名，未经 Apple 公证。
 
@@ -19,7 +19,7 @@
 - 录音界面选择普通话、粤语、英语或中英自动；粤语支持实时字幕和录完后的定稿。
 - 转录会结合会议标题、前文和草稿，优先使用相关的已确认热词。
 - 在段落编辑器中核对人名和术语，勾选「记住这次纠正」可保存两种写法。标准写法按个人热词设置同步，纠错关系仅保留在这台 Mac。
-- 导入音频、按段回听、校正转录，导出 Markdown、文本或字幕。
+- 导入音频或视频、按段回听、校正转录，导出 Markdown、文本或字幕。
 - 用分组、搜索和星标管理录音；原音与文字保存在本机。
 - 通过 Skill、CLI 或 MCP，让本机 Agent 查询定稿并按需整理重点。
 
