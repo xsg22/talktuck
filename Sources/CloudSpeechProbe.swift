@@ -90,7 +90,7 @@ enum CloudSpeechProbe {
             switch probe {
             case .invalid(let message): return message
             case .network: return L10n.text("语音请求中断，请检查网络后重试。")
-            case .empty: return L10n.text("服务未返回识别文字，请检查模型后重试。")
+            case .empty: return L10n.text("未识别到语音。请检查音频是否有清晰人声。")
             case .response: return L10n.text("服务返回的数据无法识别，请稍后重试。")
             case .http(let status):
                 if provider == .deepgram {

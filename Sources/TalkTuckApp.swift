@@ -259,6 +259,11 @@ struct MainView: View {
             .onChange(of: state.transcriptPhase) { _, phase in FeedbackDiagnostics.shared.record("transcription", "phase-changed", fields: ["phase": phase.rawValue]) }
             .onChange(of: state.error != nil) { _, hasError in FeedbackDiagnostics.shared.record("app", "error-state-changed", fields: ["hasError": hasError]) }
             .onChange(of: state.recordingNavigationRevision) { _, _ in statusFilter = "全部"; batchMode = false }
+            .onChange(of: state.pendingImportedRecordingID) { _, id in
+                guard let id else { return }
+                openLibraryRecord(id)
+                state.pendingImportedRecordingID = nil
+            }
             .sheet(isPresented: $managingCollections) { CollectionManager(state: state) }
             .onChange(of: state.history.map(\.id)) { _, _ in batchIDs.formIntersection(Set(state.history.map(\.id))) }
             .sheet(isPresented: $recovering) { CaptureRecoveryView(state: state) }
@@ -395,6 +400,7 @@ struct MainView: View {
     }
 
     private func openLibraryRecord(_ id: UUID) {
+        utility = nil
         reviewDay = nil
         state.search = ""; state.groupFilter = ""
         section = .recordings; statusFilter = "全部"

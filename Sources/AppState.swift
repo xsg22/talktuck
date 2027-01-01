@@ -225,6 +225,8 @@ final class AppState: ObservableObject {
     @Published private(set) var miniWindowVisible = false
     @Published private(set) var inlineRecorderVisible = false
     @Published private(set) var recordingNavigationRevision = 0
+    /// 导入完成后请求主窗口打开该录音的转写详情；界面处理后清空。
+    @Published var pendingImportedRecordingID: UUID?
     @Published private(set) var miniSessionID: UUID?
     var compactRecordingUI: Bool { recording && !mainWindowVisible }
     private var pendingLivePresentation: (text: String, partial: String)?
@@ -1406,8 +1408,9 @@ final class AppState: ObservableObject {
                 Self.importLog.info("import_saved version=1 queued=\(record.queuedTranscriptionAt != nil)")
                 queueEvent("import-saved", id: record.id, phase: "copy-and-save", outcome: record.queuedTranscriptionAt == nil ? "direct" : "queued", elapsed: QueueDiagnostics.elapsed(since: copyStart))
                 if record.queuedTranscriptionAt == nil { queueDiagnosticIDs.removeValue(forKey: record.id) }
-                if record.queuedTranscriptionAt == nil && !locked && selection == originalSelection {
+                if !locked && selection == originalSelection {
                     select(record.id)
+                    pendingImportedRecordingID = record.id
                     status = "音频已保存在录音资料库，可以开始转录"
                 }
                 let id = record.id
@@ -1419,7 +1422,11 @@ final class AppState: ObservableObject {
                         catch { self.error = error.localizedDescription }
                     }
                 }
-                startNextQueuedTranscription()
+                if record.queuedTranscriptionAt == nil {
+                    if !locked { transcribe(recordingID: id) }
+                } else {
+                    startNextQueuedTranscription()
+                }
             } catch {
                 Self.importLog.error("import_failed version=1 category=copy_or_save")
                 queueEvent("import-failed", id: record.id, phase: "import", outcome: "copy-or-save-failed", elapsed: QueueDiagnostics.elapsed(since: copyStart))
@@ -1728,7 +1735,8 @@ final class AppState: ObservableObject {
                     status = "转录已保存，发言人分析未完成"
                 } else {
                     finishFailedTranscription(id: id, cancelled: false); transcriptPhase = .failed
-                    reportRecoverableError(error.localizedDescription) { [weak self] in self?.transcribe(recordingID: id) }
+                    let message = cloudSpeech.map { CloudSpeechProbe.message(for: error, provider: $0.provider) } ?? error.localizedDescription
+                    reportRecoverableError(message.isEmpty ? "语音识别失败，请重试。" : message) { [weak self] in self?.transcribe(recordingID: id) }
                     errorMeetingID = id
                     status = "转录失败，可重试"
                 }
