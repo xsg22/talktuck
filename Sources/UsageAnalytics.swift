@@ -56,6 +56,12 @@ enum UsageAnalyticsSchema {
         "quota", "rate_limit", "service", "unknown"
     ]
 
+    static let featureErrorReasons: Set<String> = [
+        "missing_key", "permission", "auth", "quota", "rate_limit", "network",
+        "timeout", "cancelled", "too_long", "changed", "storage_failed",
+        "content_blocked", "unavailable", "service", "invalid_format", "unknown"
+    ]
+
     static let events: [String: [String: Rule]] = [
         "app_open": [:],
         "page_view": ["page": .oneOf(pages)],
@@ -71,7 +77,12 @@ enum UsageAnalyticsSchema {
             "speech_configured": .flag,
             "search_configured": .flag
         ],
-        "feature_use": ["feature": .oneOf(features)],
+        "feature_use": ["feature": .oneOf(features), "automatic": .flag],
+        "feature_error": [
+            "feature": .oneOf(features.union(["export"])),
+            "reason": .oneOf(featureErrorReasons),
+            "automatic": .flag
+        ],
         "export": ["kind": .oneOf(exportKinds)],
         "recording_end": [
             "outcome": .oneOf(["saved", "failed"]),
@@ -80,7 +91,8 @@ enum UsageAnalyticsSchema {
         ],
         "transcription_end": [
             "outcome": .oneOf(["success", "failed", "cancelled"]),
-            "engine": .oneOf(["local", "cloud"])
+            "engine": .oneOf(["local", "cloud"]),
+            "reason": .oneOf(featureErrorReasons)
         ],
         "analytics_opt_in": ["enabled": .flag]
     ]

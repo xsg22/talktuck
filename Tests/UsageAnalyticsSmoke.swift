@@ -63,6 +63,10 @@ private func waitForRequests(_ count: Int, timeout: TimeInterval = 5) -> Bool {
         precondition(UsageAnalyticsSchema.sanitized(name: "key_config", props: ["kind": "text", "action": "save", "result": "failed", "reason": "secret-key"]) == nil)
         precondition(UsageAnalyticsSchema.sanitized(name: "key_state", props: ["text_configured": true, "speech_configured": false]) != nil)
         precondition(UsageAnalyticsSchema.sanitized(name: "key_state", props: ["text_configured": "yes"]) == nil)
+        precondition(UsageAnalyticsSchema.sanitized(name: "feature_error", props: ["feature": "ai_summary", "reason": "missing_key", "automatic": true]) != nil)
+        precondition(UsageAnalyticsSchema.sanitized(name: "feature_error", props: ["feature": "export", "reason": "storage_failed"]) != nil)
+        precondition(UsageAnalyticsSchema.sanitized(name: "feature_error", props: ["feature": "ai_summary", "reason": "raw error"]) == nil)
+        precondition(UsageAnalyticsSchema.sanitized(name: "transcription_end", props: ["outcome": "failed", "engine": "cloud", "reason": "timeout"]) != nil)
         precondition(UsageAnalyticsSchema.sanitized(name: "analytics_opt_in", props: ["enabled": true]) != nil)
         precondition(UsageAnalyticsSchema.sanitized(name: "analytics_opt_in", props: ["enabled": "yes"]) == nil)
         precondition(UsageAnalyticsSchema.sanitized(name: "unknown_event", props: [:]) == nil)
@@ -249,8 +253,15 @@ private func waitForRequests(_ count: Int, timeout: TimeInterval = 5) -> Bool {
         precondition(waitForRequests(1))
         Thread.sleep(forTimeInterval: 0.3)
         for _ in 0..<260 { backlog.record("page_view", ["page": "overview"]) }
-        Thread.sleep(forTimeInterval: 0.5)
-        let stored = (try JSONSerialization.jsonObject(with: Data(contentsOf: backlogFile))) as? [[String: Any]] ?? []
+        // The queue file is persisted asynchronously; wait for the bounded
+        // overflow to settle instead of assuming a fixed sleep is enough.
+        var stored: [[String: Any]] = []
+        let storageDeadline = Date().addingTimeInterval(3)
+        repeat {
+            stored = (try? JSONSerialization.jsonObject(with: Data(contentsOf: backlogFile))) as? [[String: Any]] ?? []
+            if stored.count == 200, stored.allSatisfy({ $0["name"] as? String == "page_view" }) { break }
+            Thread.sleep(forTimeInterval: 0.05)
+        } while Date() < storageDeadline
         precondition(stored.count == 200)
         precondition(stored.allSatisfy { $0["name"] as? String == "page_view" })
         CaptureUsageProtocol.status = 202

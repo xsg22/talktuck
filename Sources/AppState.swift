@@ -1319,7 +1319,10 @@ final class AppState: ObservableObject {
                 }
             }
             importAudioFiles(urls, enqueueIfIdle: queueWhenDropped)
-            if urls.count != providers.count { error = "部分文件无法导入，请选择可读取的音频文件。" }
+            if urls.count != providers.count {
+                UsageAnalytics.shared.record("feature_error", ["feature": "import_audio", "reason": "invalid_format"])
+                error = "部分文件无法导入，请选择可读取的音频文件。"
+            }
         }
         return true
     }
@@ -1343,6 +1346,7 @@ final class AppState: ObservableObject {
         let shouldEnqueue = enqueueIfIdle || shouldQueueImportedAudio
         var isDirectory: ObjCBool = false
         guard url.isFileURL, FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            UsageAnalytics.shared.record("feature_error", ["feature": "import_audio", "reason": "invalid_format"])
             reportRecoverableError("导入失败：\(MeetingLibraryError.missingAudio.localizedDescription)") { [weak self] in self?.useAudio(url, enqueueIfIdle: shouldEnqueue) }
             return
         }
@@ -1351,7 +1355,10 @@ final class AppState: ObservableObject {
         record.source = .imported
         let destination: URL
         do { destination = try library.importDestination(for: record.id, source: url) }
-        catch { reportRecoverableError("导入失败：\(error.localizedDescription)") { [weak self] in self?.useAudio(url, enqueueIfIdle: shouldEnqueue) }; return }
+        catch {
+            UsageAnalytics.shared.record("feature_error", ["feature": "import_audio", "reason": "storage_failed"])
+            reportRecoverableError("导入失败：\(error.localizedDescription)") { [weak self] in self?.useAudio(url, enqueueIfIdle: shouldEnqueue) }; return
+        }
         let securityScoped = url.startAccessingSecurityScopedResource()
         let predecessor = importTail
         let importStart = DispatchTime.now().uptimeNanoseconds
@@ -1397,6 +1404,7 @@ final class AppState: ObservableObject {
             } catch {
                 Self.importLog.error("import_failed version=1 category=copy_or_save")
                 queueEvent("import-failed", id: record.id, phase: "import", outcome: "copy-or-save-failed", elapsed: QueueDiagnostics.elapsed(since: copyStart))
+                UsageAnalytics.shared.record("feature_error", ["feature": "import_audio", "reason": KeyConfigAnalytics.featureErrorReason(error)])
                 queueDiagnosticIDs.removeValue(forKey: record.id)
                 reportRecoverableError("导入失败：\(error.localizedDescription)") { [weak self] in self?.useAudio(url, enqueueIfIdle: shouldEnqueue) }
             }
@@ -2782,7 +2790,11 @@ final class AppState: ObservableObject {
         var content = ext == "srt" ? record.subtitles : ext == "md" ? AgentDataPublisher.presentationMarkdown(record) : record.text
         if ext == "json" {
             do { content = String(decoding: try AgentCodec.encoder().encode(AgentDataPublisher.snapshot(record, libraryRoot: storage)), as: UTF8.self) }
-            catch { self.error = error.localizedDescription; return nil }
+            catch {
+                self.error = error.localizedDescription
+                UsageAnalytics.shared.record("feature_error", ["feature": "export", "reason": KeyConfigAnalytics.featureErrorReason(error)])
+                return nil
+            }
         }
         return (record.title + "." + ext, ext, content)
     }
@@ -2796,7 +2808,10 @@ final class AppState: ObservableObject {
                 try document.content.write(to: url, atomically: true, encoding: .utf8)
                 UsageAnalytics.shared.record("export", ["kind": Self.analyticsExportKind(kind)])
             }
-            catch { self.error = "导出失败：\(error.localizedDescription)" }
+            catch {
+                self.error = "导出失败：\(error.localizedDescription)"
+                UsageAnalytics.shared.record("feature_error", ["feature": "export", "reason": KeyConfigAnalytics.featureErrorReason(error)])
+            }
         }
     }
     func export(subtitles: Bool) { export(kind: subtitles ? "字幕" : "文本") }
@@ -2864,9 +2879,15 @@ final class AppState: ObservableObject {
                     }.value
                     NSWorkspace.shared.activateFileViewerSelecting([destination]); status = "全部录音片段已导出"
                     UsageAnalytics.shared.record("export", ["kind": "audio"])
-                } catch { self.error = "音频导出失败，原始录音保留：\(error.localizedDescription)" }
+                } catch {
+                    self.error = "音频导出失败，原始录音保留：\(error.localizedDescription)"
+                    UsageAnalytics.shared.record("feature_error", ["feature": "export", "reason": KeyConfigAnalytics.featureErrorReason(error)])
+                }
             }
-        } catch { self.error = "音频导出失败，原始录音保留：\(error.localizedDescription)" }
+        } catch {
+            self.error = "音频导出失败，原始录音保留：\(error.localizedDescription)"
+            UsageAnalytics.shared.record("feature_error", ["feature": "export", "reason": KeyConfigAnalytics.featureErrorReason(error)])
+        }
     }
     func exportAudio(to parent: URL, recordingID: UUID) throws -> URL {
         guard !locked, saveEdits(), let record = history.first(where: { $0.id == recordingID }), let library else {

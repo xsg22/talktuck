@@ -291,11 +291,21 @@ struct SummaryReadingView: View {
                 guard generationToken == token else { return }
                 try state.saveGeneratedSummary(recordingID: targetID, result: result, expectedText: expectedText)
                 generationNotice = ""
-                UsageAnalytics.shared.record("feature_use", ["feature": "ai_summary"])
+                UsageAnalytics.shared.record("feature_use", ["feature": "ai_summary", "automatic": false])
             } catch is CancellationError {
-                if generationToken == token { generationNotice = "" }
+                if generationToken == token {
+                    generationNotice = ""
+                    UsageAnalytics.shared.record("feature_error", ["feature": "ai_summary", "reason": "cancelled", "automatic": false])
+                }
             } catch {
-                if generationToken == token { generationError = error.localizedDescription }
+                if generationToken == token {
+                    generationError = error.localizedDescription
+                    UsageAnalytics.shared.record("feature_error", [
+                        "feature": "ai_summary",
+                        "reason": KeyConfigAnalytics.featureErrorReason(error),
+                        "automatic": false
+                    ])
+                }
             }
         }
     }

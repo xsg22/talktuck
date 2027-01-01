@@ -1137,6 +1137,41 @@ enum KeyConfigAnalytics {
         ])
     }
 
+    static func featureErrorReason(_ error: Error, cancelled: Bool = false) -> String {
+        if cancelled || error is CancellationError { return "cancelled" }
+        if let error = error as? CloudTextError {
+            switch error {
+            case .missingKey: return "missing_key"
+            case .authentication: return "auth"
+            case .balance: return "quota"
+            case .rateLimit: return "rate_limit"
+            case .timeout: return "timeout"
+            case .offline, .tls, .network: return "network"
+            case .invalidResponse: return "service"
+            }
+        }
+        if let error = error as? CloudSpeechProbeError { return speechFailureReason(error) }
+        if error is DecodingError { return "invalid_format" }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            return nsError.code == NSURLErrorTimedOut ? "timeout" : "network"
+        }
+        if nsError.domain == NSCocoaErrorDomain || nsError.domain == NSPOSIXErrorDomain { return "storage_failed" }
+        return "unknown"
+    }
+
+    private static func speechFailureReason(_ error: CloudSpeechProbeError) -> String {
+        switch error {
+        case .invalid: return "invalid_format"
+        case .http(let status): return httpReason(status)
+        case .empty, .response, .tencent(.service): return "service"
+        case .network: return "network"
+        case .tencent(.quota): return "quota"
+        case .tencent(.credentials): return "auth"
+        case .tencent(.storage), .tencent(.invalidResponse): return "invalid_format"
+        }
+    }
+
     static func failureReason(_ error: Error) -> String {
         if let error = error as? CloudTextError {
             switch error {
