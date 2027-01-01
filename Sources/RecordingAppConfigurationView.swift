@@ -8,6 +8,10 @@ struct RecordingAppConfigurationView: View {
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var section = "recording"
     @State private var newHotword = ""
+    @State private var editingCandidateID: UUID?
+    @State private var editingCandidateWord = ""
+    @State private var candidateEditError = ""
+    @FocusState private var candidateEditorFocused: Bool
     @State private var analyticsEnabled = UsageAnalytics.shared.isEnabled
     @ObservedObject private var cloudModels = CloudModelSettings.shared
     @ObservedObject private var localModels = SharedModelStores.optionalModels
@@ -219,10 +223,48 @@ struct RecordingAppConfigurationView: View {
                     Button(L10n.text("从当前转录提取")) { state.hotwords.extract(from: state.text, title: state.current?.title ?? "", currentID: state.current?.id) }
                         .disabled(state.hotwords.extracting || state.text.isEmpty || state.locked || TextModelSummaryRunner.activeModel() == nil)
                 }
-                Text(L10n.text("候选词来自当前启用的文本模型，可能有误；请对照录音确认拼写。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                Text(L10n.text("候选词来自当前启用的文本模型，可能有误；可对照原文修改拼写后再加入。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 ForEach(state.hotwords.candidates) { candidate in
-                    VStack(alignment: .leading) {
-                        HStack { Text(candidate.word).fontWeight(.semibold); Spacer(); Button(L10n.text("加入")) { state.hotwords.accept(candidate) }; Button(L10n.text("忽略")) { state.hotwords.reject(candidate) } }
+                    VStack(alignment: .leading, spacing: 6) {
+                        if editingCandidateID == candidate.id {
+                            HStack(spacing: 8) {
+                                TextField("", text: $editingCandidateWord)
+                                    .textFieldStyle(.plain).font(.system(size: 13, weight: .semibold))
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(TalkTuckTheme.accent.opacity(0.7), lineWidth: 1))
+                                    .frame(minWidth: 120, idealWidth: 220, maxWidth: 320)
+                                    .focused($candidateEditorFocused)
+                                    .onSubmit { acceptCandidate(candidate) }
+                                    .onChange(of: editingCandidateWord) { _, _ in candidateEditError = "" }
+                                    .task {
+                                        await Task.yield()
+                                        if editingCandidateID == candidate.id { candidateEditorFocused = true }
+                                    }
+                                    .accessibilityLabel(L10n.text("编辑候选词"))
+                                Spacer()
+                                Button(L10n.text("加入")) { acceptCandidate(candidate) }
+                                Button(L10n.text("取消")) { endCandidateEdit() }
+                            }
+                        } else {
+                            HStack(spacing: 6) {
+                                Text(candidate.word).fontWeight(.semibold)
+                                    .onTapGesture { beginCandidateEdit(candidate) }
+                                Button { beginCandidateEdit(candidate) } label: {
+                                    Image(systemName: "pencil").font(.system(size: 10, weight: .semibold))
+                                        .frame(width: 20, height: 20).contentShape(Rectangle())
+                                }.buttonStyle(.plain).foregroundStyle(TalkTuckTheme.muted)
+                                    .accessibilityLabel(L10n.text("编辑候选词"))
+                                    .help(L10n.text("编辑候选词"))
+                                Spacer()
+                                Button(L10n.text("加入")) { acceptCandidate(candidate) }
+                                Button(L10n.text("忽略")) { state.hotwords.reject(candidate) }
+                            }
+                        }
+                        if editingCandidateID == candidate.id, !candidateEditError.isEmpty {
+                            Text(L10n.text(candidateEditError)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         Text(candidate.context).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).textSelection(.enabled)
                     }
                 }
@@ -230,6 +272,28 @@ struct RecordingAppConfigurationView: View {
         }
     }
 
+
+    private func beginCandidateEdit(_ candidate: HotwordCandidate) {
+        editingCandidateID = candidate.id
+        editingCandidateWord = candidate.word
+        candidateEditError = ""
+    }
+
+    private func endCandidateEdit() {
+        editingCandidateID = nil
+        editingCandidateWord = ""
+        candidateEditError = ""
+        candidateEditorFocused = false
+    }
+
+    private func acceptCandidate(_ candidate: HotwordCandidate) {
+        let edited = editingCandidateID == candidate.id ? editingCandidateWord : nil
+        if state.hotwords.accept(candidate, as: edited) {
+            if editingCandidateID == candidate.id { endCandidateEdit() }
+        } else if editingCandidateID == candidate.id {
+            candidateEditError = state.hotwords.status
+        }
+    }
 
     private var data: some View {
         Group {

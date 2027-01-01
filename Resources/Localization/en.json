@@ -2645,7 +2645,8 @@
   "开启后，每次转写完成会自动使用该本地模型提取候选词；在本机运行，不会上传转录。关闭后仍可手动提取。": "When enabled, each completed transcription automatically uses this local model to extract candidates. It runs on-device and does not upload the transcript. You can still extract manually when off.",
   "开启后，每次转写完成会自动使用该云端模型提取候选词；转录片段会发送给该服务商，可能产生接口费用。关闭后仍可手动提取。": "When enabled, each completed transcription automatically uses this cloud model to extract candidates. Transcript excerpts are sent to the provider and may incur API charges. You can still extract manually when off.",
   "尚未启用文本模型，请先在「设置 → 文本模型」启用一个模型，再使用候选词提取；也可以手动添加热词。": "No text model is enabled. Enable one in Settings → Text Models to extract candidates; you can still add hotwords manually.",
-  "候选词来自当前启用的文本模型，可能有误；请对照录音确认拼写。": "Candidates come from the active text model and may be incorrect. Check the recording before confirming.",
+  "候选词来自当前启用的文本模型，可能有误；可对照原文修改拼写后再加入。": "Candidates come from the active text model and may be incorrect. Edit the spelling against the transcript before adding.",
+  "编辑候选词": "Edit candidate",
   "正在提取候选词…": "Extracting candidates…",
   "正在提取候选词 · 第 {0} 段…": "Extracting candidates · part {0}…",
   "文本模型未返回有效候选词，请重试。": "The text model did not return valid candidates. Please try again."

@@ -228,7 +228,16 @@ private enum HotwordExtractionLibrary {
         }
         return commit(DataFile(words: words + additions, candidates: pending))
     }
-    func accept(_ candidate: HotwordCandidate) { add(candidate.word) }
+    /// 确认候选词；传入 edited 时使用用户修正后的拼写，并移除原候选。
+    @discardableResult func accept(_ candidate: HotwordCandidate, as edited: String? = nil) -> Bool {
+        guard words.count < 1000 else { status = "词库已达 1000 词上限。"; return false }
+        guard let word = Self.clean(edited ?? candidate.word) else { status = "请输入 2–40 个字符的词语。"; return false }
+        guard !words.contains(where: { $0.localizedCaseInsensitiveCompare(word) == .orderedSame }) else {
+            status = "词库中已有这个词。"; return false
+        }
+        let pending = candidates.filter { $0.id != candidate.id && $0.word.localizedCaseInsensitiveCompare(word) != .orderedSame }
+        return commit(DataFile(words: words + [word], candidates: pending))
+    }
     func reject(_ candidate: HotwordCandidate) { commit(DataFile(words: words, candidates: candidates.filter { $0.id != candidate.id })) }
     func remove(_ word: String) { commit(DataFile(words: words.filter { $0 != word }, candidates: candidates)) }
 
