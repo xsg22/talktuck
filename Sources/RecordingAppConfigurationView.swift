@@ -1,6 +1,91 @@
 import SwiftUI
 import AppKit
 
+/// 编辑候选词时监听本窗口的点击和按键：点编辑区外提交并退出，Esc 放弃并退出。
+private struct CandidateEditClickMonitor: NSViewRepresentable {
+    let onOutside: () -> Void
+    let onCancel: () -> Void
+
+    final class PassthroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    final class Coordinator {
+        weak var view: NSView?
+        weak var observedWindow: NSWindow?
+        var monitor: Any?
+        var resignObserver: NSObjectProtocol?
+        var onOutside: (() -> Void)?
+        var onCancel: (() -> Void)?
+
+        func start() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+                guard let self, let view = self.view, let window = view.window else { return event }
+                if event.type == .keyDown {
+                    if event.keyCode == 53 {
+                        self.onCancel?()
+                        return nil
+                    }
+                    return event
+                }
+                if event.window !== window {
+                    self.onOutside?()
+                    return event
+                }
+                let point = view.convert(event.locationInWindow, from: nil)
+                if !view.bounds.contains(point) {
+                    self.onOutside?()
+                }
+                return event
+            }
+        }
+
+        func attachWindow() {
+            guard let window = view?.window, observedWindow !== window else { return }
+            if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+            observedWindow = window
+            resignObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in self?.onOutside?() }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            if let resignObserver { NotificationCenter.default.removeObserver(resignObserver); self.resignObserver = nil }
+            observedWindow = nil
+        }
+
+        deinit { stop() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PassthroughView()
+        context.coordinator.view = view
+        context.coordinator.onOutside = onOutside
+        context.coordinator.onCancel = onCancel
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.view = nsView
+        context.coordinator.onOutside = onOutside
+        context.coordinator.onCancel = onCancel
+        context.coordinator.start()
+        context.coordinator.attachWindow()
+        let coordinator = context.coordinator
+        DispatchQueue.main.async { [weak coordinator] in
+            coordinator?.attachWindow()
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.stop()
+    }
+}
+
 struct RecordingAppConfigurationView: View {
     @ObservedObject private var appLanguage = AppLanguage.shared
     @ObservedObject private var appAppearance = AppAppearance.shared
@@ -9,8 +94,10 @@ struct RecordingAppConfigurationView: View {
     @State private var section = "recording"
     @State private var newHotword = ""
     @State private var editingCandidateID: UUID?
-    @State private var editingCandidateWord = ""
+    @State private var editingCandidateOriginal = ""
+    @State private var candidateEdits: [UUID: String] = [:]
     @State private var candidateEditError = ""
+    @State private var candidateErrorID: UUID?
     @FocusState private var candidateEditorFocused: Bool
     @State private var analyticsEnabled = UsageAnalytics.shared.isEnabled
     @ObservedObject private var cloudModels = CloudModelSettings.shared
@@ -228,27 +315,34 @@ struct RecordingAppConfigurationView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if editingCandidateID == candidate.id {
                             HStack(spacing: 8) {
-                                TextField("", text: $editingCandidateWord)
-                                    .textFieldStyle(.plain).font(.system(size: 13, weight: .semibold))
-                                    .padding(.horizontal, 8).padding(.vertical, 4)
-                                    .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(TalkTuckTheme.accent.opacity(0.7), lineWidth: 1))
-                                    .frame(minWidth: 120, idealWidth: 220, maxWidth: 320)
-                                    .focused($candidateEditorFocused)
-                                    .onSubmit { acceptCandidate(candidate) }
-                                    .onChange(of: editingCandidateWord) { _, _ in candidateEditError = "" }
-                                    .task {
-                                        await Task.yield()
-                                        if editingCandidateID == candidate.id { candidateEditorFocused = true }
-                                    }
-                                    .accessibilityLabel(L10n.text("编辑候选词"))
+                                TextField("", text: Binding(
+                                    get: { candidateEdits[candidate.id] ?? candidate.word },
+                                    set: { candidateEdits[candidate.id] = $0; candidateEditError = "" }
+                                ))
+                                .textFieldStyle(.plain).font(.system(size: 13, weight: .semibold))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(TalkTuckTheme.quiet, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(TalkTuckTheme.accent.opacity(0.7), lineWidth: 1))
+                                .frame(minWidth: 120, idealWidth: 220, maxWidth: 320)
+                                .focused($candidateEditorFocused)
+                                .onSubmit { acceptCandidate(candidate) }
+                                .onExitCommand { cancelCandidateEdit() }
+                                .task {
+                                    await Task.yield()
+                                    if editingCandidateID == candidate.id { candidateEditorFocused = true }
+                                }
+                                .accessibilityLabel(L10n.text("编辑候选词"))
                                 Spacer()
                                 Button(L10n.text("加入")) { acceptCandidate(candidate) }
-                                Button(L10n.text("取消")) { endCandidateEdit() }
+                                Button(L10n.text("取消")) { cancelCandidateEdit() }
                             }
+                            .background(CandidateEditClickMonitor(
+                                onOutside: { finishCandidateEdit() },
+                                onCancel: { cancelCandidateEdit() }
+                            ))
                         } else {
                             HStack(spacing: 6) {
-                                Text(candidate.word).fontWeight(.semibold)
+                                Text(candidateEdits[candidate.id] ?? candidate.word).fontWeight(.semibold)
                                     .onTapGesture { beginCandidateEdit(candidate) }
                                 Button { beginCandidateEdit(candidate) } label: {
                                     Image(systemName: "pencil").font(.system(size: 10, weight: .semibold))
@@ -258,10 +352,10 @@ struct RecordingAppConfigurationView: View {
                                     .help(L10n.text("编辑候选词"))
                                 Spacer()
                                 Button(L10n.text("加入")) { acceptCandidate(candidate) }
-                                Button(L10n.text("忽略")) { state.hotwords.reject(candidate) }
+                                Button(L10n.text("忽略")) { rejectCandidate(candidate) }
                             }
                         }
-                        if editingCandidateID == candidate.id, !candidateEditError.isEmpty {
+                        if candidateErrorID == candidate.id, !candidateEditError.isEmpty {
                             Text(L10n.text(candidateEditError)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.danger)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -274,25 +368,76 @@ struct RecordingAppConfigurationView: View {
 
 
     private func beginCandidateEdit(_ candidate: HotwordCandidate) {
+        let current = candidateEdits[candidate.id] ?? candidate.word
+        editingCandidateOriginal = current
         editingCandidateID = candidate.id
-        editingCandidateWord = candidate.word
         candidateEditError = ""
+        candidateErrorID = nil
     }
 
-    private func endCandidateEdit() {
+    private func isEditableCandidateWord(_ value: String) -> Bool {
+        let word = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (2...40).contains(word.unicodeScalars.count) && !word.contains("\n") && !word.contains("\r")
+    }
+
+    /// 点击编辑区外或输入框失焦：保留有效的修改并退出编辑。
+    private func finishCandidateEdit() {
+        guard let id = editingCandidateID else { return }
+        if let raw = candidateEdits[id] {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isEditableCandidateWord(trimmed) {
+                if let candidate = state.hotwords.candidates.first(where: { $0.id == id }), trimmed == candidate.word {
+                    candidateEdits.removeValue(forKey: id)
+                } else {
+                    candidateEdits[id] = trimmed
+                }
+            } else if let candidate = state.hotwords.candidates.first(where: { $0.id == id }) {
+                if editingCandidateOriginal == candidate.word { candidateEdits.removeValue(forKey: id) }
+                else { candidateEdits[id] = editingCandidateOriginal }
+            }
+        }
         editingCandidateID = nil
-        editingCandidateWord = ""
+        editingCandidateOriginal = ""
         candidateEditError = ""
+        candidateErrorID = nil
+        candidateEditorFocused = false
+    }
+
+    /// Esc：放弃本次修改并退出编辑。
+    private func cancelCandidateEdit() {
+        guard let id = editingCandidateID else { return }
+        if let candidate = state.hotwords.candidates.first(where: { $0.id == id }) {
+            if editingCandidateOriginal == candidate.word { candidateEdits.removeValue(forKey: id) }
+            else { candidateEdits[id] = editingCandidateOriginal }
+        }
+        editingCandidateID = nil
+        editingCandidateOriginal = ""
+        candidateEditError = ""
+        candidateErrorID = nil
         candidateEditorFocused = false
     }
 
     private func acceptCandidate(_ candidate: HotwordCandidate) {
-        let edited = editingCandidateID == candidate.id ? editingCandidateWord : nil
+        let edited = candidateEdits[candidate.id]
         if state.hotwords.accept(candidate, as: edited) {
-            if editingCandidateID == candidate.id { endCandidateEdit() }
-        } else if editingCandidateID == candidate.id {
+            candidateEdits.removeValue(forKey: candidate.id)
+            candidateEditError = ""
+            candidateErrorID = nil
+            if editingCandidateID == candidate.id {
+                editingCandidateID = nil
+                editingCandidateOriginal = ""
+                candidateEditorFocused = false
+            }
+        } else {
+            candidateErrorID = candidate.id
             candidateEditError = state.hotwords.status
         }
+    }
+
+    private func rejectCandidate(_ candidate: HotwordCandidate) {
+        candidateEdits.removeValue(forKey: candidate.id)
+        if candidateErrorID == candidate.id { candidateEditError = ""; candidateErrorID = nil }
+        state.hotwords.reject(candidate)
     }
 
     private var data: some View {
