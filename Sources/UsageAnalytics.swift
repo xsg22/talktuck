@@ -96,10 +96,14 @@ final class UsageAnalytics: @unchecked Sendable {
     static let shared = UsageAnalytics()
     static let enabledDefaultsKey = "talktuck.analytics.enabled.v1"
     private static let installDefaultsKey = "talktuck.analytics.install-id.v1"
-    private static let maxQueuedEvents = 400
-    private static let maxBatchEvents = 40
+    private static let maxQueuedEvents = 200
+    private static let maxBatchEvents = 20
     private static let maxEventAge: TimeInterval = 14 * 24 * 3600
-    private static let triggerThreshold = 10
+    private static let triggerThreshold = 5
+    private static let baseRetryDelay: TimeInterval = 60
+    private static let maxRetryDelay: TimeInterval = 900
+    private static let drainDelay: TimeInterval = 0.5
+    private static let invalidBatchStatuses: Set<Int> = [400, 413, 422]
     /// Write-only PostHog project token (safe to ship in clients) and US Cloud
     /// ingest endpoint. A `TALKTUCK_POSTHOG_HOST` override points at a fixture.
     static let projectToken = ""
@@ -118,6 +122,10 @@ final class UsageAnalytics: @unchecked Sendable {
     private var loaded = false
     private var flushing = false
     private var retryAfter: Date?
+    private var failureStreak = 0
+    private var drainGeneration = 0
+    private var requestGeneration = 0
+    private var currentTask: URLSessionDataTask?
 
     init(defaults: UserDefaults = .standard,
          fileURL: URL? = nil,
@@ -169,13 +177,19 @@ final class UsageAnalytics: @unchecked Sendable {
             _ = installIDIfNeeded()
             defaults.set(true, forKey: Self.enabledDefaultsKey)
             record("analytics_opt_in", ["enabled": true])
-            flushIfNeeded()
+            flushIfNeeded(force: true)
         } else {
             defaults.set(false, forKey: Self.enabledDefaultsKey)
             defaults.removeObject(forKey: Self.installDefaultsKey)
             queue.async { [self] in
+                currentTask?.cancel()
+                currentTask = nil
+                flushing = false
+                requestGeneration &+= 1
                 events = []
                 retryAfter = nil
+                failureStreak = 0
+                drainGeneration &+= 1
                 persistLocked()
             }
         }
@@ -188,17 +202,20 @@ final class UsageAnalytics: @unchecked Sendable {
             loadLockedIfNeeded()
             events.append(event)
             if events.count > Self.maxQueuedEvents {
-                events.removeFirst(events.count - Self.maxQueuedEvents)
+                let overflow = events.count - Self.maxQueuedEvents
+                events.removeFirst(overflow)
+                logger.debug("queue full, dropped oldest \(overflow)")
             }
             persistLocked()
             if events.count >= Self.triggerThreshold { flushLocked() }
         }
     }
 
-    /// Called when the app becomes active and after opt-in.
-    func flushIfNeeded() {
+    /// Called when the app becomes active and after opt-in. Respects the
+    /// failure backoff unless `force` is true (used once after opt-in).
+    func flushIfNeeded(force: Bool = false) {
         logger.debug("flush requested")
-        queue.async { [self] in flushLocked(force: true) }
+        queue.async { [self] in flushLocked(force: force) }
     }
 
     // MARK: - Queue (all helpers below run on `queue`)
@@ -229,11 +246,32 @@ final class UsageAnalytics: @unchecked Sendable {
         return value
     }
 
+    private func scheduleDrainLocked(after delay: TimeInterval) {
+        drainGeneration &+= 1
+        let generation = drainGeneration
+        queue.asyncAfter(deadline: .now() + max(0.05, delay)) { [weak self] in
+            guard let self, self.drainGeneration == generation else { return }
+            self.flushLocked()
+        }
+    }
+
+    private func scheduleRetryLocked() {
+        failureStreak = min(failureStreak + 1, 8)
+        let delay = min(Self.baseRetryDelay * pow(2, Double(failureStreak - 1)), Self.maxRetryDelay)
+        retryAfter = Date().addingTimeInterval(delay)
+        scheduleDrainLocked(after: delay + 0.05)
+        logger.debug("flush retry scheduled seconds=\(Int(delay))")
+    }
+
     private func flushLocked(force: Bool = false) {
         guard !flushing else { logger.debug("flush skipped busy"); return }
         loadLockedIfNeeded()
         let current = Date()
-        if !force, let retryAfter, current < retryAfter { logger.debug("flush skipped backoff"); return }
+        if !force, let retryAfter, current < retryAfter {
+            logger.debug("flush skipped backoff")
+            scheduleDrainLocked(after: retryAfter.timeIntervalSince(current))
+            return
+        }
         guard !events.isEmpty else { logger.debug("flush skipped empty"); return }
         let cutoff = current.addingTimeInterval(-Self.maxEventAge)
         events.removeAll { Date(timeIntervalSince1970: Double($0.ts) / 1000) < cutoff }
@@ -271,29 +309,41 @@ final class UsageAnalytics: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         flushing = true
-        session.dataTask(with: request) { [weak self] _, response, error in
+        let generation = requestGeneration
+        let task = session.dataTask(with: request) { [weak self] _, response, error in
             guard let self else { return }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             self.logger.debug("flush finished status=\(status) error=\(error.map { String(describing: $0) } ?? "none")")
             self.queue.async {
+                // Opting out cancels the task and invalidates its callback so a
+                // late response cannot touch a new queue or install identity.
+                guard generation == self.requestGeneration else { return }
+                self.currentTask = nil
                 self.flushing = false
                 if error != nil {
-                    self.retryAfter = Date().addingTimeInterval(60)
+                    self.scheduleRetryLocked()
                     return
                 }
                 if (200..<300).contains(status) {
                     self.dropFirstLocked(batch.count)
+                    self.failureStreak = 0
                     self.retryAfter = nil
-                    if !self.events.isEmpty { self.flushLocked(force: true) }
-                } else if (400..<500).contains(status) {
+                    if !self.events.isEmpty { self.scheduleDrainLocked(after: Self.drainDelay) }
+                } else if Self.invalidBatchStatuses.contains(status) {
                     // Permanently invalid batch: remove it instead of retrying forever.
                     self.dropFirstLocked(batch.count)
+                    self.failureStreak = 0
                     self.retryAfter = nil
+                    if !self.events.isEmpty { self.scheduleDrainLocked(after: Self.drainDelay) }
                 } else {
-                    self.retryAfter = Date().addingTimeInterval(120)
+                    // Rate limits, auth/config problems and server errors keep the
+                    // queue (bounded by maxQueuedEvents) and back off exponentially.
+                    self.scheduleRetryLocked()
                 }
             }
-        }.resume()
+        }
+        currentTask = task
+        task.resume()
     }
 
     private func dropFirstLocked(_ count: Int) {

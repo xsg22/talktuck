@@ -179,6 +179,81 @@ private func waitForRequests(_ count: Int, timeout: TimeInterval = 5) -> Bool {
         precondition(afterOptIn[0]["distinct_id"] as? String == secondInstallID)
         precondition((afterOptIn[0]["properties"] as? [String: Any])?["enabled"] as? Bool == true)
 
-        print("PASS: default-on analytics allowlist, direct PostHog batch payload, 4xx drop, queue persistence, opt-out clears install id")
+        // Threshold is 5: the fifth queued event triggers a flush without a foreground transition.
+        CaptureUsageProtocol.requests = []
+        CaptureUsageProtocol.status = 202
+        let thresholdSuite = "talktuck-usage-threshold-" + UUID().uuidString
+        let thresholdDefaults = UserDefaults(suiteName: thresholdSuite)!
+        defer { thresholdDefaults.removePersistentDomain(forName: thresholdSuite) }
+        let thresholdRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent(thresholdSuite, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: thresholdRoot) }
+        let threshold = UsageAnalytics(defaults: thresholdDefaults,
+                                      fileURL: thresholdRoot.appendingPathComponent("queue-v1.json"),
+                                      endpoint: endpoint, session: URLSession(configuration: config),
+                                      appVersion: "2.6.0", appBuild: "2146", projectToken: "phc_fixture")
+        for _ in 0..<4 { threshold.record("app_open") }
+        Thread.sleep(forTimeInterval: 0.3)
+        precondition(CaptureUsageProtocol.requests.isEmpty)
+        threshold.record("app_open")
+        precondition(waitForRequests(1))
+        precondition((CaptureUsageProtocol.requests[0]["batch"] as? [[String: Any]])?.count == 5)
+        threshold.setEnabled(false)
+        Thread.sleep(forTimeInterval: 0.2)
+
+        // 429 is transient: keep the queue, respect backoff on normal activation,
+        // and let a forced retry send the same batch successfully.
+        CaptureUsageProtocol.requests = []
+        CaptureUsageProtocol.status = 429
+        let retrySuite = "talktuck-usage-retry-" + UUID().uuidString
+        let retryDefaults = UserDefaults(suiteName: retrySuite)!
+        defer { retryDefaults.removePersistentDomain(forName: retrySuite) }
+        let retryRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent(retrySuite, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: retryRoot) }
+        let retry = UsageAnalytics(defaults: retryDefaults,
+                                  fileURL: retryRoot.appendingPathComponent("queue-v1.json"),
+                                  endpoint: endpoint, session: URLSession(configuration: config),
+                                  appVersion: "2.6.0", appBuild: "2146", projectToken: "phc_fixture")
+        for _ in 0..<5 { retry.record("app_open") }
+        precondition(waitForRequests(1))
+        Thread.sleep(forTimeInterval: 0.3)
+        retry.flushIfNeeded()
+        Thread.sleep(forTimeInterval: 0.3)
+        precondition(CaptureUsageProtocol.requests.count == 1)
+        CaptureUsageProtocol.status = 202
+        retry.flushIfNeeded(force: true)
+        precondition(waitForRequests(2))
+        precondition((CaptureUsageProtocol.requests[1]["batch"] as? [[String: Any]])?.count == 5)
+        retry.setEnabled(false)
+        Thread.sleep(forTimeInterval: 0.2)
+
+        // Backlog: a 5xx rejects keep events in the bounded queue; overflow drops
+        // the oldest events, and a successful flush sends only maxBatchEvents (20).
+        CaptureUsageProtocol.requests = []
+        CaptureUsageProtocol.status = 503
+        let backlogSuite = "talktuck-usage-backlog-" + UUID().uuidString
+        let backlogDefaults = UserDefaults(suiteName: backlogSuite)!
+        defer { backlogDefaults.removePersistentDomain(forName: backlogSuite) }
+        let backlogRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent(backlogSuite, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: backlogRoot) }
+        let backlogFile = backlogRoot.appendingPathComponent("queue-v1.json")
+        let backlog = UsageAnalytics(defaults: backlogDefaults, fileURL: backlogFile,
+                                    endpoint: endpoint, session: URLSession(configuration: config),
+                                    appVersion: "2.6.0", appBuild: "2146", projectToken: "phc_fixture")
+        for _ in 0..<5 { backlog.record("app_open") }
+        precondition(waitForRequests(1))
+        Thread.sleep(forTimeInterval: 0.3)
+        for _ in 0..<260 { backlog.record("page_view", ["page": "overview"]) }
+        Thread.sleep(forTimeInterval: 0.5)
+        let stored = (try JSONSerialization.jsonObject(with: Data(contentsOf: backlogFile))) as? [[String: Any]] ?? []
+        precondition(stored.count == 200)
+        precondition(stored.allSatisfy { $0["name"] as? String == "page_view" })
+        CaptureUsageProtocol.status = 202
+        backlog.flushIfNeeded(force: true)
+        precondition(waitForRequests(2))
+        precondition((CaptureUsageProtocol.requests[1]["batch"] as? [[String: Any]])?.count == 20)
+        backlog.setEnabled(false)
+        Thread.sleep(forTimeInterval: 0.2)
+
+        print("PASS: default-on analytics allowlist, direct PostHog batch payload, 4xx drop, queue persistence, opt-out clears install id, threshold 5, 429 retry, bounded backlog drop and batch cap")
     }
 }
