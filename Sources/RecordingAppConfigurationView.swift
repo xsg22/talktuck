@@ -9,7 +9,8 @@ struct RecordingAppConfigurationView: View {
     @State private var section = "recording"
     @State private var newHotword = ""
     @State private var analyticsEnabled = UsageAnalytics.shared.isEnabled
-    @StateObject private var hotwordModel = HotwordModelStore.shared
+    @ObservedObject private var cloudModels = CloudModelSettings.shared
+    @ObservedObject private var localModels = SharedModelStores.optionalModels
     /// 内嵌在主窗口右侧面板时：顶部横向分节，不再带独立窗口的左侧栏和固定尺寸。
     var embedded = false
     init(state: AppState, initialSection: String = "recording", embedded: Bool = false) {
@@ -129,32 +130,37 @@ struct RecordingAppConfigurationView: View {
     private var hotwordSettings: some View {
         Group {
             TalkTuckPageHeader(title: L10n.text("个人热词"), subtitle: L10n.text("确认的词会用于后续本地转录。")) { EmptyView() }
-            TalkTuckCard {
-                HStack {
-                    Text(L10n.text("本地候选词模型")).font(AppTypography.heading)
-                    Spacer()
-                    Text(L10n.text(hotwordModel.ready ? "已就绪" : "尚未下载")).font(AppTypography.secondary)
-                }
-                Text(L10n.text("模型约 0.9 GB，下载后在本机提取候选词；不会上传转录。"))
-                    .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
-                if !hotwordModel.ready {
-                    Button(L10n.text("下载本地提取模型")) { hotwordModel.download() }.disabled(hotwordModel.busy)
-                }
-                if hotwordModel.busy {
-                    ProgressView(value: hotwordModel.progress)
-                    HStack {
-                        Text(L10n.format("已下载 {0}%", String(Int(hotwordModel.progress * 100))))
-                            .font(AppTypography.secondary).monospacedDigit()
-                        Spacer()
-                        Button(L10n.text("取消下载")) { hotwordModel.cancel() }
+            TalkTuckCard(spacing: 12) {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L10n.text("候选词提取")).font(AppTypography.heading)
+                        Text(L10n.text("使用当前启用的文本模型提取候选词"))
+                            .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    Spacer(minLength: 12)
+                    Toggle("", isOn: Binding(
+                        get: { state.hotwords.autoExtractEnabled },
+                        set: { state.hotwords.setAutoExtractEnabled($0) }
+                    ))
+                    .labelsHidden().toggleStyle(.switch).tint(TalkTuckTheme.positive)
+                    .accessibilityLabel(L10n.text("自动提取候选词"))
+                    .accessibilityIdentifier("hotword-auto-extract-toggle")
                 }
-                if !hotwordModel.status.isEmpty {
-                    Text(L10n.text(hotwordModel.status)).font(AppTypography.secondary)
-                        .foregroundStyle(hotwordModel.failed ? TalkTuckTheme.danger : TalkTuckTheme.muted)
+                if let active = TextModelSummaryRunner.activeModel() {
+                    Text(L10n.format("当前文本模型：{0}", active.displayName))
+                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                    Text(L10n.text(active.isLocal
+                                   ? "开启后，每次转写完成会自动使用该本地模型提取候选词；在本机运行，不会上传转录。关闭后仍可手动提取。"
+                                   : "开启后，每次转写完成会自动使用该云端模型提取候选词；转录片段会发送给该服务商，可能产生接口费用。关闭后仍可手动提取。"))
+                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(L10n.text("尚未启用文本模型，请先在「设置 → 文本模型」启用一个模型，再使用候选词提取；也可以手动添加热词。"))
+                        .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            }.task { hotwordModel.refresh() }
+            }
             TalkTuckCard(spacing: 10) {
                 Text(L10n.format("已确认 · {0}", String(state.hotwords.words.count))).font(AppTypography.heading)
                 Text(L10n.text("每行一个词，也可以用逗号或分号分隔。"))
@@ -210,10 +216,10 @@ struct RecordingAppConfigurationView: View {
                 HStack {
                     Text(L10n.format("待确认 · {0}", String(state.hotwords.candidates.count))).font(AppTypography.heading)
                     Spacer()
-                    Button(L10n.text("从当前转录提取")) { state.hotwords.extract(from: state.text) }
-                        .disabled(state.hotwords.extracting || state.text.isEmpty || state.locked)
+                    Button(L10n.text("从当前转录提取")) { state.hotwords.extract(from: state.text, title: state.current?.title ?? "", currentID: state.current?.id) }
+                        .disabled(state.hotwords.extracting || state.text.isEmpty || state.locked || TextModelSummaryRunner.activeModel() == nil)
                 }
-                Text(L10n.text("候选词来自本地模型，可能有误；请对照录音确认拼写。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                Text(L10n.text("候选词来自当前启用的文本模型，可能有误；请对照录音确认拼写。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
                 ForEach(state.hotwords.candidates) { candidate in
                     VStack(alignment: .leading) {
                         HStack { Text(candidate.word).fontWeight(.semibold); Spacer(); Button(L10n.text("加入")) { state.hotwords.accept(candidate) }; Button(L10n.text("忽略")) { state.hotwords.reject(candidate) } }

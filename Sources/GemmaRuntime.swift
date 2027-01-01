@@ -179,7 +179,8 @@ actor GemmaRuntime {
         child.executableURL = executable
         child.arguments = ["--model",model.path,"--host","127.0.0.1","--port",String(port),
             "--ctx-size","8192","--parallel","1","--threads",String(min(8, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))),
-            "--n-gpu-layers","99","--api-key-file",keyFile.path,"--no-webui"]
+            "--n-gpu-layers","99","--api-key-file",keyFile.path,"--no-webui",
+            "--no-cache-prompt","--no-cache-idle-slots"]
         child.standardInput = FileHandle.nullDevice; child.standardOutput = log; child.standardError = log
         var environment = ProcessInfo.processInfo.environment
         environment["GGML_BACKEND_PATH"] = executable.deletingLastPathComponent().path

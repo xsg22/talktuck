@@ -51,6 +51,21 @@ import Foundation
         broken.add("TestName")
         let original = try String(contentsOf: file, encoding: .utf8)
         precondition(original == "broken")
+        let autoDefaults = UserDefaults(suiteName: "PersonalHotwordsSmoke.\(UUID().uuidString)")!
+        let autoRoot = root.appendingPathComponent("auto")
+        let auto = PersonalHotwords(root: autoRoot, defaults: autoDefaults, modelAvailable: { true }, generate: { _, _ in "[\"Codex\"]" })
+        precondition(!auto.autoExtractEnabled)
+        auto.extractIfEnabled(from: "Codex 项目")
+        precondition(auto.candidates.isEmpty && auto.words.isEmpty)
+        auto.extract(from: "Codex 项目")
+        for _ in 0..<100 where auto.extracting { try await Task.sleep(nanoseconds: 10_000_000) }
+        precondition(auto.candidates.map(\.word) == ["Codex"])
+        auto.setAutoExtractEnabled(true)
+        precondition(auto.autoExtractEnabled && autoDefaults.bool(forKey: PersonalHotwords.autoExtractDefaultsKey))
+        let autoNext = PersonalHotwords(root: root.appendingPathComponent("auto-next"), defaults: autoDefaults, modelAvailable: { true }, generate: { _, _ in "[\"TalkTuck\"]" })
+        autoNext.extractIfEnabled(from: "TalkTuck 项目")
+        for _ in 0..<100 where autoNext.extracting { try await Task.sleep(nanoseconds: 10_000_000) }
+        precondition(autoNext.candidates.map(\.word) == ["TalkTuck"])
         print("personal hotword smoke passed")
     }
 }

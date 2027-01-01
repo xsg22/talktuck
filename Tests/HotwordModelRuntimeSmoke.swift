@@ -14,7 +14,7 @@ enum ASRResources {
         defer { try? FileManager.default.removeItem(at:root) }
         let source = "今天讨论了 Aurora 项目，TalkTuck 是 Mac 客户端。接下来会检查 Qwen3-ASR 的热词。"
         let store = PersonalHotwords(root:root)
-        guard HotwordLocalRuntime.configurationAvailable() else { fatalError("model or engine missing") }
+        guard HotwordModelRuntime.configurationAvailable else { print("skipped: no active text model"); return }
         store.extract(from:source)
         for _ in 0..<600 where store.extracting { try await Task.sleep(nanoseconds:100_000_000) }
         guard !store.extracting else { fatalError("model timed out") }

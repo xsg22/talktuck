@@ -1720,7 +1720,7 @@ final class AppState: ObservableObject {
             transcriptionRecordingID = nil
             transcriptionDiagnosticStart = nil
             if history.first(where: { $0.id == id })?.status != .failed { queueDiagnosticIDs.removeValue(forKey: id) }
-            if textCommitted, let completed = try? library.load(id) { hotwords.extract(from: completed.text) }
+            if textCommitted, let completed = try? library.load(id) { hotwords.extractIfEnabled(from: completed.text, title: completed.title, currentID: completed.id) }
             startNextQueuedTranscription()
         }
     }
@@ -2272,7 +2272,7 @@ final class AppState: ObservableObject {
                 let snapshot=try await session.finish(totalFrames:frames)
                 try applyProgressive(snapshot,complete:true)
                 status="转录完成 · 分批定稿已保存，仅补齐尾段";transcriptPhase = .completed
-                if let completed=history.first(where:{$0.id==id}) { hotwords.extract(from:completed.text) }
+                if let completed=history.first(where:{$0.id==id}) { hotwords.extractIfEnabled(from:completed.text, title:completed.title, currentID:completed.id) }
                 succeeded=true
             } catch {
                 status="已完成的定稿和原音已保存，剩余片段可重试"
@@ -2469,7 +2469,7 @@ final class AppState: ObservableObject {
               record.pendingAudioFiles.isEmpty else { return }
         record.status = .completed
         record.speakerAnalysisStatus = continuousSegments.contains(where: { $0.status == "partial" || $0.status == "failed" }) ? .partial : .completed
-        do { try update(record); status = "持续录音已保存，全部片段处理完成"; hotwords.extract(from: record.text) }
+        do { try update(record); status = "持续录音已保存，全部片段处理完成"; hotwords.extractIfEnabled(from: record.text, title: record.title, currentID: record.id) }
         catch { self.error = "保存持续录音完成状态失败：\(error.localizedDescription)" }
     }
 
