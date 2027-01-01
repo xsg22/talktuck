@@ -1168,7 +1168,7 @@ do {
           speaker rename UUID SPEAKER_ID 姓名 [--merge-into TARGET] | speaker merge UUID SOURCE TARGET
           hotwords list | hotwords add 词1 词2... | hotwords remove 词
           clip UUID [--paragraph UUID | --part N --start 秒 --end 秒] --output /绝对路径/片段.m4a [--timeout 秒]
-          deliver UUID --to feishu_minutes|feishu_doc|dingtalk_doc|notion_doc [--wait] [--timeout 秒]
+          deliver UUID --to feishu_minutes|feishu_doc|dingtalk_doc|wecom_doc|notion_doc [--wait] [--timeout 秒]
           control ACTION [--launch] | mcp
         可选 --root 指定 AgentData 目录。--launch 仅用于 start_recording 和 import，且只支持本 App 默认资料目录。
         """)

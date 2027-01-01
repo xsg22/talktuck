@@ -47,6 +47,8 @@ value = json.load(open(sys.argv[1]))
 assert value['schemaVersion'] == 1 and value['appVersion'] == sys.argv[2]
 assert value['skill']['files']['SKILL.md'] and json.loads(value['skill']['files']['references/connection.json'])['cliPath']
 PY
+    [[ -x "$bundle/Contents/Resources/Integrations/wecom-cli" ]]
+    [[ -f "$bundle/Contents/Resources/Licenses/wecom-cli.txt" ]]
     [[ -x "$bundle/Contents/Resources/Engine/ASR/qwen-asr" ]]
     [[ -x "$bundle/Contents/Resources/Engine/ASR/paraformer-live" ]]
     # PyInstaller 的内置 Python 可能是 framework，也可能是独立的 libpython3.12.dylib；
@@ -62,6 +64,11 @@ PY
 }
 
 verify_app "$appBundle"
+if [[ "${TALKTUCK_SKIP_MANIFEST_VERIFY:-0}" != 1 ]]; then
+    manifestPath="$PWD/dist/TalkTuck-${releaseVersion}-manifest.json"
+    [[ -f "$manifestPath" ]] || { print -u2 "缺少更新清单：$manifestPath"; exit 1; }
+    python3 Scripts/update-delta.py verify --app "$appBundle" --manifest "$manifestPath"
+fi
 (cd dist && shasum -c "TalkTuck-${releaseVersion}-arm64.dmg.sha256" && shasum -c "TalkTuck-${releaseVersion}-arm64.pkg.sha256")
 hdiutil verify "$imagePath"
 mkdir "$mountPath"

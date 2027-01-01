@@ -9,19 +9,20 @@ import OSLog
 typealias Transcript = MeetingRecord
 
 enum PersonalDestination: String, CaseIterable, Identifiable {
-    case dingtalk = "钉钉文档", feishu = "飞书文档", notion = "Notion"
+    case dingtalk = "钉钉文档", feishu = "飞书文档", wecom = "企业微信文档", notion = "Notion"
     var id: String { rawValue }
 }
 
 /// 连接器「导出」页的分节：飞书文档与飞书妙记分开配置，妙记不参与文字同步。
 enum ConnectorExportSection: String, CaseIterable, Identifiable {
-    case dingtalkDocs, feishuDocs, feishuMinutes, notion
+    case dingtalkDocs, feishuDocs, feishuMinutes, wecomDocs, notion
     var id: String { rawValue }
     var title: String {
         switch self {
         case .dingtalkDocs: return L10n.text("钉钉文档")
         case .feishuDocs: return L10n.text("飞书文档")
         case .feishuMinutes: return L10n.text("飞书妙记")
+        case .wecomDocs: return L10n.text("企业微信文档")
         case .notion: return L10n.text("Notion")
         }
     }
@@ -29,6 +30,7 @@ enum ConnectorExportSection: String, CaseIterable, Identifiable {
         switch self {
         case .dingtalkDocs: return .dingtalk
         case .feishuDocs: return .feishu
+        case .wecomDocs: return .wecom
         case .notion: return .notion
         case .feishuMinutes: return nil
         }
@@ -37,6 +39,7 @@ enum ConnectorExportSection: String, CaseIterable, Identifiable {
         switch destination {
         case .dingtalk: self = .dingtalkDocs
         case .feishu: self = .feishuDocs
+        case .wecom: self = .wecomDocs
         case .notion: self = .notion
         }
     }
@@ -261,6 +264,7 @@ final class AppState: ObservableObject {
     let dingTalkAccount: DingTalkAccountConnection
     let notionAccount: NotionAccountConnection
     let feishuAccount: FeishuAccountConnection
+    let weComAccount: WeComAccountConnection
     let cloudAccount: TalkTuckAccountStore
     /// 已配对 iPhone 同步来的每日回顾；未配对时不读取（见 `syncediPhoneReview(for:)`）。
     let dailyReviews: SyncedDailyReviews
@@ -283,6 +287,7 @@ final class AppState: ObservableObject {
     private var syncBacklogTimer: Task<Void, Never>?
     let dingTalk: MCPConnectionStore
     let feishu: MCPConnectionStore
+    let weCom: MCPConnectionStore
     let notion: MCPConnectionStore
     private let captureStarter: @MainActor (MeetingRecorder, MeetingCaptureRequest) async throws -> Void
     private let recorder: MeetingRecorder
@@ -374,7 +379,7 @@ final class AppState: ObservableObject {
         return selectionIndex.map { history[$0] }
     }
     var syncStore: MCPConnectionStore {
-        switch syncDestination { case .dingtalk: return dingTalk; case .feishu: return feishu; case .notion: return notion }
+        switch syncDestination { case .dingtalk: return dingTalk; case .feishu: return feishu; case .wecom: return weCom; case .notion: return notion }
     }
     func selectConnectorExportSection(_ section: ConnectorExportSection) {
         connectorExportSection = section
@@ -458,6 +463,7 @@ final class AppState: ObservableObject {
             switch destination {
             case .dingtalk: return dingTalkAccount.connected
             case .feishu: return feishuAccount.connected
+            case .wecom: return weComAccount.connected
             case .notion: return notionAccount.connected
             }
         }
@@ -490,6 +496,7 @@ final class AppState: ObservableObject {
 
     init(storageURL: URL? = nil, connectionNamespace: String = "", speechModelStore: ASRModelStore? = nil,
          dingTalkConnection: DingTalkAccountConnection? = nil, feishuConnection: FeishuAccountConnection? = nil,
+         weComConnection: WeComAccountConnection? = nil,
          notionConnection: NotionAccountConnection? = nil, recorder: MeetingRecorder? = nil,
          cloudAccount: TalkTuckAccountStore? = nil,
          runtimeProbe: @escaping @Sendable () -> String? = { ASRResources.qwenRuntimeIssue },
@@ -523,10 +530,12 @@ final class AppState: ObservableObject {
         speechModels = speechModelStore ?? ASRModelStore()
         dingTalk = MCPConnectionStore(namespace: connectionNamespace + "dingtalk")
         feishu = MCPConnectionStore(namespace: connectionNamespace + "feishu")
+        weCom = MCPConnectionStore(namespace: connectionNamespace + "wecom")
         notion = MCPConnectionStore(namespace: connectionNamespace + "notion")
         dingTalkAccount = dingTalkConnection ?? DingTalkAccountConnection()
         notionAccount = notionConnection ?? NotionAccountConnection(store: notion)
         feishuAccount = feishuConnection ?? FeishuAccountConnection()
+        weComAccount = weComConnection ?? WeComAccountConnection()
         if storageURL == nil {
             LiveRefinementCache.discardLegacyOverride()
             liveRefinementCacheReady = (try? LiveRefinementCache.prepare()) != nil
@@ -547,7 +556,11 @@ final class AppState: ObservableObject {
             self?.syncStatus = message
             self?.status = message
         }
-        for changes in [dingTalkAccount.objectWillChange, notionAccount.objectWillChange, feishuAccount.objectWillChange] {
+        weComAccount.onProgress = { [weak self] message in
+            self?.syncStatus = message
+            self?.status = message
+        }
+        for changes in [dingTalkAccount.objectWillChange, notionAccount.objectWillChange, feishuAccount.objectWillChange, weComAccount.objectWillChange] {
             changes.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &accountSubscriptions)
         }
         if dingTalk.configuration.name == "个人工作区" { dingTalk.configuration.name = "个人钉钉" }
@@ -677,9 +690,11 @@ final class AppState: ObservableObject {
             guard let self else { return }
             let ding = Task { await self.dingTalkAccount.restore() }
             let feishu = Task { await self.feishuAccount.checkMinutesSetup() }
+            let wecom = Task { await self.weComAccount.restore() }
             let notion = Task { await self.notionAccount.restore() }
             _ = await ding.value
             _ = await feishu.value
+            _ = await wecom.value
             _ = await notion.value
             self.connectorStatusTask = nil
         }
@@ -1372,7 +1387,8 @@ final class AppState: ObservableObject {
         do { destination = try library.importDestination(for: record.id, source: destinationSource) }
         catch {
             UsageAnalytics.shared.record("feature_error", ["feature": "import_audio", "reason": "storage_failed"])
-            reportRecoverableError("导入失败：\(error.localizedDescription)") { [weak self] in self?.useAudio(url, enqueueIfIdle: shouldEnqueue) }; return
+            reportRecoverableError("导入失败：\(error.localizedDescription)") { [weak self] in self?.useAudio(url, enqueueIfIdle: shouldEnqueue) }
+            return
         }
         let securityScoped = url.startAccessingSecurityScopedResource()
         let predecessor = importTail
@@ -3003,6 +3019,7 @@ final class AppState: ObservableObject {
                 case .dingtalk: receipt = try await dingTalkAccount.sync(title: meetingTitle, text: content)
                 case .notion: receipt = try await notionAccount.sync(title: meetingTitle, text: content)
                 case .feishu: receipt = try await feishuAccount.sync(title: meetingTitle, text: content)
+                case .wecom: receipt = try await weComAccount.sync(title: meetingTitle, text: content)
                 }
                 remoteURL = receipt.remoteURL
                 syncStatus = receipt.warning == nil ? "已同步到\(destination.rawValue)" : "已创建文档，内容待核对"
@@ -3202,7 +3219,7 @@ final class AppState: ObservableObject {
 
     /// 等待真正的取消处理收尾，避免退出时留下推理子进程或未保存的正文。
     func cancelTranscriptionAndSaveForQuit() async -> Bool {
-        guard importingAudioCount == 0, !recording, !preparing, !recoveryBusy, !syncing, !minutesExporting, !dingTalkAccount.busy, !notionAccount.busy, !feishuAccount.busy else { return false }
+        guard importingAudioCount == 0, !recording, !preparing, !recoveryBusy, !syncing, !minutesExporting, !dingTalkAccount.busy, !notionAccount.busy, !feishuAccount.busy, !weComAccount.busy else { return false }
         quitting = true
         defer { quitting = false }
         let pending = task
@@ -3223,7 +3240,7 @@ final class AppState: ObservableObject {
     func prepareToQuit() -> Bool {
         if quitting || quitPromptVisible { return false }
         let activity = QuitActivity.resolve(recording: recording, preparing: preparing, importing: importingAudioCount > 0, transcribing: busy || continuousWorker != nil, recovering: recoveryBusy,
-            externalTask: syncing || minutesExporting || dingTalkAccount.busy || notionAccount.busy || feishuAccount.busy)
+            externalTask: syncing || minutesExporting || dingTalkAccount.busy || notionAccount.busy || feishuAccount.busy || weComAccount.busy)
         if activity == .idle { stopPlayback(); return saveBeforeQuit() }
         quitPromptVisible = true
         showRecordingWindow()

@@ -51,6 +51,7 @@ tag="v${version}-preview.${build}"
 notes="Docs/releases/${version}-preview-${build}.md"
 pkg="TalkTuck-${version}-arm64.pkg"
 dmg="TalkTuck-${version}-arm64.dmg"
+manifest="TalkTuck-${version}-manifest.json"
 
 command -v gh >/dev/null || fail '找不到 gh CLI，无法发布 GitHub Release'
 gh auth status >/dev/null 2>&1 || fail 'gh 尚未登录，请先完成 GitHub 认证'
@@ -89,7 +90,7 @@ fi
 # release.zsh 要求 python3 为 3.12；上面的 PATH 已切到独立 3.12。
 zsh Scripts/release.zsh --candidate
 
-for artifact in "dist/${dmg}" "dist/${dmg}.sha256" "dist/${pkg}" "dist/${pkg}.sha256"; do
+for artifact in "dist/${dmg}" "dist/${dmg}.sha256" "dist/${pkg}" "dist/${pkg}.sha256" "dist/${manifest}"; do
     [[ -s "$artifact" ]] || fail "构建产物缺失：$artifact"
 done
 (cd dist && shasum -a 256 -c "${dmg}.sha256" && shasum -a 256 -c "${pkg}.sha256") || fail '安装包校验文件不匹配'
@@ -119,6 +120,7 @@ fi
 gh release create "$tag" \
     "dist/${dmg}" "dist/${dmg}.sha256" \
     "dist/${pkg}" "dist/${pkg}.sha256" \
+    "dist/${manifest}" \
     --repo "$repo" \
     --title "TalkTuck ${version}（${build}）Mac 预览版" \
     --notes-file "$notes" \
@@ -138,6 +140,40 @@ print(f"GitHub Release 已发布：{report['url']}")
 print('资产：' + '、'.join(sorted(expected)))
 PY
 rm -f /tmp/talktuck-release-preview.$$.json
+
+# 增量更新包以线上当前版本为基准；没有上一版、体积过大或生成失败时只发布全量资产。
+app="${TALKTUCK_BUILD_APP_PATH:-$PWD/.build/release-${version//./}/TalkTuck.app}"
+zsh Scripts/prepare-update-delta.zsh --app "$app" --dist dist || fail '准备增量更新包失败'
+delta_count=0
+for delta in dist/TalkTuck-${version}-delta-*.zip(N); do
+    [[ -f "$delta" ]] || continue
+    delta_file="${delta:t}"
+    gh release upload "$tag" "$delta" "${delta}.sha256" --repo "$repo" || fail "上传增量更新包失败：${delta_file}"
+    delta_count=$((delta_count + 1))
+done
+if (( delta_count > 0 )); then
+    gh release view "$tag" --repo "$repo" --json assets > /tmp/talktuck-release-preview.$$.json
+    python3 - /tmp/talktuck-release-preview.$$.json "$version" <<'PY'
+import hashlib, json, os, sys
+report = json.load(open(sys.argv[1]))
+version = sys.argv[2]
+assets = {item['name']: item for item in report['assets']}
+prefix = f'TalkTuck-{version}-delta-'
+found = 0
+for name, asset in assets.items():
+    if name.startswith(prefix) and name.endswith('.zip'):
+        sha_name = name + '.sha256'
+        assert sha_name in assets, f'missing {sha_name}'
+        local = os.path.join('dist', name)
+        digest = hashlib.sha256(open(local, 'rb').read()).hexdigest()
+        assert asset['size'] == os.path.getsize(local), f'size mismatch: {name}'
+        assert asset.get('digest') == 'sha256:' + digest, f'digest mismatch: {name}'
+        found += 1
+        print(f'增量包已上传：{name}（{asset["size"]} 字节）')
+assert found > 0, 'delta archive missing from release assets'
+PY
+    rm -f /tmp/talktuck-release-preview.$$.json
+fi
 
 print "预览版发布完成：${tag}"
 print "  DMG SHA-256: $(cut -d' ' -f1 "dist/${dmg}.sha256")"

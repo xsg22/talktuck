@@ -140,7 +140,7 @@ talktuck deliver <recordingId> --to feishu_minutes
 talktuck deliver <recordingId> --to feishu_doc --wait --timeout 300
 ```
 
-目标为 `feishu_minutes`、`feishu_doc`、`dingtalk_doc`、`notion_doc`。只在用户明确要求交付且对应账号已在 TalkTuck 连接时使用；需要定稿正文，飞书妙记还需要可用音频。失败原因包括 `transcript_not_ready`、`connector_not_connected`、`connector_permission_required`、`no_audio`、`preflight_failed`、`delivery_failed`、`app_busy`。不带 `--wait` 时返回 `commandId`，之后用 `talktuck result <commandId>` 查询；如实报告回执、链接或错误，交付不会删除本地录音。
+目标为 `feishu_minutes`、`feishu_doc`、`dingtalk_doc`、`wecom_doc`、`notion_doc`。只在用户明确要求交付且对应账号已在 TalkTuck 连接时使用；需要定稿正文，飞书妙记还需要可用音频。失败原因包括 `transcript_not_ready`、`connector_not_connected`、`connector_permission_required`、`no_audio`、`preflight_failed`、`delivery_failed`、`app_busy`。不带 `--wait` 时返回 `commandId`，之后用 `talktuck result <commandId>` 查询；如实报告回执、链接或错误，交付不会删除本地录音。
 
 ## 录音控制
 

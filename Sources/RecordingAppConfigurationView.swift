@@ -91,6 +91,7 @@ struct RecordingAppConfigurationView: View {
     @ObservedObject private var appAppearance = AppAppearance.shared
     @ObservedObject var state: AppState
     @ObservedObject private var updates = UpdateChecker.shared
+    @ObservedObject private var updater = AppUpdater.shared
     @State private var section = "recording"
     @State private var newHotword = ""
     @State private var editingCandidateID: UUID?
@@ -453,7 +454,7 @@ struct RecordingAppConfigurationView: View {
                 Text(L10n.text("原始音频和历史内容保留在本机。卸载应用不会自动删除资料。"))
                     .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
             }
-            Text(L10n.text("让 AI 助手读取文字或把转录同步到钉钉文档、飞书文档、飞书妙记或 Notion，请在侧栏打开「连接器」。"))
+            Text(L10n.text("让 AI 助手读取文字或把转录同步到钉钉文档、飞书文档、飞书妙记、企业微信文档或 Notion，请在侧栏打开「连接器」。"))
                 .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -504,15 +505,77 @@ struct RecordingAppConfigurationView: View {
                         .disabled(updates.status == .checking)
                 }
                 if let release = updates.available {
-                    HStack {
-                        Button(L10n.text("下载新版本")) { NSWorkspace.shared.open(release.downloadURL) }
-                        Button(L10n.text("查看版本说明")) { NSWorkspace.shared.open(release.pageURL) }.buttonStyle(.link)
-                    }
+                    updateActions(release)
                 }
                 if updates.status == .checking { ProgressView().controlSize(.small) }
             }
             TalkTuckInfo(text: L10n.text("检查更新只读取公开的发布信息，不上传任何内容。"))
         }
+    }
+
+    @ViewBuilder
+    private func updateActions(_ release: UpdateChecker.AvailableRelease) -> some View {
+        if let mode = AppUpdater.preferredMode(for: release) {
+            VStack(alignment: .leading, spacing: 8) {
+                switch updater.phase {
+                case .downloading(let progress, let received, let total):
+                    updateProgressRow(L10n.format("正在下载更新 {0}%", "\(Int((progress * 100).rounded()))"),
+                                      progress: progress, detail: updateByteDetail(received: received, total: total))
+                case .preparing: updateProgressRow(L10n.text("正在准备更新…"), progress: nil, detail: nil)
+                case .verifying: updateProgressRow(L10n.text("正在校验更新…"), progress: nil, detail: nil)
+                case .applying: updateProgressRow(L10n.text("正在安装更新…"), progress: nil, detail: nil)
+                case .readyToRelaunch: updateProgressRow(L10n.text("更新已就绪，正在重新启动…"), progress: nil, detail: nil)
+                case .idle, .failed:
+                    if case .failed(let message) = updater.phase {
+                        Text(L10n.format("更新失败：{0}", message)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.warning)
+                    }
+                    HStack(spacing: 12) {
+                        Button(updateButtonTitle(mode: mode, bytes: updateDownloadBytes(mode: mode, release: release))) { updater.start(release) }
+                        Button(L10n.text("查看版本说明")) { NSWorkspace.shared.open(release.pageURL) }.buttonStyle(.link)
+                        if case .failed = updater.phase {
+                            Button(L10n.text("手动下载")) { NSWorkspace.shared.open(release.downloadURL) }.buttonStyle(.link)
+                        }
+                    }
+                }
+            }
+        } else {
+            HStack(spacing: 12) {
+                Button(L10n.text("下载新版本")) { NSWorkspace.shared.open(release.downloadURL) }
+                Button(L10n.text("查看版本说明")) { NSWorkspace.shared.open(release.pageURL) }.buttonStyle(.link)
+            }
+        }
+    }
+
+    private func updateDownloadBytes(mode: AppUpdater.Mode, release: UpdateChecker.AvailableRelease) -> Int64 {
+        switch mode {
+        case .delta: return release.delta?.package.size ?? 0
+        case .full: return release.full?.size ?? 0
+        }
+    }
+
+    private func updateButtonTitle(mode: AppUpdater.Mode, bytes: Int64) -> String {
+        let megabytes = max(1, Int((Double(bytes) / 1_048_576).rounded()))
+        return mode == .delta
+            ? L10n.format("增量更新（约 {0} MB）", "\(megabytes)")
+            : L10n.format("完整更新（约 {0} MB）", "\(megabytes)")
+    }
+
+    private func updateProgressRow(_ title: String, progress: Double?, detail: String?) -> some View {
+        HStack(spacing: 10) {
+            if let progress {
+                ProgressView(value: progress).frame(width: 160)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            Text(title).font(AppTypography.secondary)
+            if let detail { Text(detail).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted) }
+        }
+    }
+
+    private func updateByteDetail(received: Int64, total: Int64) -> String {
+        let receivedText = ByteCountFormatter.string(fromByteCount: received, countStyle: .file)
+        let totalText = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+        return "\(receivedText) / \(totalText)"
     }
 
     private var updateStatusText: String {

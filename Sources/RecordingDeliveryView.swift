@@ -174,6 +174,7 @@ struct RecordingDeliveryView: View {
         switch destination {
         case .dingtalk: ready = state.dingTalkAccount.connected
         case .feishu: ready = state.feishuAccount.connected
+        case .wecom: ready = state.weComAccount.connected
         case .notion: ready = state.notionAccount.connected
         }
         if ready {

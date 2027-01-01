@@ -80,7 +80,7 @@ Only modify the library when the user explicitly asks; these actions change the 
 
 ## External delivery
 
-- CLI: `deliver RECORDING_UUID --to feishu_minutes|feishu_doc|dingtalk_doc|notion_doc [--wait] [--timeout 秒]`
+- CLI: `deliver RECORDING_UUID --to feishu_minutes|feishu_doc|dingtalk_doc|wecom_doc|notion_doc [--wait] [--timeout 秒]`
 - MCP: `deliver_recording` with `id`, `target`, optional `wait` (default false), `timeoutSeconds`.
 - Only deliver when the user explicitly asks and the target account is already connected in TalkTuck. Delivery requires a ready final transcript and available audio for `feishu_minutes`; errors include `transcript_not_ready`, `connector_not_connected`, `connector_permission_required`, `no_audio`, `preflight_failed`, `delivery_failed`, `app_busy`. Without `wait`, the call returns a `commandId`; poll `result COMMAND_ID` / `get_command_result` or re-call with `wait: true`. Report the returned receipt/remote URL or failure honestly; delivery never deletes local recordings.
 

@@ -282,7 +282,7 @@ struct TalkTuckClipRequest: Codable, Equatable {
 }
 
 struct TalkTuckDeliverRequest: Codable, Equatable {
-    static let targets = ["feishu_minutes", "feishu_doc", "dingtalk_doc", "notion_doc"]
+    static let targets = ["feishu_minutes", "feishu_doc", "dingtalk_doc", "wecom_doc", "notion_doc"]
     var recordingID: UUID
     var target: String
 

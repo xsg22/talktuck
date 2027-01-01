@@ -25,7 +25,7 @@ struct ConnectorsView: View {
     @State private var copied = false
 
     private var connectedDestinations: Int {
-        [state.dingTalkAccount.connected, state.feishuAccount.connected, state.feishuAccount.minutesReady, state.notionAccount.connected].filter { $0 }.count
+        [state.dingTalkAccount.connected, state.feishuAccount.connected, state.feishuAccount.minutesReady, state.weComAccount.connected, state.notionAccount.connected].filter { $0 }.count
     }
 
     var body: some View {
@@ -122,10 +122,17 @@ struct ConnectorsView: View {
 
     // MARK: 导出
 
+    private var exportSectionLead: String {
+        if state.connectorExportSection == .feishuMinutes {
+            return L10n.text("飞书妙记用于把原始录音上传到飞书云空间并生成妙记，只在你点击后上传。")
+        }
+        return L10n.text("文字同步支持钉钉文档、飞书文档、企业微信文档和 Notion。")
+    }
+
     @ViewBuilder private var exportContent: some View {
         TalkTuckCard(quiet: true, spacing: 12) {
             Text(L10n.text("选择导出目标")).font(AppTypography.heading)
-            Text(L10n.text("文字同步支持钉钉文档、飞书文档和 Notion；飞书妙记用于把原始录音上传到飞书云空间并生成妙记，两者分开配置。"))
+            Text(exportSectionLead)
                 .font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
             TalkTuckSegmentedPicker(items: ConnectorExportSection.allCases.map { ($0.title, $0) },
                 selection: Binding(get: { state.connectorExportSection }, set: { state.selectConnectorExportSection($0) }))

@@ -235,7 +235,7 @@ final class AgentDataPublisher {
     speakers[].named 为 true 表示已由声纹或用户改名得到真实姓名，false 为“发言人 N”等占位标签。appliedOptions 记录本次实际应用的语言、热词数量与领域背景。importInfo 包含原始文件名、媒体类型、内容指纹 contentHash、字节数，以及可选的 sourceURL/externalID。
     import 会复制文件到本机录音库并排队转写，绝不修改或删除源文件；相同 contentHash 或 externalID 已入库时直接返回既有录音，除非 force=true。可用 title、group（分组名或 UUID）、sourceURL、externalID 归档导入；视频会先抽取音轨。导入需要 TalkTuck 正在运行（--launch 可冷启动已安装 App 的默认资料目录），模型未下载时任务停留在 queued。
     jobs 列出未完成任务、失败/中断任务与排队命令；jobs wait 批量等待终态；jobs cancel 只能取消 queued 任务；jobs retry 重试 failed/interrupted 或尚无正文的 recorded 录音。
-    organization 包含分组及独立 revision；group create/rename/delete、move、rename、speaker rename/merge 通过 organize 命令修改，分类变化发出 metadata 事件，转录 revision/contentDigest 保持不变。hotwords list/add/remove 管理个人热词；add 整批校验并去重。clip 从段落 ID 或 audioPart+本地起止秒数导出新 M4A，输出文件必须不存在且不修改原录音。deliver 把已定稿录音交付到用户已连接的 feishu_minutes、feishu_doc、dingtalk_doc、notion_doc；不改变本地录音。
+    organization 包含分组及独立 revision；group create/rename/delete、move、rename、speaker rename/merge 通过 organize 命令修改，分类变化发出 metadata 事件，转录 revision/contentDigest 保持不变。hotwords list/add/remove 管理个人热词；add 整批校验并去重。clip 从段落 ID 或 audioPart+本地起止秒数导出新 M4A，输出文件必须不存在且不修改原录音。deliver 把已定稿录音交付到用户已连接的 feishu_minutes、feishu_doc、dingtalk_doc、wecom_doc、notion_doc；不改变本地录音。
     transcriptionReady 表示完整正文已保存，ready 还要求分人不处于 processing；分人 failed/partial/cancelled 时文字仍可使用。
     events.json 最多保留 2000 条，changes 的 resyncRequired=true 时请重新 list。删除事件不包含原文。
     音频以本机绝对路径引用，不复制；available 在发布时检查，实际读取前需再次确认。不要修改内部 Meetings 目录。

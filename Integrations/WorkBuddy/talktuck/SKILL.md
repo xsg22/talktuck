@@ -94,7 +94,7 @@ author: TalkTuck
 
 ## 对外交付
 
-- `<talktuck> deliver RECORDING_UUID --to feishu_minutes|feishu_doc|dingtalk_doc|notion_doc [--wait] [--timeout 秒]`
+- `<talktuck> deliver RECORDING_UUID --to feishu_minutes|feishu_doc|dingtalk_doc|wecom_doc|notion_doc [--wait] [--timeout 秒]`
 - 只在用户明确要求交付且目标账号已在 TalkTuck 连接时使用。交付需要定稿正文，`feishu_minutes` 还需要可用音频；失败原因包括 `transcript_not_ready`、`connector_not_connected`、`connector_permission_required`、`no_audio`、`preflight_failed`、`delivery_failed`、`app_busy`。
 - 不带 `--wait` 时返回 `commandId`，之后用 `result COMMAND_ID` 查询结果，或带 `--wait` 等待。如实报告返回的回执/链接或错误；交付不会删除本地录音。
 

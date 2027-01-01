@@ -81,12 +81,17 @@ jobs:
           python3 Scripts/test-recording-entry.py
           python3 Scripts/test-ui-contracts.py
           python3 Scripts/test-agent-setup.py
+          python3 Scripts/test-update-delta.py
+          python3 Scripts/test-qiniu-release.py
           zsh Scripts/test-service-namespace.zsh
           zsh Scripts/test-library-management.zsh
       - name: Build and sign application packages
         run: |
           ASR_BUILD_PYTHON="$(command -v python3)" TALKTUCK_STAGE_ONLY=1 TALKTUCK_BUILD_APP_PATH="$PWD/.build/local/TalkTuck.app" \
             zsh Scripts/build.zsh
+      - name: Prepare incremental update archive
+        run: |
+          zsh Scripts/prepare-update-delta.zsh --app "$PWD/.build/local/TalkTuck.app" --dist dist
       - name: Verify release assets
         run: |
           .tools/asr-venv/bin/python Tests/recording_stream_smoke.py
@@ -99,6 +104,9 @@ jobs:
             dist/TalkTuck-${{ steps.version.outputs.version }}-arm64.dmg.sha256
             dist/TalkTuck-${{ steps.version.outputs.version }}-arm64.pkg
             dist/TalkTuck-${{ steps.version.outputs.version }}-arm64.pkg.sha256
+            dist/TalkTuck-${{ steps.version.outputs.version }}-manifest.json
+            dist/TalkTuck-${{ steps.version.outputs.version }}-delta-*.zip
+            dist/TalkTuck-${{ steps.version.outputs.version }}-delta-*.zip.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -118,6 +126,11 @@ jobs:
         run: |
           (cd dist && sha256sum -c TalkTuck-${{ needs.build.outputs.version }}-arm64.dmg.sha256)
           (cd dist && sha256sum -c TalkTuck-${{ needs.build.outputs.version }}-arm64.pkg.sha256)
+          test -s dist/TalkTuck-${{ needs.build.outputs.version }}-manifest.json
+          shopt -s nullglob
+          for archive in dist/TalkTuck-${{ needs.build.outputs.version }}-delta-*.zip; do
+            (cd dist && sha256sum -c "$(basename "$archive").sha256")
+          done
       - name: Publish GitHub prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -137,13 +150,40 @@ jobs:
           Both packages passed the repository's regression and build checks. SHA-256 files are attached for download verification.
           EOF
           fi
+          shopt -s nullglob
+          assets=(
+            dist/TalkTuck-${{ needs.build.outputs.version }}-arm64.dmg
+            dist/TalkTuck-${{ needs.build.outputs.version }}-arm64.dmg.sha256
+            dist/TalkTuck-${{ needs.build.outputs.version }}-arm64.pkg
+            dist/TalkTuck-${{ needs.build.outputs.version }}-arm64.pkg.sha256
+            dist/TalkTuck-${{ needs.build.outputs.version }}-manifest.json
+          )
+          for archive in dist/TalkTuck-${{ needs.build.outputs.version }}-delta-*.zip dist/TalkTuck-${{ needs.build.outputs.version }}-delta-*.zip.sha256; do
+            assets+=("$archive")
+          done
           gh release create "$RELEASE_TAG" \
-            dist/TalkTuck-${{ needs.build.outputs.version }}-arm64.dmg \
-            dist/TalkTuck-${{ needs.build.outputs.version }}-arm64.dmg.sha256 \
-            dist/TalkTuck-${{ needs.build.outputs.version }}-arm64.pkg \
-            dist/TalkTuck-${{ needs.build.outputs.version }}-arm64.pkg.sha256 \
+            "${assets[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "TalkTuck $RELEASE_VERSION · $([[ "$GITHUB_EVENT_NAME" == push ]] && echo 功能验证版 || echo 预发布)" \
             --notes-file release-notes.md \
             --prerelease
+      - name: Mirror release assets to Qiniu CDN
+        continue-on-error: true
+        env:
+          TALKTUCK_QINIU_ACCESS_KEY: ${{ secrets.TALKTUCK_QINIU_ACCESS_KEY }}
+          TALKTUCK_QINIU_SECRET_KEY: ${{ secrets.TALKTUCK_QINIU_SECRET_KEY }}
+          TALKTUCK_QINIU_BUCKET: talktuck-releases
+          TALKTUCK_QINIU_CDN_BASE: https://dl.talktuck.tech
+          TALKTUCK_QINIU_UPLOAD_URL: https://up.qiniup.com
+          TALKTUCK_QINIU_PREFIX: releases
+          TALKTUCK_GITHUB_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+        run: |
+          if [[ -z "$TALKTUCK_QINIU_ACCESS_KEY" || -z "$TALKTUCK_QINIU_SECRET_KEY" ]]; then
+            echo "未配置 TALKTUCK_QINIU_ACCESS_KEY / TALKTUCK_QINIU_SECRET_KEY，跳过七牛 CDN 镜像。"
+            exit 0
+          fi
+          sleep 2
+          python3 Scripts/qiniu-release.py upload --tag "$RELEASE_TAG" --dist dist --out qiniu-urls.json

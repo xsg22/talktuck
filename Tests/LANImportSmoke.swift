@@ -283,7 +283,8 @@ import AVFoundation
         let suiteDefaults = UserDefaults(suiteName: suiteName)!
         defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
         let preferences = LANSyncPreferences(defaults: suiteDefaults)
-        precondition(preferences.receiveEnabled && preferences.receiveSummaries && preferences.receiveHighlightsAndPhotos && preferences.receiveDailyReviews)
+        precondition(preferences.receiveEnabled && preferences.receiveRecordings && preferences.receiveSummaries && preferences.receiveHighlightsAndPhotos && preferences.receiveDailyReviews && preferences.receiveVoiceprints)
+        preferences.receiveRecordings = false
         preferences.receiveSummaries = false
         preferences.receiveHighlightsAndPhotos = false
         preferences.receiveDailyReviews = false
@@ -317,7 +318,7 @@ import AVFoundation
         precondition(restoredLocal.summary == "plain summary" && restoredLocal.recordingEvents.count == 2)
         // 重新打开 App 时读回本机偏好。
         let reloaded = LANSyncPreferences(defaults: suiteDefaults)
-        precondition(reloaded.receiveSummaries && reloaded.receiveHighlightsAndPhotos && !reloaded.receiveDailyReviews)
+        precondition(!reloaded.receiveRecordings && reloaded.receiveSummaries && reloaded.receiveHighlightsAndPhotos && !reloaded.receiveDailyReviews)
 
         print("LAN import checks passed")
     }

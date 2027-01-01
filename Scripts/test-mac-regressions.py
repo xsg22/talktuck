@@ -38,7 +38,7 @@ CORE = [
     ("mini", "MiniRecordingSmoke", True), ("recording-browsing", "RecordingBrowsingSmoke", True),
     ("capture-polish", "CapturePolishSmoke", True), ("live-recording", "LiveRecordingSmoke", False),
     ("cold-start", "AgentColdStartSmoke", True), ("lan-import", "LANImportSmoke", True),
-    ("sync-backlog", "SyncBacklogSmoke", True),
+    ("sync-backlog", "SyncBacklogSmoke", True), ("app-updater", "AppUpdaterSmoke", False), ("wecom-export", "WeComExportSmoke", True),
 ]
 EXTRA = [
     ("progressive-real", "ProgressiveRealPipelineSmoke", True),

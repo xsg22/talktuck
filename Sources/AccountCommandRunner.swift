@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum AccountCommandFailure: Error {
@@ -31,6 +32,15 @@ actor AccountCommandRunner {
         return try parse(raw.stdout)
     }
 
+    /// 读取只输出纯文本的官方 CLI 命令（例如企业微信 `auth show --status`）。
+    static func runText(executable: URL, arguments: [String], directory: URL? = nil, timeout: TimeInterval = 30) async throws -> (status: Int32, stdout: String, stderr: String) {
+        let raw = try await execute(executable: executable, arguments: arguments, input: nil, directory: directory, timeout: timeout)
+        guard raw.stdout.count < 16 * 1024 * 1024, raw.stderr.count < 2 * 1024 * 1024 else {
+            throw MCPError.message("账号服务响应过大。")
+        }
+        return (raw.status, String(decoding: raw.stdout, as: UTF8.self), String(decoding: raw.stderr, as: UTF8.self))
+    }
+
     /// 只读校验（如 `auth check`）在 scope 缺失时会以非零状态退出但返回完整 JSON；保留结果供调用方判断。
     static func runAllowingFailure(executable: URL, arguments: [String], timeout: TimeInterval = 30) async throws -> (status: Int32, json: [String: Any]?) {
         let raw = try await execute(executable: executable, arguments: arguments, input: nil, directory: nil, timeout: timeout)
@@ -58,7 +68,15 @@ actor AccountCommandRunner {
             process.standardInput = stdin
             try process.run()
             // 浏览器授权允许用户完成；超时只终止本次辅助进程，不清理其他客户端授权。
-            let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+            // 企业微信官方 CLI 会忽略 SIGTERM/SIGINT，SIGTERM 后仍未退出时补 SIGKILL。
+            let deadline = DispatchWorkItem {
+                guard process.isRunning else { return }
+                let pid = process.processIdentifier
+                process.terminate()
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+                    if process.isRunning { kill(pid, SIGKILL) }
+                }
+            }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
             process.waitUntilExit(); deadline.cancel()
             let stdoutSize = (try? stdoutURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0

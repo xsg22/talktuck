@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "${0:A:h:h}"
 
-mkdir -p .tools .vendor/dws .vendor/lark-cli
+mkdir -p .tools .vendor/dws .vendor/lark-cli .vendor/wecom-cli
 
 verify_sha256() {
     local expected="$1" file_path="$2"
@@ -46,6 +46,21 @@ if ! verify_sha256 "$lark_binary_sha" .vendor/lark-cli/lark-cli || [[ ! -f .vend
     verify_sha256 "$lark_binary_sha" .vendor/lark-cli/lark-cli.partial
     mv .vendor/lark-cli/lark-cli.partial .vendor/lark-cli/lark-cli
     chmod +x .vendor/lark-cli/lark-cli
+fi
+
+wecom_binary_sha='9cf61b1cae96dc4eb27d83321bcdad7c02fa56f94dc22b1789dbdddfe33f6d86'
+wecom_archive_sha='2c35b1e143c8e42d40d081ab095aa8d0e3ea23a8c6edc618eccfad05e405b99a'
+if ! verify_sha256 "$wecom_binary_sha" .vendor/wecom-cli/wecom-cli || [[ ! -f .vendor/wecom-cli/LICENSE ]]; then
+    if ! verify_sha256 "$wecom_archive_sha" .tools/wecom-cli-darwin-arm64-1.3.6.tgz; then
+        download 'https://registry.npmjs.org/@wecom/cli-darwin-arm64/-/cli-darwin-arm64-1.3.6.tgz' \
+            .tools/wecom-cli-darwin-arm64-1.3.6.tgz
+    fi
+    verify_sha256 "$wecom_archive_sha" .tools/wecom-cli-darwin-arm64-1.3.6.tgz
+    tar -xOzf .tools/wecom-cli-darwin-arm64-1.3.6.tgz package/bin/wecom-cli > .vendor/wecom-cli/wecom-cli.partial
+    tar -xOzf .tools/wecom-cli-darwin-arm64-1.3.6.tgz package/LICENSE > .vendor/wecom-cli/LICENSE
+    verify_sha256 "$wecom_binary_sha" .vendor/wecom-cli/wecom-cli.partial
+    mv .vendor/wecom-cli/wecom-cli.partial .vendor/wecom-cli/wecom-cli
+    chmod +x .vendor/wecom-cli/wecom-cli
 fi
 
 print '固定版本账号组件已校验。'

@@ -409,6 +409,12 @@ extension AppState {
                 syncing = true
                 defer { syncing = false }
                 receipt = try await dingTalkAccount.sync(title: title, text: markdown)
+            case "wecom_doc":
+                guard !syncing, !minutesExporting, !weComAccount.busy else { reject("app_busy", "当前有其他导出任务正在进行。", retryable: true); return }
+                guard weComAccount.connected else { reject("connector_not_connected", "请先在 TalkTuck 连接器里连接企业微信账号。"); return }
+                syncing = true
+                defer { syncing = false }
+                receipt = try await weComAccount.sync(title: title, text: markdown)
             case "notion_doc":
                 guard !syncing, !minutesExporting, !notionAccount.busy else { reject("app_busy", "当前有其他导出任务正在进行。", retryable: true); return }
                 guard notionAccount.connected else { reject("connector_not_connected", "请先在 TalkTuck 连接器里连接 Notion 账号。"); return }

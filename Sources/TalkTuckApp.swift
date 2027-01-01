@@ -140,6 +140,7 @@ struct MainView: View {
     @ObservedObject private var localModels = SharedModelStores.optionalModels
     @State private var windowWidth: CGFloat = 1440
     @ObservedObject private var updates = UpdateChecker.shared
+    @ObservedObject private var updater = AppUpdater.shared
     @State private var dismissedUpdateTag: String?
     init(state: AppState, initialFilter: String = "概览", initialUtility: String = "", initialSettingsSection: String = "recording", initialModelTab: String = "local", initialConnectorTab: String = "access", initialReview: Bool = false) {
         self.state = state
@@ -243,7 +244,15 @@ struct MainView: View {
                     }
                 }
             }
-            .task { await updates.checkIfDue() }
+            .task {
+                AppUpdater.shared.consumeRelaunchResult()
+                await updates.checkIfDue()
+            }
+            .alert(L10n.text("更新未完成"), isPresented: Binding(get: { updater.lastRelaunchFailure != nil }, set: { if !$0 { updater.dismissRelaunchFailure() } })) {
+                Button(L10n.text("好"), role: .cancel) {}
+            } message: {
+                Text(updater.lastRelaunchFailure ?? "")
+            }
             .onChange(of: analyticsPage, initial: true) { _, page in
                 UsageAnalytics.shared.record("page_view", ["page": page])
             }
@@ -752,10 +761,22 @@ struct MainView: View {
             Image(systemName: "arrow.down.circle.fill").font(.system(size: 16)).foregroundStyle(TalkTuckTheme.highlightInk)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.format("有新版本 {0} 可用。", release.displayVersion)).font(.system(size: 13, weight: .semibold))
-                Text(L10n.text("更新不会改动已有录音和资料。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                if let summary = updater.statusSummary, updater.targetTag == release.tag {
+                    Text(summary).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                } else if case .failed(let message) = updater.phase, updater.targetTag == release.tag {
+                    Text(L10n.format("更新失败：{0}", message)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.warning)
+                } else {
+                    Text(L10n.text("更新不会改动已有录音和资料。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                }
             }
             Spacer(minLength: 8)
-            Button(L10n.text("查看更新")) { NSWorkspace.shared.open(release.pageURL) }
+            if updater.isBusy && updater.targetTag == release.tag {
+                ProgressView().controlSize(.small)
+            } else if AppUpdater.preferredMode(for: release) != nil {
+                Button(L10n.text("立即更新")) { updater.start(release) }
+            } else {
+                Button(L10n.text("查看更新")) { NSWorkspace.shared.open(release.pageURL) }
+            }
             Button { dismissedUpdateTag = release.tag } label: {
                 Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
                     .frame(width: 22, height: 22).contentShape(Rectangle())
@@ -1225,11 +1246,11 @@ struct ConnectionsView: View {
         if state.connectorExportSection == .feishuDocs && state.feishuAccount.hasPendingAuthorization {
             return L10n.text("已有待处理授权时优先继续，不重复申请。重新申请前需确认旧申请已失效。")
         }
-        return L10n.text("只在你点击同步后发送选定文字；飞书妙记导出也只在你点击后上传原始录音，未点击时不会自动发送。")
+        return L10n.text("只在你点击同步后发送选定文字；未点击时不会自动发送。")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            TalkTuckPageHeader(title: L10n.text("第三方账号"), subtitle: L10n.text("连接钉钉文档、飞书文档、飞书妙记或 Notion，按需发送转录文字或导出原始录音。")) {
+            TalkTuckPageHeader(title: L10n.text("第三方账号"), subtitle: L10n.text("连接钉钉文档、飞书文档、飞书妙记、企业微信文档或 Notion，按需发送转录文字或导出原始录音。")) {
                 Button(L10n.text("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             TalkTuckSegmentedPicker(items: ConnectorExportSection.allCases.map { ($0.title, $0) },
@@ -1247,6 +1268,7 @@ struct ConnectionsView: View {
         switch section {
         case .dingtalkDocs: return 530
         case .feishuDocs, .notion: return 494
+        case .wecomDocs: return 660
         case .feishuMinutes: return 720
         }
     }
@@ -1302,6 +1324,7 @@ struct SyncReviewView: View {
         case .dingtalk: return state.dingTalkAccount.connected
         case .notion: return state.notionAccount.connected
         case .feishu: return state.feishuAccount.connected
+        case .wecom: return state.weComAccount.connected
         }
     }
 

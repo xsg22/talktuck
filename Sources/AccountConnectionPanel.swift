@@ -34,6 +34,7 @@ struct AccountConnectionPanel: View {
             case .notion: NotionConnectionCard(account: state.notionAccount, compact: compact)
             case .feishuDocs: FeishuConnectionCard(account: state.feishuAccount, compact: compact)
             case .feishuMinutes: FeishuMinutesConnectionCard(account: state.feishuAccount)
+            case .wecomDocs: WeComConnectionCard(account: state.weComAccount)
             } }
         }
     }
@@ -51,11 +52,11 @@ struct AccountConnectionPanel: View {
         }
     }
     private var connected: Bool {
-        switch state.syncDestination { case .dingtalk: return state.dingTalkAccount.connected; case .feishu: return state.feishuAccount.connected; case .notion: return state.notionAccount.connected }
+        switch state.syncDestination { case .dingtalk: return state.dingTalkAccount.connected; case .feishu: return state.feishuAccount.connected; case .wecom: return state.weComAccount.connected; case .notion: return state.notionAccount.connected }
     }
     private var identity: String {
         let value: String
-        switch state.syncDestination { case .dingtalk: value = state.dingTalkAccount.accountDisplay; case .feishu: value = state.feishuAccount.accountDisplay; case .notion: value = state.notionAccount.accountDisplay }
+        switch state.syncDestination { case .dingtalk: value = state.dingTalkAccount.accountDisplay; case .feishu: value = state.feishuAccount.accountDisplay; case .wecom: value = state.weComAccount.accountDisplay; case .notion: value = state.notionAccount.accountDisplay }
         return value.isEmpty ? "我的文档" : value
     }
 }
@@ -159,6 +160,132 @@ struct FeishuMinutesConnectionCard: View {
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading).font(AppTypography.body).buttonStyle(TalkTuckSecondaryButtonStyle())
             .background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(TalkTuckTheme.border, lineWidth: 1))
+    }
+}
+
+/// 企业微信文档连接卡片：连接只经历「生成二维码 → 企业微信扫码确认 → 自动校验」。
+struct WeComConnectionCard: View {
+    @ObservedObject private var appLanguage = AppLanguage.shared
+    @ObservedObject var account: WeComAccountConnection
+    @State private var showManual = false
+    @State private var manualSubmitting = false
+    @State private var manualBotID = ""
+    @State private var manualSecret = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            AccountCardHeader(title: "企业微信文档", status: L10n.text(statusText), connected: account.connected, symbol: "building.2")
+            if account.connected {
+                Text(L10n.text("通过内置官方 CLI 连接企业微信，把定稿文字保存到个人企业微信文档（智能文档）。只在你点击同步后发送文字；不会自动发送。"))
+                    .font(AppTypography.secondary).lineSpacing(6).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    if account.busy { ProgressView().controlSize(.small) }
+                    Button(L10n.text("检查授权状态")) { Task { await account.checkAuthorization() } }
+                        .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(account.busy)
+                    Button(L10n.text("解除关联")) { account.disconnect() }.disabled(account.busy)
+                }
+            } else if account.busy && manualSubmitting {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(L10n.text(account.status)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if account.busy {
+                VStack(alignment: .leading, spacing: 14) {
+                    if account.qrCodeURL == nil {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(L10n.text(account.status)).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if let qrURL = account.qrCodeURL, let qrImage = NSImage(contentsOf: qrURL) {
+                        HStack(alignment: .center, spacing: 18) {
+                            Image(nsImage: qrImage).interpolation(.none).resizable().frame(width: 168, height: 168)
+                                .padding(8).background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(TalkTuckTheme.border, lineWidth: 1))
+                                .accessibilityLabel(L10n.text("企业微信授权二维码"))
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(L10n.text("用企业微信扫码授权")).font(AppTypography.body.weight(.semibold))
+                                Text(L10n.text("打开手机或电脑企业微信，使用「扫一扫」扫描二维码，按提示创建机器人；随后若出现「授权机器人可使用的能力」，请点「确认授权」（不要点「暂不授权」）。授权成功后会自动显示已连接。"))
+                                    .font(AppTypography.secondary).lineSpacing(5).foregroundStyle(TalkTuckTheme.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(L10n.text("二维码 5 分钟内有效。")).font(AppTypography.secondary).foregroundStyle(TalkTuckTheme.muted)
+                            }
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Button(L10n.text("取消扫码")) { account.cancelLogin() }
+                        Button(L10n.text("无法创建机器人？手动填写 Bot ID 和 Secret")) {
+                            account.cancelLogin()
+                            manualSubmitting = false
+                            manualBotID = ""
+                            manualSecret = ""
+                            showManual = true
+                        }
+                    }
+                }
+            } else {
+                Text(L10n.text("通过内置官方 CLI 连接企业微信，把定稿文字保存到个人企业微信文档（智能文档）。首次连接只需用企业微信扫码授权，无需填写 App ID 或密钥；只在你点击同步后发送文字。"))
+                    .font(AppTypography.secondary).lineSpacing(6).foregroundStyle(TalkTuckTheme.muted).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button(L10n.text("连接企业微信账号")) {
+                        showManual = false
+                        Task { await account.connect() }
+                    }
+                    .buttonStyle(TalkTuckPrimaryButtonStyle()).disabled(account.busy)
+                    Button(L10n.text(showManual ? "收起手动配置" : "手动填写 Bot ID 和 Secret")) {
+                        showManual.toggle()
+                    }.disabled(account.busy)
+                }
+                if showManual {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(L10n.text("在手机或电脑企业微信中打开：工作台 → 智能机器人 → 创建机器人 → 选择「API 模式」→ 连接方式选「使用长连接」，复制 Bot ID 和 Secret；保存后还要在机器人编辑页「可使用权限」里给「文档」授权。"))
+                            .font(AppTypography.secondary).lineSpacing(5).foregroundStyle(TalkTuckTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        TextField("Bot ID", text: $manualBotID)
+                            .textFieldStyle(.roundedBorder).autocorrectionDisabled().disabled(account.busy)
+                        SecureField("Secret", text: $manualSecret)
+                            .textFieldStyle(.roundedBorder).autocorrectionDisabled().disabled(account.busy)
+                        HStack(spacing: 10) {
+                            Button(L10n.text("保存并连接")) {
+                                let bot = manualBotID, key = manualSecret
+                                manualSubmitting = true
+                                Task {
+                                    await account.connectManually(botID: bot, secret: key)
+                                    manualSubmitting = false
+                                    if account.connected {
+                                        manualBotID = ""
+                                        manualSecret = ""
+                                        showManual = false
+                                    }
+                                }
+                            }
+                            .buttonStyle(TalkTuckPrimaryButtonStyle())
+                            .disabled(manualSubmitting || manualBotID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || manualSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            Button(L10n.text("取消")) {
+                                showManual = false
+                                manualBotID = ""
+                                manualSecret = ""
+                            }.disabled(account.busy)
+                        }
+                    }
+                    .padding(14)
+                    .background(TalkTuckTheme.tabs, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+        }.padding(.vertical, 12).padding(20).frame(maxWidth: .infinity, alignment: .leading).font(AppTypography.body).buttonStyle(TalkTuckSecondaryButtonStyle())
+            .background(TalkTuckTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(TalkTuckTheme.border, lineWidth: 1))
+            .task { await account.restore() }
+            .alert(L10n.text("企业微信连接"), isPresented: Binding(get: { account.error != nil }, set: { if !$0 { account.error = nil } })) {
+                Button(L10n.text("好的")) { account.error = nil }
+            } message: { Text(L10n.text(account.error ?? "")) }
+    }
+
+    private var statusText: String {
+        if account.connected { return "已连接 · 可保存到个人企业微信文档" }
+        return account.status
     }
 }
 

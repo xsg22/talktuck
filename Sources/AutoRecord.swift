@@ -640,6 +640,13 @@ final class AutoRecordService: ObservableObject {
         }
     }
 
+    /// 仅用于预览 / 宣传截图：把提醒倒计时定格在给定秒数（不再自动走完），方便导出完整分辨率画面。
+    func previewFreezePromptCountdown(_ seconds: Double) {
+        promptCountdownTimer?.invalidate(); promptCountdownTimer = nil
+        promptDeadline = Date().addingTimeInterval(seconds)
+        promptSecondsLeft = seconds
+    }
+
     private func tick() {
         guard enabled else { return }
         let active = detectActiveApps()

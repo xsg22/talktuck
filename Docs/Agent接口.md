@@ -66,7 +66,7 @@
 | `hotwords list` | `list_hotwords` | 列出个人热词 |
 | `hotwords add WORD...` / `remove WORD` | `manage_hotwords`（`add`/`remove`） | 整批校验、去重并写入个人词库；单个 2–40 字符，单次最多 100 个，总容量 1000 |
 | `clip UUID (--paragraph P \| --part N --start S --end E) --output /abs/x.m4a` | `clip_recording` | 导出新的 M4A 片段；输出必须不存在，不改原录音 |
-| `deliver UUID --to feishu_minutes\|feishu_doc\|dingtalk_doc\|notion_doc [--wait]` | `deliver_recording` | 交付已定稿录音到已连接服务；`wait` 省略返回 `commandId` |
+| `deliver UUID --to feishu_minutes\|feishu_doc\|dingtalk_doc\|wecom_doc\|notion_doc [--wait]` | `deliver_recording` | 交付已定稿录音到已连接服务；`wait` 省略返回 `commandId` |
 
 所有整理/热词/任务命令通过 `TalkTuckControlQueue.enqueueAgent` 入队，CLI/MCP 等待对应 `Control/results/<commandId>.json`；`clip` 与 `deliver` 为异步长任务，先在 App 端 claim 再执行，完成时写入结果文件。`organize` 校验锁定状态（`locked`）、录音不存在（`not_found`）、账号不匹配、重复分组名等；`speaker_merge` 会合并说话人 ID、姓名与别名。删除分组走 `removeCollection`，录音变为未分组。
 
@@ -75,7 +75,7 @@
 `deliver` 四个目标：
 
 - `feishu_minutes`：复用 `MeetingAudioExport.prepare` → `FeishuMinutesAudio` → `uploadMinutesAudio` → `submitMinutes`，要求账号已连接且 `minutesReady`，返回回执/链接或错误。
-- `feishu_doc`、`dingtalk_doc`、`notion_doc`：调用各自账号连接的 `sync(title:text:)`，正文用 `AgentDataPublisher.presentationMarkdown(record)`，返回 `tool,receipt,remoteURL?,warning?,notificationStatus?`。
+- `feishu_doc`、`dingtalk_doc`、`wecom_doc`、`notion_doc`：调用各自账号连接的 `sync(title:text:)`，正文用 `AgentDataPublisher.presentationMarkdown(record)`，返回 `tool,receipt,remoteURL?,warning?,notificationStatus?`。
 
 写接口不会删除本地录音、修改音频源文件或上传未授权账号的数据；交付仅发往用户在 TalkTuck 中已连接的目标。
 

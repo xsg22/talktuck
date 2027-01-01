@@ -6,6 +6,7 @@ mkdir -p .build/TalkTuckAgentPreview.app/Contents/Resources
 cp Resources/ASRModels.json .build/TalkTuckAgentPreview.app/Contents/Resources/
 cp Resources/VoiceprintModels.json .build/TalkTuckAgentPreview.app/Contents/Resources/
 cp Resources/ASRTestSpeech.m4a .build/TalkTuckAgentPreview.app/Contents/Resources/
+cp Resources/AppIcon.png .build/TalkTuckAgentPreview.app/Contents/Resources/
 cp Docs/design-v2/manifest.json .build/TalkTuckAgentPreview.app/Contents/Resources/UIPages.json
 ditto Resources/AgentSkill .build/TalkTuckAgentPreview.app/Contents/Resources/AgentSkill
 mkdir -p .build/TalkTuckAgentPreview.app/Contents/Resources/AgentIntegrations/doubao-plugin
