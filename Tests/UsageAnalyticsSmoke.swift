@@ -89,7 +89,9 @@ private func waitForRequests(_ count: Int, timeout: TimeInterval = 5) -> Bool {
 
         // Endpoint: direct PostHog US Cloud /batch/, loopback fixture override allowed.
         precondition(UsageAnalytics.defaultEndpoint.absoluteString == "https://us.i.posthog.com/batch/")
-        precondition(UsageAnalytics.projectToken.hasPrefix("phc_"))
+        precondition(UsageAnalytics.resolvedProjectToken(infoValue: "phc_fixture", environment: [:]) == "phc_fixture")
+        precondition(UsageAnalytics.resolvedProjectToken(infoValue: "", environment: ["TALKTUCK_POSTHOG_TOKEN": "phc_env"]) == "phc_env")
+        precondition(UsageAnalytics.resolvedProjectToken(infoValue: nil, environment: [:]).isEmpty)
         precondition(UsageAnalytics.resolvedEndpoint(environment: ["TALKTUCK_POSTHOG_HOST": "http://127.0.0.1:9"])?.absoluteString == "http://127.0.0.1:9/batch/")
         precondition(UsageAnalytics.resolvedEndpoint(environment: ["TALKTUCK_POSTHOG_HOST": "http://example.com"]) == nil)
         precondition(UsageAnalytics.resolvedEndpoint(environment: [:])?.absoluteString == "https://us.i.posthog.com/batch/")

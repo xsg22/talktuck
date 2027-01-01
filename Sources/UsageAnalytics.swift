@@ -159,9 +159,11 @@ final class UsageAnalytics: @unchecked Sendable {
     private static let maxRetryDelay: TimeInterval = 900
     private static let drainDelay: TimeInterval = 0.5
     private static let invalidBatchStatuses: Set<Int> = [400, 413, 422]
-    /// Write-only PostHog project token (safe to ship in clients) and US Cloud
-    /// ingest endpoint. A `TALKTUCK_POSTHOG_HOST` override points at a fixture.
-    static let projectToken = ""
+    /// Write-only PostHog project token and US Cloud ingest endpoint. The token
+    /// is injected into the built app's Info.plist from a local release config;
+    /// it is not stored in the repository. A `TALKTUCK_POSTHOG_HOST` override
+    /// points at a fixture.
+    static let projectToken = resolvedProjectToken()
     static let defaultEndpoint = URL(string: "https://us.i.posthog.com/batch/")!
 
     private let logger = Logger(subsystem: "com.xsg.talktuck", category: "usage-analytics")
@@ -404,6 +406,20 @@ final class UsageAnalytics: @unchecked Sendable {
     private func dropFirstLocked(_ count: Int) {
         events.removeFirst(min(count, events.count))
         persistLocked()
+    }
+
+    static func resolvedProjectToken(
+        infoValue: Any? = Bundle.main.object(forInfoDictionaryKey: "TalkTuckPostHogToken"),
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        if let raw = environment["TALKTUCK_POSTHOG_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            return raw
+        }
+        if let raw = (infoValue as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            return raw
+        }
+        return ""
     }
 
     static func resolvedEndpoint(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {

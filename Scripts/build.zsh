@@ -46,6 +46,31 @@ ditto Resources/Localization "$app/Contents/Resources/Localization"
 ditto Resources/ProviderLogos "$app/Contents/Resources/ProviderLogos"
 ditto Resources/AgentIcons "$app/Contents/Resources/AgentIcons"
 cp Resources/Info.plist "$app/Contents/Info.plist"
+# 匿名使用统计的项目令牌不进入仓库：发布构建从环境变量或本机私有配置读取后写入产物 Info.plist。
+analytics_token="${TALKTUCK_POSTHOG_TOKEN:-}"
+if [[ -z "$analytics_token" ]]; then
+    analytics_config="${TALKTUCK_ANALYTICS_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/talktuck/analytics.env}"
+    if [[ -f "$analytics_config" ]]; then
+        source "$analytics_config"
+        analytics_token="${TALKTUCK_POSTHOG_TOKEN:-}"
+    fi
+fi
+if [[ -n "$analytics_token" ]]; then
+    TALKTUCK_BUILD_ANALYTICS_TOKEN="$analytics_token" python3 - "$app/Contents/Info.plist" <<'PY'
+import os, plistlib, sys
+path = sys.argv[1]
+token = os.environ.get("TALKTUCK_BUILD_ANALYTICS_TOKEN", "").strip()
+if token:
+    with open(path, "rb") as f:
+        info = plistlib.load(f)
+    info["TalkTuckPostHogToken"] = token
+    with open(path, "wb") as f:
+        plistlib.dump(info, f, sort_keys=False)
+PY
+    print "匿名统计令牌：已注入构建产物"
+else
+    print "匿名统计令牌：未配置（构建产物不发送匿名统计）"
+fi
 cp Resources/AppIcon.png "$app/Contents/Resources/AppIcon.png"
 cp Resources/MenuBarIconTemplate.png "$app/Contents/Resources/MenuBarIconTemplate.png"
 cp Resources/MenuBarIconRecordingTemplate.png "$app/Contents/Resources/MenuBarIconRecordingTemplate.png"
