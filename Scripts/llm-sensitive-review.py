@@ -179,6 +179,7 @@ def build_packet(target_tag: str, base_label: str, base_commit: str) -> tuple[st
 - 通用示例与占位符：example.com/example.org、/Users/<user>、/Volumes/<Volume>、dummy/test/fixture 值，以及检测规则代码中用于匹配敏感信息的正则模式字符串。
 - 通用临时/本地路径：/tmp、TMPDIR、$PWD/.build、~/.config/talktuck、.build/llm-sensitive-review/。
 - 发布脚本在运行时读取未跟踪的本机配置（如 ~/.config/talktuck/site-deploy.env、~/.config/talktuck/llm-review.env）获取 SSH/代理等设置，并在内存中使用、不打印、不提交，这是正常设计；仓库里只有通用路径名和读取代码，没有真实配置值时不要判 fail。
+- 客户端匿名使用统计的 PostHog 项目令牌（`phc_` 开头的 write-only project token）按 PostHog 设计允许随客户端分发，用于只写事件上报，不是可读取数据的密钥。仓库与提交历史不保存真实值，构建脚本仅在构建时从环境变量或本机未跟踪配置（`~/.config/talktuck/analytics.env`）读取并写入产物 `Info.plist`，属于正常设计，不要判 fail。测试里的 `phc_fixture`、`phc_env` 等占位符同样不是真实凭据。若 diff 中直接新增真实 `phc_` 令牌值，仍需判 fail。
 - 官网部署脚本通过环境变量（如 TALKTUCK_SITE_ROOT、TALKTUCK_SITE_BACKUP_ROOT、TALKTUCK_SITE_UPLOAD_ROOT）获取服务器目录，并在运行时拼接临时备份/上传目录名（如 backup-talktuck-<版本>-<时间>、talktuck-upload-<版本>-<时间>）或使用 dirname 计算相邻目录；这些只是通用占位和相对目录逻辑，仓库内没有真实服务器地址、真实用户名、绝对运维路径或密钥值，不要判 fail。
 
 ## 允许且不要误报的内容
