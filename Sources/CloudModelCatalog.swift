@@ -891,7 +891,9 @@ enum CloudKeyStore {
         defaults.removeObject(forKey: CloudCustomProviderStore.effortKey(id))
         if isCustomSelected(id) { setTextEnabled(nil) }
         let list = customProviders.filter { $0.id != id }
-        if CloudCustomProviderStore.saveAll(list, to: defaults) { customProviders = list }
+        let saved = CloudCustomProviderStore.saveAll(list, to: defaults)
+        if saved { customProviders = list }
+        KeyConfigAnalytics.recordKeyConfig(kind: "text", provider: "custom", keyMode: "custom", action: "delete", success: saved, reason: saved ? nil : "storage_failed")
         revision += 1
     }
     func setCustomTextEnabled(_ id: UUID) {
@@ -1112,28 +1114,47 @@ extension CloudTextProvider {
     }
 }
 
+extension CloudTextProvider {
+    var analyticsKeyMode: String { isSubscription ? "subscription" : "api" }
+}
+
+extension CloudSpeechProvider {
+    var analyticsKeyMode: String { isSubscription ? "subscription" : "api" }
+}
+
 /// Low-cardinality key configuration analytics for the Mac client. Only fixed
 /// enums and booleans are reported; credentials, endpoints and provider IDs
 /// never leave the device.
 enum KeyConfigAnalytics {
-    static func recordKeyView(_ kind: String) {
-        UsageAnalytics.shared.record("key_view", ["kind": kind])
+    static func recordKeyView(_ kind: String, provider: String, keyMode: String) {
+        UsageAnalytics.shared.record("key_view", ["kind": kind, "provider": provider, "key_mode": keyMode])
     }
 
-    static func recordKeyConfig(kind: String, action: String, success: Bool, reason: String? = nil) {
-        var props: [String: Any] = ["kind": kind, "action": action, "result": success ? "success" : "failed"]
+    static func recordKeyConfig(kind: String, provider: String, keyMode: String, action: String, success: Bool, reason: String? = nil) {
+        var props: [String: Any] = [
+            "kind": kind, "provider": provider, "key_mode": keyMode,
+            "action": action, "result": success ? "success" : "failed"
+        ]
         if !success { props["reason"] = reason ?? "unknown" }
         UsageAnalytics.shared.record("key_config", props)
     }
 
     @MainActor static func recordState() {
         let settings = CloudModelSettings.shared
-        let text = CloudTextProvider.allCases.contains { settings.hasStoredKey(for: $0) }
-            || !settings.customProviders.isEmpty
-        let speech = CloudSpeechProvider.allCases.contains { settings.isSpeechConfigured($0) }
+        let textProviders = CloudTextProvider.allCases.filter { settings.hasStoredKey(for: $0) }
+        let textCustom = !settings.customProviders.isEmpty
+        let text = !textProviders.isEmpty || textCustom
+        let speechProviders = CloudSpeechProvider.allCases.filter { settings.isSpeechConfigured($0) }
+        let speech = !speechProviders.isEmpty
         UsageAnalytics.shared.record("key_state", [
             "text_configured": text,
-            "speech_configured": speech
+            "text_api_configured": textProviders.contains { !$0.isSubscription },
+            "text_subscription_configured": textProviders.contains { $0.isSubscription },
+            "text_custom_configured": textCustom,
+            "speech_configured": speech,
+            "speech_api_configured": speechProviders.contains { !$0.isSubscription },
+            "speech_subscription_configured": speechProviders.contains { $0.isSubscription },
+            "search_configured": false
         ])
     }
 

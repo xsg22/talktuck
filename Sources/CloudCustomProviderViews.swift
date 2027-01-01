@@ -629,6 +629,7 @@ struct CloudCustomProviderEditorView: View {
     private func load() {
         guard !loaded else { return }
         loaded = true
+        KeyConfigAnalytics.recordKeyView("text", provider: "custom", keyMode: "custom")
         guard let existingID, let provider = settings.customProvider(existingID) else { return }
         providerID = provider.id
         createdAt = provider.createdAt
@@ -733,7 +734,11 @@ struct CloudCustomProviderEditorView: View {
                                            usesFullURL: usesFullURL ? true : nil, modelID: trimmedModel,
                                            thinking: api == .openAICompletions ? thinking : .none,
                                            createdAt: saved?.createdAt ?? createdAt, updatedAt: Date())
-        if let error = settings.saveCustomProvider(provider) { notice = error; noticeIsError = true; return nil }
+        if let error = settings.saveCustomProvider(provider) {
+            notice = error; noticeIsError = true
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", provider: "custom", keyMode: "custom", action: "save", success: false, reason: "invalid_format")
+            return nil
+        }
         let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let keySaved: Bool
         if trimmedKey.isEmpty {
@@ -741,11 +746,16 @@ struct CloudCustomProviderEditorView: View {
         } else {
             keySaved = CloudKeyStore.save(.text(CloudCustomProviderStore.keyID(id)), trimmedKey)
         }
-        guard keySaved else { notice = L10n.text("保存失败"); noticeIsError = true; return nil }
+        guard keySaved else {
+            notice = L10n.text("保存失败"); noticeIsError = true
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", provider: "custom", keyMode: "custom", action: "save", success: false, reason: "storage_failed")
+            return nil
+        }
         settings.setCustomEffort(effort, for: provider)
         savedID = id
         if baseURL != storedBase { baseURL = storedBase }
         notice = L10n.text("已保存"); noticeIsError = false
+        KeyConfigAnalytics.recordKeyConfig(kind: "text", provider: "custom", keyMode: "custom", action: "save", success: true)
         return id
     }
 
@@ -793,11 +803,14 @@ struct CloudCustomProviderEditorView: View {
         do {
             try await CloudCustomTextClient.testConnection(provider: provider, key: settings.customStoredKey(id) ?? "", effort: settings.customEffort(for: provider))
             notice = L10n.text("连接成功"); noticeIsError = false
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", provider: "custom", keyMode: "custom", action: "test", success: true)
         } catch is CancellationError {
         } catch let error as CloudTextError {
             notice = error.message; noticeIsError = true
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", provider: "custom", keyMode: "custom", action: "test", success: false, reason: KeyConfigAnalytics.failureReason(error))
         } catch {
             notice = L10n.text("网络或服务暂不可用，请稍后重试。"); noticeIsError = true
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", provider: "custom", keyMode: "custom", action: "test", success: false, reason: KeyConfigAnalytics.failureReason(error))
         }
     }
 }

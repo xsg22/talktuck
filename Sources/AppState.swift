@@ -1522,6 +1522,8 @@ final class AppState: ObservableObject {
         let selectedCorrections = hotwords.corrections
         let allowParaformerFallback = true
         let analyticsEngine = cloudSpeech == nil ? "local" : "cloud"
+        let analyticsProvider = cloudSpeech?.provider.rawValue ?? "on_device"
+        let analyticsKeyMode = cloudSpeech?.provider.analyticsKeyMode ?? "local"
         task = Task { [self] in
             let start = Date()
             var textCommitted = false
@@ -1673,7 +1675,7 @@ final class AppState: ObservableObject {
                 try update(analyzed)
                 if selection == id { text = analyzed.text }
                 queueEvent("transcription-finished", id: id, phase: "analysis", outcome: analyzed.speakerAnalysisStatus == .completed ? "success" : "partial", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
-                UsageAnalytics.shared.record("transcription_end", ["outcome": "success", "engine": analyticsEngine])
+                UsageAnalytics.shared.record("transcription_end", ["outcome": "success", "engine": analyticsEngine, "provider": analyticsProvider, "key_mode": analyticsKeyMode])
                 transcriptPhase = .completed
                 let finishedLabel = cloudSpeech != nil ? "云端转写完成" : (appending && latest.audioFiles.count > 1 ? "续录转写已追加" : "转录完成")
                 let voiceprintSuffix = voiceprintNamedCount > 0 ? " · 已按声纹匹配 \(voiceprintNamedCount) 位发言人" : ""
@@ -1681,7 +1683,7 @@ final class AppState: ObservableObject {
 
             } catch is CancellationError {
                 queueEvent("transcription-finished", id: id, phase: textCommitted ? "analysis" : "recognition", outcome: "cancelled", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
-                UsageAnalytics.shared.record("transcription_end", ["outcome": "cancelled", "engine": analyticsEngine])
+                UsageAnalytics.shared.record("transcription_end", ["outcome": "cancelled", "engine": analyticsEngine, "provider": analyticsProvider, "key_mode": analyticsKeyMode])
                 if textCommitted {
                     saveEdits()
                     if var latest = try? library.load(id) {
@@ -1696,7 +1698,7 @@ final class AppState: ObservableObject {
                 }
             } catch {
                 queueEvent("transcription-finished", id: id, phase: textCommitted ? "analysis" : "recognition", outcome: "failed", elapsed: transcriptionDiagnosticStart.map { QueueDiagnostics.elapsed(since: $0) })
-                UsageAnalytics.shared.record("transcription_end", ["outcome": textCommitted ? "success" : "failed", "engine": analyticsEngine])
+                UsageAnalytics.shared.record("transcription_end", ["outcome": textCommitted ? "success" : "failed", "engine": analyticsEngine, "provider": analyticsProvider, "key_mode": analyticsKeyMode])
                 if textCommitted {
                     saveEdits()
                     if var latest = try? library.load(id) {

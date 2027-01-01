@@ -51,6 +51,10 @@ enum UsageAnalyticsSchema {
 
     static let keyKinds: Set<String> = ["text", "speech", "search"]
 
+    static let keyModes: Set<String> = ["api", "subscription", "custom", "local"]
+
+    static let providers: Set<String> = ["deepseek", "qwen", "qwenCoding", "qwenToken", "zhipu", "zhipuPlan", "minimax", "minimaxPlan", "kimi", "kimiPlan", "doubao", "doubaoPlan", "mimo", "mimoPlan", "openai", "anthropic", "meta", "gemini", "opencodeGo", "chatgpt", "bailian", "tencent", "bailianToken", "deepgram", "tavily", "brave", "exa", "custom", "on_device", "apple_intelligence"]
+
     static let keyConfigReasons: Set<String> = [
         "empty", "invalid_format", "storage_failed", "auth", "network",
         "quota", "rate_limit", "service", "unknown"
@@ -65,23 +69,41 @@ enum UsageAnalyticsSchema {
     static let events: [String: [String: Rule]] = [
         "app_open": [:],
         "page_view": ["page": .oneOf(pages)],
-        "key_view": ["kind": .oneOf(keyKinds)],
+        "key_view": [
+            "kind": .oneOf(keyKinds),
+            "provider": .oneOf(providers),
+            "key_mode": .oneOf(keyModes)
+        ],
         "key_config": [
             "kind": .oneOf(keyKinds),
+            "provider": .oneOf(providers),
+            "key_mode": .oneOf(keyModes),
             "action": .oneOf(["save", "test", "delete"]),
             "result": .oneOf(["success", "failed"]),
             "reason": .oneOf(keyConfigReasons)
         ],
         "key_state": [
             "text_configured": .flag,
+            "text_api_configured": .flag,
+            "text_subscription_configured": .flag,
+            "text_custom_configured": .flag,
             "speech_configured": .flag,
+            "speech_api_configured": .flag,
+            "speech_subscription_configured": .flag,
             "search_configured": .flag
         ],
-        "feature_use": ["feature": .oneOf(features), "automatic": .flag],
+        "feature_use": [
+            "feature": .oneOf(features),
+            "automatic": .flag,
+            "provider": .oneOf(providers),
+            "key_mode": .oneOf(keyModes)
+        ],
         "feature_error": [
             "feature": .oneOf(features.union(["export"])),
             "reason": .oneOf(featureErrorReasons),
-            "automatic": .flag
+            "automatic": .flag,
+            "provider": .oneOf(providers),
+            "key_mode": .oneOf(keyModes)
         ],
         "export": ["kind": .oneOf(exportKinds)],
         "recording_end": [
@@ -92,7 +114,9 @@ enum UsageAnalyticsSchema {
         "transcription_end": [
             "outcome": .oneOf(["success", "failed", "cancelled"]),
             "engine": .oneOf(["local", "cloud"]),
-            "reason": .oneOf(featureErrorReasons)
+            "reason": .oneOf(featureErrorReasons),
+            "provider": .oneOf(providers),
+            "key_mode": .oneOf(keyModes)
         ],
         "analytics_opt_in": ["enabled": .flag]
     ]

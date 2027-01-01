@@ -270,6 +270,9 @@ struct SummaryReadingView: View {
         guard !generating else { return }
         let targetID = record.id
         let expectedText = record.text
+        let analyticsModel = TextModelSummaryRunner.activeModel()
+        let analyticsProvider = analyticsModel?.analyticsProvider
+        let analyticsKeyMode = analyticsModel?.analyticsKeyMode
         let token = UUID()
         generationToken = token
         generationError = nil
@@ -291,20 +294,29 @@ struct SummaryReadingView: View {
                 guard generationToken == token else { return }
                 try state.saveGeneratedSummary(recordingID: targetID, result: result, expectedText: expectedText)
                 generationNotice = ""
-                UsageAnalytics.shared.record("feature_use", ["feature": "ai_summary", "automatic": false])
+                var props: [String: Any] = ["feature": "ai_summary", "automatic": false]
+                if let analyticsProvider { props["provider"] = analyticsProvider }
+                if let analyticsKeyMode { props["key_mode"] = analyticsKeyMode }
+                UsageAnalytics.shared.record("feature_use", props)
             } catch is CancellationError {
                 if generationToken == token {
                     generationNotice = ""
-                    UsageAnalytics.shared.record("feature_error", ["feature": "ai_summary", "reason": "cancelled", "automatic": false])
+                    var props: [String: Any] = ["feature": "ai_summary", "reason": "cancelled", "automatic": false]
+                    if let analyticsProvider { props["provider"] = analyticsProvider }
+                    if let analyticsKeyMode { props["key_mode"] = analyticsKeyMode }
+                    UsageAnalytics.shared.record("feature_error", props)
                 }
             } catch {
                 if generationToken == token {
                     generationError = error.localizedDescription
-                    UsageAnalytics.shared.record("feature_error", [
+                    var props: [String: Any] = [
                         "feature": "ai_summary",
                         "reason": KeyConfigAnalytics.featureErrorReason(error),
                         "automatic": false
-                    ])
+                    ]
+                    if let analyticsProvider { props["provider"] = analyticsProvider }
+                    if let analyticsKeyMode { props["key_mode"] = analyticsKeyMode }
+                    UsageAnalytics.shared.record("feature_error", props)
                 }
             }
         }

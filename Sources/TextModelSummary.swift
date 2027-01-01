@@ -8,6 +8,22 @@ enum ActiveTextModel {
     case cloud(CloudTextProvider, key: String, model: String, effort: CloudThinkingEffort)
     case custom(CloudCustomProvider, key: String, effort: CloudThinkingEffort)
 
+    var analyticsProvider: String {
+        switch self {
+        case .localGemma: return "on_device"
+        case .cloud(let provider, _, _, _): return provider.rawValue
+        case .custom: return "custom"
+        }
+    }
+
+    var analyticsKeyMode: String {
+        switch self {
+        case .localGemma: return "local"
+        case .cloud(let provider, _, _, _): return provider.analyticsKeyMode
+        case .custom: return "custom"
+        }
+    }
+
     var isLocal: Bool {
         if case .localGemma = self { return true }
         return false
