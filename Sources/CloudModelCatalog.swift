@@ -1111,3 +1111,77 @@ extension CloudTextProvider {
         UserDefaults.standard.set(region.rawValue, forKey: "talktuck.byok.region." + rawValue)
     }
 }
+
+/// Low-cardinality key configuration analytics for the Mac client. Only fixed
+/// enums and booleans are reported; credentials, endpoints and provider IDs
+/// never leave the device.
+enum KeyConfigAnalytics {
+    static func recordKeyView(_ kind: String) {
+        UsageAnalytics.shared.record("key_view", ["kind": kind])
+    }
+
+    static func recordKeyConfig(kind: String, action: String, success: Bool, reason: String? = nil) {
+        var props: [String: Any] = ["kind": kind, "action": action, "result": success ? "success" : "failed"]
+        if !success { props["reason"] = reason ?? "unknown" }
+        UsageAnalytics.shared.record("key_config", props)
+    }
+
+    @MainActor static func recordState() {
+        let settings = CloudModelSettings.shared
+        let text = CloudTextProvider.allCases.contains { settings.hasStoredKey(for: $0) }
+            || !settings.customProviders.isEmpty
+        let speech = CloudSpeechProvider.allCases.contains { settings.isSpeechConfigured($0) }
+        UsageAnalytics.shared.record("key_state", [
+            "text_configured": text,
+            "speech_configured": speech
+        ])
+    }
+
+    static func failureReason(_ error: Error) -> String {
+        if let error = error as? CloudTextError {
+            switch error {
+            case .missingKey: return "empty"
+            case .authentication: return "auth"
+            case .balance: return "quota"
+            case .rateLimit: return "rate_limit"
+            case .timeout, .offline, .tls, .network: return "network"
+            case .invalidResponse: return "service"
+            }
+        }
+        if let error = error as? CloudSpeechProbeError {
+            switch error {
+            case .invalid: return "invalid_format"
+            case .http(let status): return httpReason(status)
+            case .empty, .response: return "service"
+            case .network: return "network"
+            case .tencent(let failure):
+                switch failure {
+                case .quota: return "quota"
+                case .credentials: return "auth"
+                case .storage, .invalidResponse: return "invalid_format"
+                case .service: return "service"
+                }
+            }
+        }
+        if let error = error as? TencentProbeFailure {
+            switch error {
+            case .quota: return "quota"
+            case .credentials: return "auth"
+            case .storage, .invalidResponse: return "invalid_format"
+            case .service: return "service"
+            }
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain { return "network" }
+        return "unknown"
+    }
+
+    private static func httpReason(_ status: Int) -> String {
+        if status == 401 || status == 403 { return "auth" }
+        if status == 402 { return "quota" }
+        if status == 429 { return "rate_limit" }
+        if (500...599).contains(status) { return "service" }
+        if status == 400 || status == 422 { return "invalid_format" }
+        return "unknown"
+    }
+}

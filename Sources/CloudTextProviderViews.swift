@@ -681,6 +681,7 @@ struct CloudProviderDetailView: View {
     private func load() {
         guard !loaded else { return }
         loaded = true
+        KeyConfigAnalytics.recordKeyView("text")
         // 与 iPhone `BYOKKey.readStored` 一致：格式不合规的旧 Key 不算已保存，界面按未配置处理。
         let stored = settings.storedKey(for: provider) ?? ""
         let validStored = provider.acceptsCredential(stored) ? stored : ""
@@ -714,14 +715,24 @@ struct CloudProviderDetailView: View {
     private func save() {
         connectionSucceeded = false
         editingEndpoint = false
-        guard commitEndpoint() else { return }
+        guard commitEndpoint() else {
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "save", success: false, reason: "invalid_format")
+            return
+        }
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty, !value.contains(where: \.isNewline) else {
+        guard !value.isEmpty else {
             notice = L10n.text("请输入有效的 API Key")
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "save", success: false, reason: "empty")
+            return
+        }
+        guard !value.contains(where: \.isNewline) else {
+            notice = L10n.text("请输入有效的 API Key")
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "save", success: false, reason: "invalid_format")
             return
         }
         if let error = provider.credentialSaveError(value) {
             notice = error
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "save", success: false, reason: "invalid_format")
             return
         }
         // 与 iPhone 一致：首次配置的服务商会自动启用，之后新增或替换 Key 不会隐式切换。
@@ -737,8 +748,10 @@ struct CloudProviderDetailView: View {
             key = value
             hasKey = true
             notice = L10n.text("已保存")
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "save", success: true)
         } else {
             notice = L10n.text("保存失败，请检查设备状态")
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "save", success: false, reason: "storage_failed")
         }
     }
 
@@ -754,17 +767,23 @@ struct CloudProviderDetailView: View {
             key = ""
             hasKey = false
             notice = L10n.text("已删除")
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "delete", success: true)
         } else {
             notice = L10n.text("删除失败")
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "delete", success: false, reason: "storage_failed")
         }
     }
 
     private func test() {
         connectionSucceeded = false
         editingEndpoint = false
-        guard commitEndpoint() else { return }
+        guard commitEndpoint() else {
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "test", success: false, reason: "invalid_format")
+            return
+        }
         guard let secret = settings.storedKey(for: provider), !secret.isEmpty else {
             notice = CloudTextError.missingKey.message
+            KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "test", success: false, reason: "empty")
             return
         }
         testing = true
@@ -774,12 +793,14 @@ struct CloudProviderDetailView: View {
                 try await CloudTextClient.testConnection(provider: provider, key: secret, model: selectedModel, effort: selectedEffort)
                 connectionSucceeded = true
                 notice = L10n.text("连接成功")
+                KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "test", success: true)
             } catch is CancellationError {
                 return
             } catch {
                 let failure = (error as? CloudTextError) ?? .network
                 connectionSucceeded = false
                 notice = failure.message
+                KeyConfigAnalytics.recordKeyConfig(kind: "text", action: "test", success: false, reason: KeyConfigAnalytics.failureReason(failure))
             }
         }
     }

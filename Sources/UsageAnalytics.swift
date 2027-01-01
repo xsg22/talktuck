@@ -49,9 +49,28 @@ enum UsageAnalyticsSchema {
         "text", "markdown", "subtitles", "json", "candidates", "audio"
     ]
 
+    static let keyKinds: Set<String> = ["text", "speech", "search"]
+
+    static let keyConfigReasons: Set<String> = [
+        "empty", "invalid_format", "storage_failed", "auth", "network",
+        "quota", "rate_limit", "service", "unknown"
+    ]
+
     static let events: [String: [String: Rule]] = [
         "app_open": [:],
         "page_view": ["page": .oneOf(pages)],
+        "key_view": ["kind": .oneOf(keyKinds)],
+        "key_config": [
+            "kind": .oneOf(keyKinds),
+            "action": .oneOf(["save", "test", "delete"]),
+            "result": .oneOf(["success", "failed"]),
+            "reason": .oneOf(keyConfigReasons)
+        ],
+        "key_state": [
+            "text_configured": .flag,
+            "speech_configured": .flag,
+            "search_configured": .flag
+        ],
         "feature_use": ["feature": .oneOf(features)],
         "export": ["kind": .oneOf(exportKinds)],
         "recording_end": [

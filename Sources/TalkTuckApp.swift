@@ -32,6 +32,7 @@ private let feedbackDiagnosticLog = Logger(subsystem: Bundle.main.bundleIdentifi
         ApplicationServices.state.startSyncBacklogReminders()
         ApplicationServices.state.refreshConnectorStatuses()
         UsageAnalytics.shared.record("app_open")
+        KeyConfigAnalytics.recordState()
     }
     func applicationDidBecomeActive(_ notification: Notification) {
         // 切回前台时立即补跑一次；失去焦点后仍保持后台自动同步（桌面端不能只在最前台才同步）。

@@ -435,6 +435,7 @@ struct CloudSpeechProviderDetailView: View {
     private func load() {
         guard !loaded else { return }
         loaded = true
+        KeyConfigAnalytics.recordKeyView("speech")
         var stored = settings.storedSpeechValues(provider)
         let node = provider.region(in: stored)
         // 未知节点按 iPhone 规则要求重新填写凭据。
@@ -486,10 +487,12 @@ struct CloudSpeechProviderDetailView: View {
                 guard !Task.isCancelled else { return }
                 probeSucceeded = true
                 probeResult = L10n.format("{0} 已成功识别测试语音。", label)
+                KeyConfigAnalytics.recordKeyConfig(kind: "speech", action: "test", success: true)
             } catch {
                 if Task.isCancelled || error is CancellationError { return }
                 probeSucceeded = false
                 probeResult = CloudSpeechProbe.message(for: error, provider: target)
+                KeyConfigAnalytics.recordKeyConfig(kind: "speech", action: "test", success: false, reason: KeyConfigAnalytics.failureReason(error))
             }
             testing = false
             probeTask = nil
@@ -523,16 +526,24 @@ struct CloudSpeechProviderDetailView: View {
         var cleaned: [String: String] = [:]
         for field in provider.fields {
             let value = (values[field] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !value.isEmpty else { notice = L10n.text("请填写全部凭据"); return }
+            guard !value.isEmpty else {
+                notice = L10n.text("请填写全部凭据")
+                KeyConfigAnalytics.recordKeyConfig(kind: "speech", action: "save", success: false, reason: "empty")
+                return
+            }
             cleaned[field] = value
         }
         if !provider.regions.isEmpty {
-            guard provider.regions.contains(region) else { return }
+            guard provider.regions.contains(region) else {
+                KeyConfigAnalytics.recordKeyConfig(kind: "speech", action: "save", success: false, reason: "invalid_format")
+                return
+            }
             cleaned[CloudASRRegion.field] = region.rawValue
         }
         let model = selectedModelID
         if let error = provider.saveValidationError(cleaned, region: region, model: model) {
             notice = error
+            KeyConfigAnalytics.recordKeyConfig(kind: "speech", action: "save", success: false, reason: "invalid_format")
             return
         }
         if provider.isWindowed, model != provider.windowedModel {
@@ -542,9 +553,11 @@ struct CloudSpeechProviderDetailView: View {
         let saved = settings.saveSpeechCredentials(cleaned, for: provider)
         guard saved else {
             notice = L10n.text("保存失败，请重试")
+            KeyConfigAnalytics.recordKeyConfig(kind: "speech", action: "save", success: false, reason: "storage_failed")
             return
         }
         notice = L10n.text("已保存")
+        KeyConfigAnalytics.recordKeyConfig(kind: "speech", action: "save", success: true)
         // 与 iPhone 一致：首次保存或更换节点后需要重新确认启用。
         if !wasSaved || replacingRegion {
             if settings.isSpeechEnabled(provider) { settings.setSpeechEnabled(nil) }
@@ -573,8 +586,10 @@ struct CloudSpeechProviderDetailView: View {
             customModel = false
             modelDraft = ""
             notice = L10n.text("已删除")
+            KeyConfigAnalytics.recordKeyConfig(kind: "speech", action: "delete", success: true)
         } else {
             notice = L10n.text("删除失败，请重试")
+            KeyConfigAnalytics.recordKeyConfig(kind: "speech", action: "delete", success: false, reason: "storage_failed")
         }
     }
 }
