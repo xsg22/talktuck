@@ -18,7 +18,6 @@ python3 Scripts/test-recording-entry.py
 python3 Scripts/test-ui-contracts.py
 python3 Scripts/test-agent-setup.py
 python3 Scripts/test-update-delta.py
-python3 Scripts/test-qiniu-release.py
 zsh Scripts/test-service-namespace.zsh
 zsh Scripts/test-library-management.zsh
 if [[ ! -x .vendor/dws/dws || ! -x .vendor/lark-cli/lark-cli || ! -x .vendor/wecom-cli/wecom-cli ]]; then zsh Scripts/prepare-account-components.zsh; fi

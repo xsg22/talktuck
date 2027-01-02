@@ -43,89 +43,9 @@ macOS 桌面端的「立即更新」在应用内完成下载、校验、替换�
 - `manifest`：当前版本的应用清单，下一版生成增量包时的输入。
 - `delta`：仅当存在以线上上一版构建号为基准的增量包时出现；`fromBuild` 必须小于当前 `build`。
 - `full`：完整 DMG 的地址、大小与 SHA-256，供全量更新与增量回退使用，均来自 GitHub Release 资产及其 `digest`。
-- 三个字段每次部署都由 Release 资产重新推导，不沿用旧值；旧字段齐全但新增字段缺失的 feed 仍可用（客户端退回打开下载页或全量）。
-- 客户端要求 http(s) 之外一律拒绝，且 `size > 0`、`sha256` 为 64 位小写 hex。
-
-### 国内 / 海外双来源 `sources`
-
-配置了七牛后，`version.json` 顶层字段保持兼容（指向国内 CDN），同时增加 `sources`：
-
-```json
-{
-  "download": "https://dl.talktuck.tech/releases/…/TalkTuck-2.7.0-arm64.pkg",
-  "manifest": "https://dl.talktuck.tech/releases/…/TalkTuck-2.7.0-manifest.json",
-  "delta": {"fromBuild": 2146, "url": "https://dl.talktuck.tech/…delta…", "size": 1, "sha256": "…"},
-  "full": {"url": "https://dl.talktuck.tech/…dmg", "size": 1, "sha256": "…"},
-  "sources": {
-    "cn": {
-      "download": "https://dl.talktuck.tech/…/TalkTuck-2.7.0-arm64.pkg",
-      "manifest": "https://dl.talktuck.tech/…/TalkTuck-2.7.0-manifest.json",
-      "delta": {"fromBuild": 2146, "url": "https://dl.talktuck.tech/…delta…", "size": 1, "sha256": "…"},
-      "full": {"url": "https://dl.talktuck.tech/…dmg", "size": 1, "sha256": "…"}
-    },
-    "global": {
-      "download": "https://github.com/xsg22/talktuck/releases/download/<tag>/TalkTuck-2.7.0-arm64.pkg",
-      "manifest": "https://github.com/xsg22/talktuck/releases/download/<tag>/TalkTuck-2.7.0-manifest.json",
-      "delta": {"fromBuild": 2146, "url": "https://github.com/…delta…", "size": 1, "sha256": "…"},
-      "full": {"url": "https://github.com/…dmg", "size": 1, "sha256": "…"}
-    }
-  }
-}
-```
-
-- `cn` 是七牛国内 CDN 地址，`global` 是 GitHub Release 地址；两边文件名、大小与 SHA-256 必须完全一致，部署脚本逐项校验。
-- 不配置七牛（没有七牛映射）时不写 `sources`，保持旧版单一 GitHub 地址行为。
-- **桌面端增量和全量更新如何区分**：不依赖 IP 库或 HEAD 延迟。客户端按系统地区与时区（大陆/港澳台优先 `cn`，其他优先 `global`）排列候选地址；下载时先试首选来源，若 HTTP 状态异常、下载失败、大小或 SHA-256 校验失败，清理半成品后自动回退另一来源。不用 HEAD 首包延迟抢快，因为海外源 HEAD 可能更快但大文件吞吐远低于国内 CDN。旧客户端仍只读顶层兼容字段（国内 CDN）。
-- **官网下载如何区分**：首页 HTML 的 Mac `.pkg` 链接默认写国内 CDN 地址；部署脚本在每个语言首页注入 `data-talktuck-download-region` 小脚本。脚本读取同源 `/version.json` 的 `sources.cn.download` 与 `sources.global.download`，用不下载正文的 HEAD 请求（2 秒超时）只判断两个来源是否可达，再按浏览器时区选择：大陆/港澳台时区优先国内 CDN，其他时区优先海外源；首选不可达时回退另一个可达来源，脚本被禁用或两边都失败时保留默认国内地址。不比较 HEAD 延迟。无七牛配置时不注入该脚本。
-
-## 清单（manifest）格式
-
-由 `Scripts/update-delta.py manifest` 生成，随每个 Release 作为资产上传：
-
-```json
-{
-  "schema": 1,
-  "version": "2.6.0",
-  "build": 2146,
-  "files": [
-    {"type": "file", "path": "Contents/Info.plist", "size": 1234, "sha256": "…", "mode": 420},
-    {"type": "symlink", "path": "Contents/Resources/Engine/ASR/_internal/libmlx.dylib", "target": "mlx/lib/libmlx.dylib"}
-  ]
-}
-```
-
-- 排除 `Contents/_CodeSignature`（重签后必然变化）和 `.DS_Store`。
-- `mode` 为权限位十进制值；`symlink` 记录目标路径，不跟随链接。
-- 路径安全校验：拒绝 `..`、绝对路径、反斜杠、NUL 和 `_CodeSignature`。
-
-## 增量包（delta）格式
-
-`Scripts/update-delta.py delta` 对比线上上一版清单与当前 App 生成：
-
-```
-TalkTuck-<版本>-delta-<fromBuild>.zip
-  delta.json
-  files/<被修改或新增的文件相对路径>
-```
-
-`delta.json`：
-
-```json
-{
-  "schema": 1,
-  "fromVersion": "2.5.0",
-  "fromBuild": 2145,
-  "fromTag": "v2.5.0-preview.2145",
-  "toVersion": "2.6.0",
-  "toBuild": 2146,
-  "files": [{"path": "…", "type": "file", "size": 1, "sha256": "…", "mode": 420}],
-  "removed": ["…"]
-}
-```
-
-- `fromTag` 是基准版本对应的 Git Release 标签，供发布后核验下载上一版 DMG 并实机演练增量包；客户端忽略该字段。
-- 客户端应用增量包时只允许写入上述清单内的路径，逐文件校验大小、SHA-256 与权限；删除列表仅删除新清单中确实不存在的旧文件。
-- 仅覆盖文件内容不足以让签名失效的处理：应用完文件后统一重签并 `--deep --strict` 校验。
+- `download`、`manifest`、`delta.url`、`full.url` 全部指向 GitHub Release 直链；`version.json` 不写 `sources`，官网也不注入地区选路脚本。
+- 这些字段每次部署都由 Release 资产重新推导，不沿用旧值；旧字段齐全但新增字段缺失的 feed 仍可用（客户端退回打开下载页或全量）。
+- 客户端要求下载地址必须是 `https://`，且 `size > 0`、`sha256` 为 64 位 hex（比较时统一转小写）。
 
 ## 生成与发布
 
@@ -142,13 +62,7 @@ TalkTuck-<版本>-delta-<fromBuild>.zip
   - 无上一版、网络失败、清单不一致、重签或核对失败时打印原因并退出 0（不阻塞发布，按全量更新发布，绝不发布未经验证的增量包）。
 - 预览版：`publish-preview-release.zsh` 先把 manifest 随四个基础资产一起创建 Release，再运行准备脚本并把通过验证的增量包及 `.sha256` 通过 `gh release upload` 追加，最后校验 Release 中增量包的 size/digest 与本地一致。
 - CI（functional 通道）：build job 在 `build.zsh` 之后、`verify-release.zsh` 之前运行准备脚本，artifact 增加 manifest 与增量包（glob）；publish job 在 `nullglob` 下把实际存在的增量包加入 `gh release create`。
-- 官网部署脚本 `deploy-talktuck-site.zsh` 从 Release JSON 的资产 `digest`/`size`/`url` 生成 `manifest`、`delta`、`full`，强制要求 Release 带 manifest 与全量 DMG 资产，并对公网 `version.json` 做断言校验。
-- 配了 `~/.config/talktuck/qiniu.env` 时，`deploy-talktuck-site.zsh` 在修改线上页面前会调用 `Scripts/qiniu-release.py upload`：把该 Release 的全部资产（DMG/PKG/manifest/增量包及 `.sha256`）按 `releases/<tag>/<文件名>` 上传到七牛云 Kodo 并逐个验证公网 HTTPS 可下载。随后官网首页写入国内 CDN 下载地址并注入地区选路脚本；`version.json` 顶层 `download`、`manifest`、`full.url`、`delta.url` 指向 `https://dl.talktuck.tech/...`，同时写入 `sources.cn`（国内 CDN）与 `sources.global`（GitHub Release）两套完整地址；`tag`、`page` 仍指向 GitHub Release，大小与 SHA-256 仍以 GitHub Release 资产摘要为准。部署后会从公网读回并断言 `sources` 两边地址、大小、SHA-256 全部一致。CDN 已有同字节对象时会跳过重复上传（有本地文件时按大小与七牛 ETag 校验，本地缺少资产时从 GitHub Release 下载到临时目录核验 SHA-256）；任何上传或校验失败都会在改线上页面前中止，不会把 feed 指到空对象。没有七牛配置时保持原来的 GitHub 直链逻辑（不写 `sources`、不注入官网脚本）。
-- `prepare-update-delta.zsh` 读取线上 `version.json` 时，优先使用 `sources.global.manifest`（GitHub Release），失败后再按顶层 `manifest`、`sources.cn.manifest` 回退；避免 GitHub Actions 海外构建机无法稳定访问国内 CDN 时跳过增量包生成。
-  - 七牛配置字段：`TALKTUCK_QINIU_ACCESS_KEY`、`TALKTUCK_QINIU_SECRET_KEY`、`TALKTUCK_QINIU_BUCKET=talktuck-releases`、`TALKTUCK_QINIU_CDN_BASE=https://dl.talktuck.tech`、`TALKTUCK_QINIU_UPLOAD_URL=https://up.qiniup.com`、`TALKTUCK_QINIU_PREFIX=releases`。凭据文件权限应为 `600`，不要入库。
-  - `Scripts/qiniu-release.py plan --tag <tag> --release-json <release.json>` 只计算 CDN 地址映射，供 `deploy-talktuck-site.zsh --dry-run` 使用，不上传。
-  - GitHub Actions 的 `publish` job 在创建 Release 后会尝试把同一批资产镜像到七牛（需要仓库 secrets `TALKTUCK_QINIU_ACCESS_KEY`、`TALKTUCK_QINIU_SECRET_KEY`；未配置时跳过）。该步骤失败不阻塞 GitHub Release；之后 `deploy-talktuck-site.zsh` 仍会强制上传或复用 CDN 上已校验通过的同字节对象，校验失败不会切换官网 feed。
-  - 自定义域名 `dl.talktuck.tech` 已绑定七牛 CDN 并启用 HTTPS。
+- 官网部署脚本 `deploy-talktuck-site.zsh` 从 Release JSON 的资产 `digest`/`size`/`url` 生成 `manifest`、`delta`、`full`，强制要求 Release 带 manifest 与全量 DMG 资产；首页下载链接与 `version.json` 顶层字段统一写 GitHub Release 直链（不写 `sources`），并在部署时清理首页历史遗留的 `data-talktuck-download-region` 地区选路脚本，最后从公网读回并断言校验。
 
 ## 阈值与回退
 

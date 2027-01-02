@@ -29,11 +29,9 @@ import Foundation
         let hash = String(repeating: "a", count: 64)
         let delta = UpdateChecker.AvailableRelease.Delta(fromBuild: 2146, package: .init(url: deltaURL, size: 8_000_000, sha256: hash))
         let full = UpdateChecker.AvailableRelease.Package(url: fullURL, size: 190_000_000, sha256: hash)
-        // 同一份更新载荷可以同时带国内 CDN 与海外 GitHub 候选，url 是排序后的第一个地址。
-        let cnURL = URL(string: "https://dl.talktuck.tech/releases/v2.6.1-preview.2147/TalkTuck-2.6.1-delta-2146.zip")!
-        let multi = UpdateChecker.AvailableRelease.Package(urls: [cnURL, deltaURL], size: 8_000_000, sha256: hash)
-        precondition(multi.url == cnURL && multi.urls == [cnURL, deltaURL])
-        precondition(multi.size == delta.package.size && multi.sha256 == delta.package.sha256)
+        let package = UpdateChecker.AvailableRelease.Package(url: deltaURL, size: 8_000_000, sha256: hash)
+        precondition(package.url == deltaURL)
+        precondition(package.size == delta.package.size && package.sha256 == delta.package.sha256)
         let withBoth = UpdateChecker.AvailableRelease(version: "2.6.1", build: 2147, tag: "v2.6.1-preview.2147", pageURL: page, downloadURL: download, delta: delta, full: full)
         precondition(AppUpdater.preferredMode(for: withBoth, currentBuild: 2146) == .delta)
         precondition(AppUpdater.preferredMode(for: withBoth, currentBuild: 2145) == .full)

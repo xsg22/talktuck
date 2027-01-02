@@ -75,7 +75,7 @@ live_json="$(curl --noproxy '*' --retry 3 --retry-delay 2 --connect-timeout 8 --
     || skip "无法读取线上 version.json"
 print -r -- "$live_json" > "$tmp/live.json"
 
-# 解析线上版本信息（版本、构建号、tag）与上一版清单候选地址。
+# 解析线上版本信息（版本、构建号、tag）与上一版清单地址。
 info="$(python3 - "$tmp/live.json" <<'PY'
 import json, sys
 value = json.load(open(sys.argv[1]))
@@ -97,27 +97,15 @@ prev_tag="${live_lines[3]:-}"
 if (( prev_build >= build )); then
     skip "线上构建号 ${prev_build} 不低于当前构建号 ${build}"
 fi
-manifest_candidates="$(python3 - "$tmp/live.json" <<'PY'
+manifest_url="$(python3 - "$tmp/live.json" <<'PY'
 import json, sys
 value = json.load(open(sys.argv[1]))
-sources = value.get('sources') or {}
-def manifest_of(container):
-    manifest = (container or {}).get('manifest') if isinstance(container, dict) else None
-    if isinstance(manifest, dict):
-        manifest = manifest.get('url')
-    return manifest if isinstance(manifest, str) else ''
-urls = []
-for candidate in (
-    manifest_of(sources.get('global')) if isinstance(sources, dict) else '',
-    manifest_of(value),
-    manifest_of(sources.get('cn')) if isinstance(sources, dict) else '',
-):
-    if candidate.startswith(('http://', 'https://')) and candidate not in urls:
-        urls.append(candidate)
-print('\n'.join(urls))
+manifest = value.get('manifest')
+if isinstance(manifest, dict):
+    manifest = manifest.get('url')
+print(manifest if isinstance(manifest, str) else '')
 PY
 )" || skip "线上 version.json 格式不符合预期"
-prev_manifest_urls=("${(@f)manifest_candidates}")
 
 new_manifest="$tmp/new-manifest.json"
 python3 Scripts/update-delta.py manifest --app "$app" --version "$version" --build "$build" --out "$new_manifest" >/dev/null \
@@ -148,14 +136,11 @@ if [[ -n "$prev_app" ]]; then
     python3 Scripts/update-delta.py manifest --app "$prev_app" --version "$prev_version" --build "$prev_build" --out "$old_manifest" >/dev/null \
         || skip "无法从上一版应用生成清单"
     apply_proof=1
-elif (( ${#prev_manifest_urls} )); then
-    manifest_ok=0
-    for manifest_url in "${prev_manifest_urls[@]}"; do
-        [[ "$manifest_url" == http://* || "$manifest_url" == https://* ]] || continue
-        host="${${manifest_url#*://}%%/*}"
-        print "下载上一版 ${prev_version}（${prev_build}）的更新清单（${host}）…"
-        if curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 180 -fsSL "$manifest_url" -o "$old_manifest" \
-            && python3 - "$old_manifest" "$prev_version" "$prev_build" <<'PY'
+elif [[ "$manifest_url" == https://* ]]; then
+    host="${${manifest_url#*://}%%/*}"
+    print "下载上一版 ${prev_version}（${prev_build}）的更新清单（${host}）…"
+    if ! curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 180 -fsSL "$manifest_url" -o "$old_manifest" \
+        || ! python3 - "$old_manifest" "$prev_version" "$prev_build" <<'PY'
 import json, sys
 path, version, build = sys.argv[1:4]
 try:
@@ -167,13 +152,11 @@ if value.get('schema') != 1 or not isinstance(value.get('files'), list):
 if value.get('version') != version or value.get('build') != int(build):
     raise SystemExit(f"清单版本 {value.get('version')}（{value.get('build')}）与线上 {version}（{build}）不一致")
 PY
-        then
-            manifest_ok=1
-            break
-        fi
-        print "该来源不可用，尝试下一个清单地址…"
-    done
-    (( manifest_ok )) || skip "无法下载上一版清单"
+    then
+        skip "无法下载或校验上一版清单"
+    fi
+elif [[ -n "$manifest_url" ]]; then
+    skip "上一版 manifest 地址不是 HTTPS：${manifest_url}"
 else
     print "跳过增量包：线上版本 ${prev_version}（${prev_build}）的 feed 尚无更新清单；该版本客户端不含应用内更新器，本次按全量更新发布（如做本地演练可用 --previous-dmg 指定上一版 DMG）。"
     exit 0

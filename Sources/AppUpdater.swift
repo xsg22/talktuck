@@ -385,34 +385,28 @@ final class AppUpdater: ObservableObject {
         return text
     }
 
-    /// 依次尝试 feed 给出的候选地址（按地区偏好排序的国内/海外顺序）；只有当前地址下载、大小和 SHA-256 都通过才停止，
-    /// 任一地址失败会清理半成品并自动回退下一个来源，全部失败才把最后一次错误交给 UI。
+    /// 从 GitHub Release 直链下载，并按 feed 中的大小与 SHA-256 校验；失败时清理半成品，保留原应用。
     private func download(_ package: UpdateChecker.AvailableRelease.Package, to destination: URL) async throws {
-        var lastError: Error?
-        for url in package.urls {
-            do {
-                try await downloadOnce(from: url, package: package, to: destination)
-                phase = .verifying
-                let attributes = try? FileManager.default.attributesOfItem(atPath: destination.path)
-                let actualSize = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
-                guard actualSize == package.size else {
-                    throw UpdateFailure("更新包大小校验失败，请重试。")
-                }
-                let expectedHash = package.sha256.lowercased()
-                try await Task.detached(priority: .userInitiated) {
-                    let hash = try UpdateFileOperations.sha256Hex(of: destination)
-                    guard hash == expectedHash else { throw UpdateFailure("更新包校验失败，请重试。") }
-                }.value
-                return
-            } catch {
-                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
-                    throw error
-                }
-                lastError = error
-                try? FileManager.default.removeItem(at: destination)
+        do {
+            try await downloadOnce(from: package.url, package: package, to: destination)
+            phase = .verifying
+            let attributes = try? FileManager.default.attributesOfItem(atPath: destination.path)
+            let actualSize = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
+            guard actualSize == package.size else {
+                throw UpdateFailure("更新包大小校验失败，请重试。")
             }
+            let expectedHash = package.sha256.lowercased()
+            try await Task.detached(priority: .userInitiated) {
+                let hash = try UpdateFileOperations.sha256Hex(of: destination)
+                guard hash == expectedHash else { throw UpdateFailure("更新包校验失败，请重试。") }
+            }.value
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                throw error
+            }
+            try? FileManager.default.removeItem(at: destination)
+            throw error
         }
-        throw lastError ?? UpdateFailure("没有可用的下载地址。")
     }
 
     private func downloadOnce(from url: URL, package: UpdateChecker.AvailableRelease.Package, to destination: URL) async throws {

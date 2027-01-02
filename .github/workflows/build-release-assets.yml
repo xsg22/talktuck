@@ -82,7 +82,6 @@ jobs:
           python3 Scripts/test-ui-contracts.py
           python3 Scripts/test-agent-setup.py
           python3 Scripts/test-update-delta.py
-          python3 Scripts/test-qiniu-release.py
           zsh Scripts/test-service-namespace.zsh
           zsh Scripts/test-library-management.zsh
       - name: Build and sign application packages
@@ -168,22 +167,3 @@ jobs:
             --title "TalkTuck $RELEASE_VERSION · $([[ "$GITHUB_EVENT_NAME" == push ]] && echo 功能验证版 || echo 预发布)" \
             --notes-file release-notes.md \
             --prerelease
-      - name: Mirror release assets to Qiniu CDN
-        continue-on-error: true
-        env:
-          TALKTUCK_QINIU_ACCESS_KEY: ${{ secrets.TALKTUCK_QINIU_ACCESS_KEY }}
-          TALKTUCK_QINIU_SECRET_KEY: ${{ secrets.TALKTUCK_QINIU_SECRET_KEY }}
-          TALKTUCK_QINIU_BUCKET: talktuck-releases
-          TALKTUCK_QINIU_CDN_BASE: https://dl.talktuck.tech
-          TALKTUCK_QINIU_UPLOAD_URL: https://up.qiniup.com
-          TALKTUCK_QINIU_PREFIX: releases
-          TALKTUCK_GITHUB_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
-        run: |
-          if [[ -z "$TALKTUCK_QINIU_ACCESS_KEY" || -z "$TALKTUCK_QINIU_SECRET_KEY" ]]; then
-            echo "未配置 TALKTUCK_QINIU_ACCESS_KEY / TALKTUCK_QINIU_SECRET_KEY，跳过七牛 CDN 镜像。"
-            exit 0
-          fi
-          sleep 2
-          python3 Scripts/qiniu-release.py upload --tag "$RELEASE_TAG" --dist dist --out qiniu-urls.json
